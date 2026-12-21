@@ -6,6 +6,7 @@ import * as orca from './orca.js';
 import * as ui from './ui.js';
 import * as nav from './nav.js';
 import * as prepare from './prepare.js';
+import * as project from './project.js';
 import * as device from './device.js';
 import * as chat from './chat.js';
 import * as library from './library.js';
@@ -408,7 +409,7 @@ const unb64 = t => { const s = atob(t), u = new Uint8Array(s.length); for (let i
 $('save').onclick = () => {
   const { parts, features } = JSON.parse(ser()), cad = {};
   for (const p of parts) if (p.cadId && !cad[p.cadId]) cad[p.cadId] = b64(cadGeos.get(p.cadId).attributes.position.array);
-  download(JSON.stringify({ v: 3, parts, features, cad }), 'scene.j3d.json', 'application/json');
+  download(JSON.stringify({ v: 3, parts, features, cad, project: project.snapshot() }), 'scene.j3d.json', 'application/json');
 };
 $('load').onclick = () => {
   const inp = document.createElement('input');
@@ -424,6 +425,7 @@ $('load').onclick = () => {
         cadGeos.set(id, g);
       }
       restore(JSON.stringify({ parts, features: d.features || [] })); pushHistory();
+      project.load(d.project);
     } catch (e) { toast('Invalid file'); }
   };
   inp.click();
@@ -449,6 +451,7 @@ nav.init(ctx);
 device.init(ctx);
 library.init(ctx);
 prepare.init(ctx);
+project.init(ctx);
 document.querySelectorAll('#tabs button').forEach(b => { b.onclick = () => prepare.setWorkspace(b.dataset.ws); });
 
 rebuildBed();

@@ -53,7 +53,7 @@ export function offlineFeatures(prompt) {
   return { name: key, features: T[key]() };
 }
 
-async function chat({ url, key, model }, messages, asJson = true) {
+export async function chat({ url, key, model }, messages, asJson = true) {
   const res = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },

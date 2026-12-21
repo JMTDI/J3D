@@ -83,6 +83,9 @@
       <div id="cad-status" class="muted"></div>
       </div>
     </div></details>
+    <details class="ws-design" open id="proj-details"><summary><span>Project</span></summary><div class="body">
+      <div class="two"><button id="p-bom" title="Printed parts, hardware, suppliers and cost">Parts list</button><button id="p-guide" title="Step-by-step assembly instructions">Assembly guide</button></div>
+    </div></details>
     <section class="ws-prepare pad" id="orca-card">
       <h3>OrcaSlicer</h3>
       <div id="orca-state">Checking Docker…</div>
@@ -207,6 +210,16 @@
   <div class="dlg-head"><b>Technical drawing</b><input id="dr-title" value="J3D part" placeholder="Title" /><span class="spacer"></span>
     <button id="dr-refresh">Refresh</button><button id="dr-svg">Save SVG</button><button id="dr-print">Print</button><button id="dr-close">Done</button></div>
   <div id="dr-sheet"></div><div class="muted" id="dr-status"></div>
+</dialog>
+  <dialog id="bom-dlg" class="big-dlg">
+  <div class="dlg-head"><b>Parts list</b><span class="spacer"></span><button id="bom-add">Add row</button><button id="bom-suggest" title="Suggest the screws, nuts and other hardware this design needs">Suggest hardware</button><button id="bom-csv">CSV</button><button id="bom-md">Markdown</button><button id="bom-print">Print</button><button id="bom-close">Done</button></div>
+  <div class="bom-opts"><label>Filament <select id="bom-mat"></select></label><label>Infill % <input id="bom-infill" type="number" min="0" max="100" /></label><label>Spool $/kg <input id="bom-spool" type="number" min="0" step="any" /></label><label>Spares % <input id="bom-spares" type="number" min="0" /></label></div>
+  <div class="bom-wrap"><table id="bom-table"><thead><tr><th>Item</th><th>Spec</th><th>Supplier</th><th>Link</th><th>Unit $</th><th>Qty</th><th>Cost $</th><th></th></tr></thead><tbody id="bom-rows"></tbody></table></div>
+  <div id="bom-total" class="bom-total"></div><div class="muted bom-status" id="bom-status"></div>
+</dialog>
+  <dialog id="guide-dlg" class="big-dlg">
+  <div class="dlg-head"><b>Assembly guide</b><input id="guide-title" value="Assembly" placeholder="Title" /><span class="spacer"></span><button id="guide-ai" title="Let the AI model write it from the design and parts list">Write with AI</button><button id="guide-md-save">Save .md</button><button id="guide-print">Print</button><button id="guide-close">Done</button></div>
+  <textarea id="guide-md" spellcheck="false"></textarea><div class="muted bom-status" id="guide-status"></div>
 </dialog>
   <dialog id="fem-dlg">
   <h2>Stress test (FEM)</h2>
