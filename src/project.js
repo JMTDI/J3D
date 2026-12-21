@@ -20,6 +20,12 @@ export function load(d) {
 try { Object.assign(bom, JSON.parse(localStorage.getItem('j3d-bom') || '{}')); } catch { /* keep defaults */ }
 bom.rows = Array.isArray(bom.rows) ? bom.rows : [];
 
+// The Strength slider sets the infill used for the weight and cost estimate.
+export function setInfill(v) {
+  bom.infill = v; save();
+  if ($('bom-infill')) $('bom-infill').value = v;
+}
+
 const money = v => (Number.isFinite(v) ? v.toFixed(2) : '0.00');
 
 // Printed parts: identical objects (same name and volume) are grouped into one line with a quantity.

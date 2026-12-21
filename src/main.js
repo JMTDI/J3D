@@ -7,6 +7,8 @@ import * as ui from './ui.js';
 import * as nav from './nav.js';
 import * as prepare from './prepare.js';
 import * as project from './project.js';
+import * as checks from './checks.js';
+import * as quality from './quality.js';
 import * as device from './device.js';
 import * as chat from './chat.js';
 import * as library from './library.js';
@@ -452,6 +454,8 @@ device.init(ctx);
 library.init(ctx);
 prepare.init(ctx);
 project.init(ctx);
+checks.init(ctx);
+quality.init(ctx);
 document.querySelectorAll('#tabs button').forEach(b => { b.onclick = () => prepare.setWorkspace(b.dataset.ws); });
 
 rebuildBed();

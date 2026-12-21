@@ -79,7 +79,10 @@ function printDrawing() {
 }
 
 const ramp = t => new THREE.Color().setHSL((1 - Math.min(1, Math.max(0, t))) * 0.66, 1, 0.5);
-let femResult = null, savedColors = null;
+let femResult = null, savedColors = null, femMaterial = 'pla';
+
+// Last stress result still valid for the current model (cleared when the model rebuilds).
+export const femSummary = () => (femResult ? { max_vm: femResult.max_vm, max_disp: femResult.max_disp, material: femMaterial } : null);
 
 function legend(r) {
   $('fem-legend').style.display = 'block';
@@ -113,7 +116,8 @@ function paint(r) {
   m.userData.femPaint = true;
 }
 
-export function clearStress() {
+export function clearStress(invalidate = false) {
+  if (invalidate) femResult = null;
   const m = cadMesh();
   if (m && m.userData.femPaint) {
     m.geometry.deleteAttribute('color');
@@ -136,6 +140,7 @@ async function runFem() {
   $('fem-status').textContent = 'Meshing with gmsh and solving with CalculiX… (can take a minute)';
   try {
     femResult = await post('/api/freecad/fem', { script: code, params });
+    femMaterial = params.material;
     const r = femResult;
     $('fem-status').innerHTML = `<b>Max von Mises:</b> ${r.max_vm.toPrecision(3)} MPa · <b>Max displacement:</b> ${r.max_disp.toPrecision(3)} mm · ${r.count} nodes`;
     paint(r);

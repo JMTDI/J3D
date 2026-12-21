@@ -85,7 +85,16 @@
     </div></details>
     <details class="ws-design" open id="proj-details"><summary><span>Project</span></summary><div class="body">
       <div class="two"><button id="p-bom" title="Printed parts, hardware, suppliers and cost">Parts list</button><button id="p-guide" title="Step-by-step assembly instructions">Assembly guide</button></div>
+      <button id="p-check" class="wide" title="Bed fit, overhangs, thin walls, hole tolerances and strength">Print check</button>
     </div></details>
+    <section class="ws-prepare pad" id="quality-card">
+      <h3>Print quality</h3>
+      <label>Detail <b id="q-detail-v"></b><input id="q-detail" type="range" min="0" max="4" step="1" value="1" /></label>
+      <label>Strength <b id="q-strength-v"></b><input id="q-strength" type="range" min="0" max="4" step="1" value="1" /></label>
+      <div class="two"><label>Speed mm/s <input id="q-speed" type="number" min="20" value="150" /></label><label>Max flow mm³/s <input id="q-flow" type="number" min="2" step="any" value="20" title="What your hotend and filament can melt; 15–25 is typical for PLA on a 0.4 mm nozzle" /></label></div>
+      <div id="q-note" class="muted"></div>
+      <div class="two"><button id="q-apply" class="primary" title="Writes layer height, walls and infill into each object's settings, carried to Orca with the plate">Apply to objects</button><button id="q-reset" title="Remove these settings so Orca's profile is used">Reset</button></div>
+    </section>
     <section class="ws-prepare pad" id="orca-card">
       <h3>OrcaSlicer</h3>
       <div id="orca-state">Checking Docker…</div>
@@ -216,6 +225,11 @@
   <div class="bom-opts"><label>Filament <select id="bom-mat"></select></label><label>Infill % <input id="bom-infill" type="number" min="0" max="100" /></label><label>Spool $/kg <input id="bom-spool" type="number" min="0" step="any" /></label><label>Spares % <input id="bom-spares" type="number" min="0" /></label></div>
   <div class="bom-wrap"><table id="bom-table"><thead><tr><th>Item</th><th>Spec</th><th>Supplier</th><th>Link</th><th>Unit $</th><th>Qty</th><th>Cost $</th><th></th></tr></thead><tbody id="bom-rows"></tbody></table></div>
   <div id="bom-total" class="bom-total"></div><div class="muted bom-status" id="bom-status"></div>
+</dialog>
+  <dialog id="chk-dlg" class="big-dlg">
+  <div class="dlg-head"><b>Print check</b><span class="spacer"></span><button id="chk-run">Run again</button><button id="chk-close">Done</button></div>
+  <div id="chk-summary" class="chk-summary"></div>
+  <ul id="chk-rows"></ul>
 </dialog>
   <dialog id="guide-dlg" class="big-dlg">
   <div class="dlg-head"><b>Assembly guide</b><input id="guide-title" value="Assembly" placeholder="Title" /><span class="spacer"></span><button id="guide-ai" title="Let the AI model write it from the design and parts list">Write with AI</button><button id="guide-md-save">Save .md</button><button id="guide-print">Print</button><button id="guide-close">Done</button></div>

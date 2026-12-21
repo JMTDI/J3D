@@ -1,6 +1,7 @@
 // Prepare workspace: the real OrcaSlicer GUI (linuxserver/orcaslicer container) embedded as-is.
 // J3D hands it the plate as a 3MF, then sends whatever G-code Orca exports on to the printer.
 import * as orca from './orca.js';
+import * as checks from './checks.js';
 import { download, sendFlashforge, sendToPrinter } from './print.js';
 import { gcodeTools } from './gcode.js';
 
@@ -74,10 +75,12 @@ async function sendPlate() {
   if (!solids.length) return ctx.toast('Nothing on the plate yet — design or add a model first');
   if (solids.some(m => Math.abs(new ctx.THREE.Box3().setFromObject(m).min.y) > 0.5)) ctx.dropToBed();
   const { plate, orphans } = orca.buildPlate();
+  const probs = checks.quickProblems();
   $('orca-send').disabled = true;
   try {
     await call('open', { method: 'POST', body: JSON.stringify(plate) });
-    ctx.toast(orphans ? `Plate sent to Orca — ${orphans} region box(es) outside any object were skipped` : 'Plate sent to OrcaSlicer', 4000);
+    const note = probs.length ? ` Heads-up: ${probs[0]}` : '';
+    ctx.toast((orphans ? `Plate sent to Orca — ${orphans} region box(es) outside any object were skipped.` : 'Plate sent to OrcaSlicer.') + note, probs.length ? 9000 : 4000);
   } catch (e) { ctx.toast('Could not open the plate in Orca: ' + e.message, 7000); }
   $('orca-send').disabled = state.state !== 'running';
 }

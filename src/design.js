@@ -319,7 +319,7 @@ function applyCad(r, name = 'cad') {
   const id = 'cad' + ++cadSeq + '_' + Date.now();
   ctx.cadGeos.set(id, g);
   const m = cadMesh();
-  if (m) { analyze.clearStress(); m.geometry = g; m.userData.cadId = id; return m; }
+  if (m) { analyze.clearStress(true); m.geometry = g; m.userData.cadId = id; return m; }
   return ctx.addPart({ type: 'cad', cadId: id, name, color: '#cfd8e3', position: [0, 0, 0] }, false);
 }
 
