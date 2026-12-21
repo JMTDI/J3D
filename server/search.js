@@ -27,7 +27,10 @@ export async function search(q, n = 5, serperKey = '') {
       body: JSON.stringify({ q, num: n }),
       signal: AbortSignal.timeout(12000),
     });
-    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'Serper rejected the API key' : `Serper answered ${r.status}`);
+    if (!r.ok) {
+      const detail = (await r.text().catch(() => '')).slice(0, 160);
+      throw new Error(`Serper answered ${r.status}${r.status === 401 || r.status === 403 ? ' (check the API key)' : ''}${detail ? ': ' + detail : ''}`);
+    }
     results = ((await r.json()).organic || []).map(x => ({ title: x.title, url: x.link, snippet: x.snippet || '' }));
   } else if (p === 'searxng') {
     const j = await (await get(`${process.env.SEARXNG_URL.replace(/\/$/, '')}/search?format=json&q=${enc}`)).json();

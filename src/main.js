@@ -340,6 +340,24 @@ function toast(msg, ms = 3500) {
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = 'none'), ms);
 }
 
+// Web search through the local server (Serper / SearXNG / Brave / DuckDuckGo)
+async function webSearch(q, n = 5) {
+  const key = $('search-key').value.trim();
+  let res;
+  try { res = await fetch(`/api/search?q=${encodeURIComponent(q)}&n=${n}`, { headers: key ? { 'X-Serper-Key': key } : {} }); }
+  catch (e) { throw new Error('could not reach the J3D server (' + e.message + ')'); }
+  let out;
+  try { out = await res.json(); } catch { throw new Error(`the J3D server has no search endpoint (HTTP ${res.status}); restart it with "npm run dev"`); }
+  if (out.error) throw new Error(out.error);
+  return out;
+}
+$('search-test').onclick = async () => {
+  const msg = $('search-msg');
+  msg.textContent = 'Testing…';
+  try { const r = await webSearch('3d printing', 1); msg.textContent = `Working via ${r.provider}: ${r.results[0]?.title || 'no results'}`; }
+  catch (e) { msg.textContent = 'Failed: ' + e.message; }
+};
+
 // AI chat: each message generates (or edits) a model; history lets follow-ups refine the last result
 let convo = [], lastIds = [];
 const turns = mode => convo.filter(t => t.mode === mode).slice(-3).flatMap(t => [{ role: 'user', content: t.prompt }, { role: 'assistant', content: t.raw }]);
@@ -356,8 +374,7 @@ $('generate').onclick = async () => {
   try {
     if ($('web-search').checked) {
       bot.set('Searching the web…');
-      const r = await (await fetch('/api/search?q=' + encodeURIComponent(prompt), { headers: $('search-key').value.trim() ? { 'X-Serper-Key': $('search-key').value.trim() } : {} })).json();
-      if (r.error) throw new Error('Web search failed: ' + r.error);
+      const r = await webSearch(prompt).catch(e => { throw new Error('Web search failed: ' + e.message); });
       sources = r.results.length;
       if (sources) ask = `${prompt}\n\nWeb search results (use them for dimensions and details; do not copy text):\n` + r.results.map((x, i) => `${i + 1}. ${x.title} (${x.url}): ${x.snippet}`).join('\n');
       bot.set(c.aiUrl ? `Asking ${c.aiModel || 'the model'}…` : 'Working on it (built-in generator)…');
