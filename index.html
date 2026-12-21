@@ -72,6 +72,7 @@
       <div id="cad-section">
       <div class="seg" id="body-bar"></div>
       <div class="toolbar" id="feature-bar"></div>
+      <div id="cq-row" class="muted" hidden><span id="cq-text">CadQuery isn't installed.</span> <button id="cq-install" class="sm">Install</button></div>
       <ul id="tree" class="tree"></ul>
       <div id="props"></div>
       <div class="two">
@@ -135,6 +136,7 @@
         <select id="gen-mode" title="What to generate">
           <option value="parts">Quick shapes</option>
           <option value="cad">CAD solid (FreeCAD)</option>
+          <option value="cq">CAD solid (CadQuery)</option>
         </select>
         <label class="row" title="Look the request up on the web first and give the results to the model"><input type="checkbox" id="web-search" /> Search web</label>
         <label class="row"><input type="checkbox" id="refine" checked /> Edit last result</label>

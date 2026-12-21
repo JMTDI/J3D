@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { runCadquery } from './cadquery.js';
 
 const here = new URL('.', import.meta.url).pathname;
 const root = join(homedir(), '.cache', 'j3d');
@@ -19,6 +20,17 @@ export async function runScript(script, keep = false, mode = { mode: 'run' }) {
   await mkdir(root, { recursive: true });
   const dir = await mkdtemp(join(root, 'cad-'));
   try {
+    // cq_solid("<CadQuery source>") calls are solved by the CadQuery engine first; FreeCAD then reads their STEP files.
+    const calls = [...script.matchAll(/cq_solid\(("(?:[^"\\]|\\.)*")\)/g)];
+    const sources = [];
+    for (const m of calls) {
+      const i = sources.length;
+      sources.push(JSON.parse(m[1]));
+      const r = await runCadquery(sources[i], dir, `cq_${i}.step`);
+      if (!r.ok) return { dir, result: { ok: false, error: 'CadQuery: ' + r.error } };
+    }
+    let n = 0;
+    script = script.replace(/cq_solid\(("(?:[^"\\]|\\.)*")\)/g, () => `cq_solid(${n++})`);
     await writeFile(join(dir, 'script.py'), script);
     await writeFile(join(dir, 'mode.json'), JSON.stringify(mode));
     const driver = (await readFile(join(here, 'freecad.py'), 'utf8')).replace('JOB_DIR', JSON.stringify(dir));

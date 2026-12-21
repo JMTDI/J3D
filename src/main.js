@@ -379,11 +379,14 @@ $('generate').onclick = async () => {
       if (sources) ask = `${prompt}\n\nWeb search results (use them for dimensions and details; do not copy text):\n` + r.results.map((x, i) => `${i + 1}. ${x.title} (${x.url}): ${x.snippet}`).join('\n');
       bot.set(c.aiUrl ? `Asking ${c.aiModel || 'the model'}…` : 'Working on it (built-in generator)…');
     }
-    if (mode === 'cad') {
-      const out = await design.generate(ask, c, $('replace').checked, m => bot.set(m), refine ? turns(mode) : []);
+    if (mode === 'cad' || mode === 'cq') {
+      const cq = mode === 'cq';
+      const out = await design.generate(ask, c, $('replace').checked, m => bot.set(m), refine ? turns(mode) : [], cq ? 'cadquery' : 'freecad');
       dropToBed();
       convo.push({ mode, prompt: ask, raw: out.raw });
-      bot.done(`Sketched "${out.name}" in FreeCAD (${out.source}): ${out.features.length} features. Edit the sketches in the Model tree, or ask me to change them.${sources ? ` Used ${sources} web results.` : ''}`);
+      bot.done(cq
+        ? `Wrote "${out.name}" in CadQuery (${out.source}). Edit the script or its parameters in the Model tree, or ask me to change it.${sources ? ` Used ${sources} web results.` : ''}`
+        : `Sketched "${out.name}" in FreeCAD (${out.source}): ${out.features.length} features. Edit the sketches in the Model tree, or ask me to change them.${sources ? ` Used ${sources} web results.` : ''}`);
       return;
     }
     const out = await generate(ask, { url: c.aiUrl, key: c.aiKey, model: c.aiModel }, refine ? turns(mode) : []);

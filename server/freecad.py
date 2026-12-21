@@ -132,6 +132,10 @@ def build():
     mods = {"math": math, "Part": Part, "FreeCAD": FreeCAD, "Base": FreeCAD.Base, "Sketcher": Sketcher}
     safe["__import__"] = lambda name, *a, **k: mods[name]
     ns = {"__builtins__": safe, "FreeCAD": FreeCAD, "Sketcher": Sketcher, "Part": Part, "Base": FreeCAD.Base, "Vector": FreeCAD.Vector, "math": math}
+    def cq_solid(i):
+        s = Part.read(job + "/cq_%d.step" % int(i))
+        return s.Solids[0] if len(s.Solids) == 1 else s
+    ns["cq_solid"] = cq_solid
     exec(compile(src, "script.py", "exec"), ns)
     shape = ns.get("result")
     if shape is None: raise ValueError("script must assign a Part shape to `result`")

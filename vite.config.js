@@ -1,9 +1,11 @@
+import { cadqueryStatus, installCadquery } from './server/cadquery.js';
 import { freecadPath, openInFreecad, removeDir, runScript } from './server/freecad.js';
 import { read3mf } from './server/threemf.js';
 import { plateTo3mf } from './server/orca.js';
 import * as orcagui from './server/orcagui.js';
 import * as library from './server/library.js';
 import { provider, search } from './server/search.js';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 // Dev/preview-server bridge: browsers can't talk to Flashforge's HTTP API (no CORS), run a slicer or run
@@ -40,6 +42,8 @@ function bridge() {
         if (!q) return json(res, 400, { error: 'missing q' });
         return json(res, 200, await search(q, Math.min(+url.searchParams.get('n') || 5, 10), req.headers['x-serper-key']));
       }
+      if (url.pathname === '/api/cadquery/status') return json(res, 200, await cadqueryStatus());
+      if (url.pathname === '/api/cadquery/install' && req.method === 'POST') { installCadquery(); return json(res, 200, await cadqueryStatus()); }
       if (url.pathname === '/api/freecad/status') return json(res, 200, { available: !!freecadPath() });
       if (url.pathname === '/api/freecad/run' && req.method === 'POST') {
         const { dir, result } = await runScript((await body(req)).toString());

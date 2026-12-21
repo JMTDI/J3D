@@ -3,7 +3,7 @@
 // replaces the single "cad" mesh in the scene.
 import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
-import { generateCad, runCad } from './cad.js';
+import { generateCad, generateCq, runCad } from './cad.js';
 import { toSTL } from './print.js';
 import * as analyze from './analyze.js';
 
@@ -237,8 +237,34 @@ export const KINDS = {
     code: f => { const pts = PTS(f.pts); if (pts.length < 3) throw new Error('A sketch needs at least 3 points');
       const circ = String(f.circles || '').split(/[;\n]/).map(c => c.split(',').map(num)).filter(c => c.length === 3 && c[2] > 0).map(c => `(${c.join(', ')})`);
       return `result = combine(result, csketch([${pts.join(', ')}], [${parseCons(f.cons, pts.length).join(', ')}], [${circ.join(', ')}], ${num(f.h)}, ${num(f.z)}), "${OP(f)}")`; } },
+  cadquery: { label: 'CadQuery', icon: 'cq', op: false, def: { code: `# Parameters: plain numbers here show up as editable fields below.
+width = 60
+depth = 40
+height = 25
+wall = 2
+hole = 5
+
+result = (
+    cq.Workplane("XY").box(width, depth, height, centered=(False, False, False))
+    .faces(">Z").shell(-wall)
+    .faces("<Z").workplane().center(width / 2, depth / 2).hole(hole)
+)
+` },
+    help: 'A CadQuery (Python) script; assign the finished solid to `result`. Numbers defined at the top become editable parameters.',
+    code: f => `result = cq_solid(${JSON.stringify(String(f.code || ''))})` },
   script: { label: 'Script', icon: '</>', op: false, def: { code: 'result = Part.makeBox(40, 30, 20)' }, code: f => String(f.code || '') },
 };
+
+// Top-level `name = number` lines before the first `result` assignment are the script's parameters.
+export function cqParams(code) {
+  const out = [];
+  for (const line of String(code).split('\n')) {
+    if (/^\s*result\s*=/.test(line)) break;
+    const m = line.match(/^([A-Za-z_]\w*)\s*=\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*(?:#.*)?$/);
+    if (m && !out.some(o => o.name === m[1])) out.push({ name: m[1], value: +m[2] });
+  }
+  return out;
+}
 
 const MATES = { none: 'Free', stack: 'Stack on top, centred', top: 'On top (keep X/Y)', center: 'Centre on (keep Z)', side: 'Beside (+X)', front: 'Beside (+Y)' };
 
@@ -441,14 +467,33 @@ function renderProps() {
   head.textContent = `Properties — ${k.label}`;
   box.appendChild(head);
 
-  if (f.type === 'script') {
+  if (f.type === 'script' || f.type === 'cadquery') {
+    if (k.help) { const h = document.createElement('div'); h.className = 'muted'; h.textContent = k.help; box.appendChild(h); }
     const ta = document.createElement('textarea');
-    ta.rows = 10; ta.spellcheck = false; ta.value = f.code;
+    ta.rows = 12; ta.spellcheck = false; ta.value = f.code;
     ta.oninput = () => { f.code = ta.value; };
     const run = document.createElement('button');
     run.textContent = 'Run script'; run.className = 'primary wide';
     run.onclick = () => rebuild();
-    box.append(ta, run);
+    box.appendChild(ta);
+    const params = f.type === 'cadquery' ? cqParams(f.code) : [];
+    if (params.length) {
+      const grid = document.createElement('div');
+      grid.className = 'pgrid';
+      for (const p of params) {
+        const inp = document.createElement('input');
+        inp.type = 'number'; inp.step = 'any'; inp.value = p.value;
+        inp.oninput = () => {
+          if (inp.value === '' || !isFinite(+inp.value)) return;
+          f.code = f.code.replace(new RegExp(`^(${p.name}\\s*=\\s*)[-+0-9.eE]+`, 'm'), `$1${+inp.value}`);
+          ta.value = f.code;
+          schedule();
+        };
+        field(p.name, inp).forEach(n => grid.appendChild(n));
+      }
+      box.appendChild(grid);
+    }
+    box.appendChild(run);
   } else {
     if (k.help) { const h = document.createElement('div'); h.className = 'muted'; h.textContent = k.help; box.appendChild(h); }
     const grid = document.createElement('div');
@@ -514,7 +559,7 @@ export function normalizeFeatures(list) {
   if (!Array.isArray(list) || !list.length) throw new Error('the model returned no features');
   return list.slice(0, 40).map((raw, n) => {
     const k = KINDS[raw?.type];
-    if (!k || raw.type === 'script') throw new Error(`feature ${n + 1}: unknown type "${raw?.type}"`);
+    if (!k || raw.type === 'script' || raw.type === 'cadquery') throw new Error(`feature ${n + 1}: unknown type "${raw?.type}"`);
     const f = { type: raw.type, enabled: true, ...JSON.parse(JSON.stringify(k.def)) };
     if (k.op) f.op = raw.op === 'cut' ? 'cut' : 'add';
     for (const key of [...k.fields.map(x => x[0]), ...(k.edges ? ['edges'] : [])]) {
@@ -537,8 +582,17 @@ async function buildFeatures(list) {
   return { features, result };
 }
 
-export async function generate(prompt, c, replaceAll, onStatus, history = []) {
-  const out = await generateCad(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel }, onStatus, history, buildFeatures);
+// CadQuery mode: the model writes the script itself; it becomes one editable CadQuery feature.
+async function buildCq(code) {
+  const features = [{ type: 'cadquery', enabled: true, code }];
+  const result = await runCad(compile([{ ...newBody(1), features }]));
+  if (!result.ok) throw new Error(result.error);
+  return { features, result };
+}
+
+export async function generate(prompt, c, replaceAll, onStatus, history = [], engine = 'freecad') {
+  const ai = { url: c.aiUrl, key: c.aiKey, model: c.aiModel };
+  const out = engine === 'cadquery' ? await generateCq(prompt, ai, onStatus, history, buildCq) : await generateCad(prompt, ai, onStatus, history, buildFeatures);
   if (replaceAll) [...ctx.meshes].forEach(ctx.removeMesh);
   state.features = out.features;
   state.sel = -1;
@@ -569,6 +623,17 @@ export async function openInFreecad() {
   $('cad-status').textContent = 'Opening FreeCAD…';
 }
 
+// Shows an install prompt when the CadQuery engine is missing; polls while pip runs.
+async function cqStatus() {
+  const j = await fetch('/api/cadquery/status').then(r => r.json()).catch(() => null);
+  if (!j) return;
+  $('cq-row').hidden = j.state === 'ready';
+  $('cq-install').hidden = j.state === 'installing';
+  $('cq-text').textContent = j.state === 'installing' ? 'Installing CadQuery… ' + (j.progress?.[j.progress.length - 1] || '').slice(0, 60)
+    : j.error ? 'CadQuery install failed: ' + j.error : "CadQuery isn't installed (needed for CadQuery scripts).";
+  if (j.state === 'installing') setTimeout(cqStatus, 2500);
+}
+
 export function init(c) {
   ctx = c;
   const bar = $('feature-bar');
@@ -582,6 +647,11 @@ export function init(c) {
   $('cad-open').onclick = () => openInFreecad().catch(e => ctx.toast('FreeCAD: ' + e.message, 6000));
   fetch('/api/freecad/status').then(r => r.json()).then(j => { if (!j.available) $('cad-details').style.display = 'none'; })
     .catch(() => { $('cad-details').style.display = 'none'; });
+  cqStatus();
+  $('cq-install').onclick = async () => {
+    await fetch('/api/cadquery/install', { method: 'POST' }).catch(() => {});
+    cqStatus();
+  };
   analyze.init(c, () => compile(), cadMesh);
   render();
 }

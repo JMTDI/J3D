@@ -53,7 +53,7 @@ export function offlineFeatures(prompt) {
   return { name: key, features: T[key]() };
 }
 
-async function chat({ url, key, model }, messages) {
+async function chat({ url, key, model }, messages, asJson = true) {
   const res = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
@@ -62,6 +62,7 @@ async function chat({ url, key, model }, messages) {
   });
   if (!res.ok) throw new Error(`AI request failed (${res.status})`);
   const text = (await res.json()).choices?.[0]?.message?.content ?? '';
+  if (!asJson) return text;
   const json = text.match(/\{[\s\S]*\}/);
   if (!json) throw new Error('AI returned no JSON');
   return json[0];
@@ -96,4 +97,118 @@ export async function runCad(script) {
   const out = await r.json();
   if (out.ok === undefined) throw new Error(out.error || 'FreeCAD request failed');
   return out;
+}
+
+// ---- CadQuery: the model writes a Python script instead of a feature tree ----
+
+export const CQ_SYSTEM = `You write CadQuery (Python) scripts for 3D-printable parts. Reply with ONLY the script in one \`\`\`python block, no prose.
+Rules:
+- Start with "import cadquery as cq" (math is also available). No other imports, no file or system access.
+- Units are millimetres, Z is up, the part rests on z=0 and fits within 200 mm. Build ONE connected solid.
+- Put every design dimension as a plain number on its own line at the top ("width = 60", optional "# comment"), before any other code, so the user can tweak them.
+- Assign the finished solid to a variable named result (a cq.Workplane).
+- Design for FDM printing: walls at least 1.2 mm, clearance holes +0.4 mm over the screw or part, avoid overhangs steeper than 45 degrees or give them chamfers, flat faces on the bed, fillet or chamfer sharp edges.
+Example (rounded box with a lid recess):
+\`\`\`python
+import cadquery as cq
+width = 60
+depth = 40
+height = 25
+wall = 2
+radius = 3
+
+result = (
+    cq.Workplane("XY").box(width, depth, height, centered=(False, False, False))
+    .edges("|Z").fillet(radius)
+    .faces(">Z").shell(-wall)
+)
+\`\`\``;
+
+const CQ = {
+  enclosure: `import cadquery as cq
+width = 80
+depth = 50
+height = 30
+wall = 2
+radius = 3
+hole = 5
+
+result = (
+    cq.Workplane("XY").box(width, depth, height, centered=(False, False, False))
+    .edges("|Z").fillet(radius)
+    .faces(">Z").shell(-wall)
+    .faces("<Z").workplane().center(width / 2, depth / 2).hole(hole)
+)
+`,
+  bracket: `import cadquery as cq
+length = 50
+height = 40
+width = 25
+thickness = 4
+hole = 5
+
+base = cq.Workplane("XY").box(length, width, thickness, centered=(False, False, False))
+wall = cq.Workplane("XY").box(thickness, width, height, centered=(False, False, False))
+result = (
+    base.union(wall)
+    .faces(">Z[-2]").workplane(centerOption="CenterOfBoundBox").pushPoints([(8, 0), (-8, 0)]).hole(hole)
+    .edges("|Y").edges(">Z or <X").fillet(1)
+)
+`,
+  plate: `import cadquery as cq
+length = 80
+width = 50
+thickness = 4
+hole = 4.4
+inset = 6
+
+result = (
+    cq.Workplane("XY").box(length, width, thickness, centered=(False, False, False))
+    .faces(">Z").workplane(origin=(0, 0, thickness))
+    .pushPoints([(inset, inset), (length - inset, inset), (length - inset, width - inset), (inset, width - inset)])
+    .hole(hole)
+    .edges("|Z").fillet(inset / 2)
+)
+`,
+  spacer: `import cadquery as cq
+outer = 12
+inner = 5.4
+height = 10
+
+result = cq.Workplane("XY").circle(outer / 2).circle(inner / 2).extrude(height).faces(">Z").chamfer(0.5)
+`,
+};
+const CQ_ALIAS = { box: 'enclosure', case: 'enclosure', housing: 'enclosure', cover: 'enclosure', l: 'bracket', mount: 'bracket', angle: 'bracket', base: 'plate', panel: 'plate', mounting: 'plate', washer: 'spacer', standoff: 'spacer', ring: 'spacer', tube: 'spacer', nut: 'spacer' };
+
+export function offlineCq(prompt) {
+  const w = prompt.toLowerCase().split(/\W+/);
+  const key = w.map(x => (CQ[x] ? x : CQ_ALIAS[x])).find(Boolean) || 'enclosure';
+  return { name: key, code: CQ[key] };
+}
+
+const stripFence = t => {
+  const m = t.match(/```(?:python|py)?\s*\n([\s\S]*?)```/) || t.match(/```(?:python|py)?\s*\n([\s\S]*)$/);
+  return (m ? m[1] : t).trim() + '\n';
+};
+
+// `build(code)` runs the script through CadQuery (via FreeCAD) and throws on failure; errors go back for up to two repairs.
+export async function generateCq(prompt, ai, onStatus = () => {}, history = [], build) {
+  if (!ai.url) {
+    const o = offlineCq(prompt);
+    const { features, result } = await build(o.code);
+    return { name: o.name, features, result, raw: o.code, source: 'offline' };
+  }
+  const msgs = [{ role: 'system', content: CQ_SYSTEM }, ...history, { role: 'user', content: prompt }];
+  let raw = stripFence(await chat(ai, msgs, false));
+  for (let i = 0; ; i++) {
+    onStatus(i ? `Fixing the script (attempt ${i + 1})…` : 'Running the CadQuery script…');
+    try {
+      const { features, result } = await build(raw);
+      return { name: prompt.slice(0, 30), features, result, raw, source: 'ai' };
+    } catch (e) {
+      if (i >= 2) throw e;
+      msgs.push({ role: 'assistant', content: '```python\n' + raw + '```' }, { role: 'user', content: `That failed: ${e.message}\nFix it and reply with the full corrected script in one python block only.` });
+      raw = stripFence(await chat(ai, msgs, false));
+    }
+  }
 }
