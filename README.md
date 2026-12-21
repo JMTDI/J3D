@@ -64,6 +64,7 @@ In **CAD solid (FreeCAD)** mode the model returns an editable feature tree (cons
 Toolbar-free: **Model library…** at the top of the left panel.
 
 - **Thingiverse**: search and download straight into the scene. Needs a free app token (thingiverse.com/developers) in Settings → Model library.
+- **MakerWorld**: search and file lists work without an account. MakerWorld only serves downloads to logged-in users, so download the 3MF on the site and drop it on J3D. Optionally paste your makerworld.com `token` cookie in Settings to try direct download (untested).
 - **Printables**: search and preview work without an account. Printables protects downloads with a Turnstile check, so download the file in your browser and drop it on J3D.
 - **Link**: paste a direct https link to an STL/3MF/OBJ. Local and private addresses are refused, and files are capped at 120 MB.
 - **File / drag and drop**: STL, OBJ and 3MF.

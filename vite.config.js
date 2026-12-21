@@ -28,7 +28,7 @@ function bridge() {
         if (!q) return json(res, 400, { error: 'missing q' });
         return json(res, 200, await library.search(url.searchParams.get('provider'), q, Math.max(1, +url.searchParams.get('page') || 1), req.headers['x-thingiverse-token'] || ''));
       }
-      if (url.pathname === '/api/library/files') return json(res, 200, await library.files(url.searchParams.get('provider'), url.searchParams.get('id') || '', req.headers['x-thingiverse-token'] || ''));
+      if (url.pathname === '/api/library/files') return json(res, 200, await library.files(url.searchParams.get('provider'), url.searchParams.get('id') || '', req.headers['x-thingiverse-token'] || '', req.headers['x-makerworld-token'] || ''));
       if (url.pathname === '/api/library/download') {
         const { buf, name } = await library.download(url.searchParams.get('url') || '', req.headers['x-thingiverse-token'] || '');
         res.setHeader('Content-Type', 'application/octet-stream'); res.setHeader('X-File-Name', encodeURIComponent(name));

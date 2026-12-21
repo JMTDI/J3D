@@ -8,7 +8,10 @@ import { setWorkspace } from './prepare.js';
 const $ = id => document.getElementById(id);
 let ctx, seq = 0, page = 1, last = null;
 
-const tokenHeader = () => { const t = $('lib-token').value.trim(); return t ? { 'X-Thingiverse-Token': t } : {}; };
+const tokenHeader = () => {
+  const t = $('lib-token').value.trim(), m = $('lib-mwtoken').value.trim();
+  return { ...(t && { 'X-Thingiverse-Token': t }), ...(m && { 'X-Makerworld-Token': m }) };
+};
 async function api(path) {
   const r = await fetch(path, { headers: tokenHeader() });
   const j = await r.json().catch(() => ({}));
@@ -88,7 +91,7 @@ async function openModel(it) {
     box.append(head);
     const a = el('a', 'muted', 'View on ' + it.provider + ' (check the license before printing or sharing)'); a.href = it.url; a.target = '_blank'; a.rel = 'noopener';
     box.append(a);
-    if (list.some(f => f.manual)) box.append(el('p', 'muted', 'Printables only allows downloads from its own site. Download the file there, then drop it onto this page or use "Import file from this device".'));
+    if (list.some(f => f.manual)) box.append(el('p', 'muted', 'This site only allows downloads from its own pages (login or bot check). Download the file there, then drop it onto this page or use "Import file from this device".'));
     if (!list.length) box.append(el('p', 'muted', 'No STL, 3MF or OBJ files were found for this model.'));
     for (const f of list) {
       const row = el('div', 'lib-file');

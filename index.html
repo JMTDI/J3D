@@ -302,7 +302,7 @@
 <dialog id="lib-dlg">
   <h2>Model library</h2>
   <div class="lib-bar">
-    <select id="lib-provider"><option value="thingiverse">Thingiverse</option><option value="printables">Printables (search; manual download)</option></select>
+    <select id="lib-provider"><option value="thingiverse">Thingiverse</option><option value="makerworld">MakerWorld (search; login for download)</option><option value="printables">Printables (search; manual download)</option></select>
     <input id="lib-q" placeholder="Search models" autocomplete="off" />
     <button id="lib-go" class="primary">Search</button>
   </div>
@@ -340,7 +340,8 @@
       <p class="muted">Used by the chat's Search web option. Stored in this browser only and sent to your local J3D server, which calls serper.dev.</p>
       <h4>Model library</h4>
       <label>Thingiverse app token <input id="lib-token" type="password" autocomplete="off" placeholder="from thingiverse.com/developers" /></label>
-      <p class="muted">Needed for Thingiverse search only. Printables and link/file import work without it.</p>
+      <label>MakerWorld token (optional) <input id="lib-mwtoken" type="password" autocomplete="off" placeholder="the 'token' cookie from makerworld.com" /></label>
+      <p class="muted">Needed for Thingiverse search only. MakerWorld and Printables search work without one; the MakerWorld token only enables direct 3MF downloads. Link/file import always works.</p>
       <h4>Printer</h4>
       <label>Type
         <select id="pr-type">

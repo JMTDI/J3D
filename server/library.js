@@ -18,6 +18,7 @@ async function get(url, headers = {}, init = {}) {
 
 export const providers = [
   { id: 'thingiverse', name: 'Thingiverse', needsToken: true },
+  { id: 'makerworld', name: 'MakerWorld', needsToken: false },
   { id: 'printables', name: 'Printables (search only)', needsToken: false },
 ];
 
@@ -51,14 +52,42 @@ async function printablesFiles(id) {
   return (d.print?.stls || []).filter(f => /\.(stl|3mf|obj)$/i.test(f.name)).map(f => ({ name: f.name, size: f.fileSize, manual: true }));
 }
 
+const MW = 'https://makerworld.com/api/v1';
+const mwHeaders = token => ({ Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) });
+
+async function makerworldSearch(q, page) {
+  const j = await (await get(`${MW}/search-service/select/design2?keyword=${encodeURIComponent(q)}&limit=18&offset=${(page - 1) * 18}`, mwHeaders())).json();
+  return (j.hits || []).filter(t => !t.nsfw).map(t => ({ provider: 'makerworld', id: String(t.id), name: t.title, thumb: t.cover, author: t.designCreator?.name, url: `https://makerworld.com/models/${t.id}-${t.slug}`, likes: t.likeCount, license: t.license }));
+}
+
+// MakerWorld only serves downloads to logged-in users. With a session token we ask for the 3MF link; without one the files are listed for manual download.
+async function makerworldFiles(id, token) {
+  const d = await (await get(`${MW}/design-service/design/${encodeURIComponent(id)}`, mwHeaders())).json();
+  const out = [];
+  for (const i of d.instances || []) {
+    const name = `${i.title || d.title} (plate ${i.id}).3mf`;
+    let url;
+    if (token) {
+      try {
+        const r = await (await get(`${MW}/design-service/instance/${i.id}/f3mf?type=download`, mwHeaders(token))).json();
+        url = r.url || r.data?.url;
+      } catch { /* fall back to manual */ }
+    }
+    out.push(url ? { name, url } : { name, manual: true });
+  }
+  return out;
+}
+
 export async function search(provider, q, page = 1, token = '') {
   if (provider === 'thingiverse') return thingiverseSearch(q, page, token);
+  if (provider === 'makerworld') return makerworldSearch(q, page);
   if (provider === 'printables') return printablesSearch(q, page);
   throw new Error('unknown provider');
 }
 
-export async function files(provider, id, token = '') {
+export async function files(provider, id, token = '', mwToken = '') {
   if (provider === 'thingiverse') return thingiverseFiles(id, token);
+  if (provider === 'makerworld') return makerworldFiles(id, mwToken);
   if (provider === 'printables') return printablesFiles(id);
   throw new Error('unknown provider');
 }
