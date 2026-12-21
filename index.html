@@ -59,6 +59,8 @@
       <div id="info" class="muted"></div>
     </section>
     <section>
+      <h3>Printer</h3>
+      <button id="send-gcode" class="wide">Send sliced G-code…</button>
       <h3>Export</h3>
       <div class="grid">
         <button id="exp-stl">STL</button>
@@ -93,10 +95,14 @@
           <option value="download">Download only</option>
           <option value="octoprint">OctoPrint</option>
           <option value="moonraker">Moonraker (Klipper)</option>
+          <option value="flashforge">Flashforge AD5X / 5M (LAN)</option>
         </select>
       </label>
-      <label>Printer URL <input id="pr-url" placeholder="http://octopi.local" /></label>
-      <label>API key <input id="pr-key" type="password" /></label>
+      <label>Printer URL / IP <input id="pr-url" placeholder="http://octopi.local or 192.168.1.50" /></label>
+      <label>API key / Check code <input id="pr-key" type="password" /></label>
+      <label id="pr-serial-row">Serial number (Flashforge) <input id="pr-serial" placeholder="SNADVA5M…" /></label>
+      <div class="grid"><button type="button" id="pr-test">Test printer</button></div>
+      <p class="muted" id="pr-msg">Flashforge: enable LAN mode on the printer; the check code is shown in its network settings. AD5X build volume is 220×220×220 mm.</p>
       <div class="grid">
         <label>Bed X (mm) <input id="bed-x" type="number" value="220" /></label>
         <label>Bed Y (mm) <input id="bed-y" type="number" value="220" /></label>

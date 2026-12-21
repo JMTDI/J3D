@@ -2,18 +2,18 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { detectLocal, generate, listModels } from './ai.js';
-import { bounds, download, sendToPrinter, toGLB, toOBJ, toSTL } from './print.js';
+import { bounds, download, flashforgeDetail, sendFlashforge, sendToPrinter, slicerAvailable, sliceStl, toGLB, toOBJ, toSTL } from './print.js';
 
 const $ = id => document.getElementById(id);
 const store = JSON.parse(localStorage.getItem('j3d-settings') || '{}');
 const cfg = () => ({
   aiUrl: $('ai-url').value.trim(), aiKey: $('ai-key').value.trim(), aiModel: $('ai-model').value.trim(),
-  type: $('pr-type').value, url: $('pr-url').value.trim(), key: $('pr-key').value.trim(),
+  type: $('pr-type').value, serial: $('pr-serial').value.trim(), url: $('pr-url').value.trim(), key: $('pr-key').value.trim(),
   bed: [+$('bed-x').value || 220, +$('bed-y').value || 220, +$('bed-z').value || 250],
 });
 for (const [k, v] of Object.entries(store)) if ($(k)) $(k).value = v;
 function saveSettings() {
-  const ids = ['ai-url', 'ai-key', 'ai-model', 'pr-type', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
+  const ids = ['ai-url', 'ai-key', 'ai-model', 'pr-type', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
   localStorage.setItem('j3d-settings', JSON.stringify(Object.fromEntries(ids.map(i => [i, $(i).value]))));
   rebuildBed();
   updateInfo();
@@ -222,6 +222,32 @@ renderer.domElement.addEventListener('pointerup', e => {
 });
 
 // settings
+$('pr-type').onchange = () => {
+  if ($('pr-type').value === 'flashforge') { $('bed-x').value = $('bed-y').value = $('bed-z').value = 220; }
+};
+$('pr-test').onclick = async () => {
+  const c = cfg();
+  try {
+    if (c.type !== 'flashforge') throw new Error('Test is available for Flashforge only');
+    const d = await flashforgeDetail(c);
+    $('pr-msg').textContent = `Connected: ${d.name || 'printer'} — ${d.status}, firmware ${d.firmwareVersion}`;
+  } catch (e) { $('pr-msg').textContent = 'Failed: ' + e.message; }
+};
+$('send-gcode').onclick = () => {
+  const c = cfg();
+  if (c.type !== 'flashforge') return toast('Set the printer type to Flashforge in Settings first');
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.gcode,.gx';
+  inp.onchange = async () => {
+    const f = inp.files[0];
+    if (!f) return;
+    try {
+      await sendFlashforge(f, f.name, c, { print: confirm(`Start printing ${f.name} now?`) });
+      toast('G-code sent to printer ✓');
+    } catch (e) { toast('Printer error: ' + e.message, 6000); }
+  };
+  inp.click();
+};
 $('settings').onclick = () => $('settings-dlg').showModal();
 $('settings-dlg').addEventListener('close', saveSettings);
 
@@ -290,6 +316,19 @@ $('print').onclick = async () => {
   if (Math.abs(b.min.y) > 0.5 && !confirm('Model is not sitting on the bed. Drop it first?') ) return;
   if (b.min.y !== 0 && Math.abs(b.min.y) > 0.5) dropToBed();
   const blob = new Blob([toSTL(meshes)], { type: 'model/stl' });
+  if (c.type === 'flashforge') {
+    if (!(await slicerAvailable().catch(() => false))) {
+      download(blob, 'model.stl');
+      return toast('STL downloaded. Slice it (Orca-Flashforge/FlashPrint), then use "Send sliced G-code". Or set J3D_SLICER_CMD to slice here.', 9000);
+    }
+    try {
+      toast('Slicing…', 60000);
+      const gcode = await sliceStl(blob);
+      await sendFlashforge(gcode, 'j3d-model.gcode', c, { print: confirm('Uploaded. Start printing now?') });
+      toast('Sent to Flashforge ✓');
+    } catch (e) { toast('Print error: ' + e.message, 8000); }
+    return;
+  }
   if (c.type === 'download' || !c.url) { download(blob, 'model.stl'); return toast('STL downloaded — open it in your slicer to print'); }
   try { await sendToPrinter(blob, 'j3d-model.stl', c); toast('Sent to printer ✓'); }
   catch (e) { toast('Printer error: ' + e.message + ' (downloading STL instead)', 6000); download(blob, 'model.stl'); }

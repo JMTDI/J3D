@@ -33,6 +33,32 @@ export const toOBJ = meshes => new OBJExporter().parse(exportGroup(meshes));
 export const toGLB = meshes =>
   new Promise((res, err) => new GLTFExporter().parse(exportGroup(meshes), res, err, { binary: true }));
 
+const ffQuery = (cfg, extra = {}) => new URLSearchParams({
+  ip: cfg.url.replace(/^https?:\/\//, '').replace(/[:/].*$/, ''), serial: cfg.serial, code: cfg.key, ...extra,
+});
+
+export async function flashforgeDetail(cfg) {
+  const r = await (await fetch('/api/flashforge/detail?' + ffQuery(cfg))).json();
+  if (r.error) throw new Error(r.error);
+  if (r.code !== 0) throw new Error(r.message);
+  return r.detail;
+}
+
+export const slicerAvailable = async () => (await (await fetch('/api/slicer')).json()).available;
+
+export async function sliceStl(blob) {
+  const r = await fetch('/api/slice', { method: 'POST', body: blob });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Slicer failed (${r.status})`);
+  return r.blob();
+}
+
+export async function sendFlashforge(gcode, name, cfg, { print = false, level = true } = {}) {
+  const q = ffQuery(cfg, { name, print: print ? '1' : '0', level: level ? '1' : '0' });
+  const r = await (await fetch('/api/flashforge/upload?' + q, { method: 'POST', body: gcode })).json();
+  if (r.error) throw new Error(r.error);
+  if (r.code !== 0) throw new Error(r.message);
+}
+
 export async function sendToPrinter(blob, name, cfg) {
   const base = cfg.url.replace(/\/$/, '');
   const form = new FormData();
