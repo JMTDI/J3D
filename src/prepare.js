@@ -139,7 +139,7 @@ export async function slice() {
     $('stats').innerHTML = [['Time', st.time], ['Filament', st.grams && `${(+st.grams).toFixed(1)} g · ${(st.mm / 1000).toFixed(2)} m`], ['Layers', st.layers || layerEnd.length]]
       .filter(r => r[1]).map(r => `<div class="stat"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('');
     $('slice-msg').textContent = `Sliced in ${Math.round((Date.now() - t0) / 1000)} s`;
-    for (const id of ['prep-print', 'prep-send', 'prep-export']) $(id).disabled = false;
+    for (const id of ['prep-print', 'prep-send', 'prep-export', 'prep-export3mf']) $(id).disabled = false;
     setStale(false);
     showPreview(true);
   } catch (e) {
@@ -149,14 +149,28 @@ export async function slice() {
   } finally { clearInterval(tick); btn.disabled = false; }
 }
 
+// Orca-Flashforge sends a .3mf package (G-code, thumbnail, metadata). Try that first and fall back to plain G-code.
+async function sendFlashforgeBest(c, start, tools) {
+  if (c.format !== 'gcode') {
+    try {
+      const r = await fetch('/api/slice/last3mf');
+      if (!r.ok) throw new Error('no 3MF');
+      await sendFlashforge(await r.blob(), name.replace(/\.gcode$/, '') + '.3mf', c, { print: start, tools });
+      return '3MF';
+    } catch (e) { ctx.toast('Printer did not take the 3MF (' + e.message + '). Sending plain G-code instead.', 5000); }
+  }
+  await sendFlashforge(new Blob([gcode]), name, c, { print: start, tools });
+  return 'G-code';
+}
+
 async function deliver(start) {
   const c = ctx.cfg();
   if (!gcode) return;
   try {
     if (c.type === 'flashforge') {
       const tools = sliceSlots.length > 1 ? sliceSlots.map(n => ({ tool: n - 1, color: orca.slots[n - 1].color.toUpperCase(), material: (slotSel(n).value.match(/PLA|PETG|ABS|ASA|TPU|PA|PC/)?.[0] || 'PLA') })) : [];
-      await sendFlashforge(new Blob([gcode]), name, c, { print: start, tools });
-      ctx.toast(start ? 'Print started' : 'G-code sent to printer');
+      const sent = await sendFlashforgeBest(c, start, tools);
+      ctx.toast(start ? `Print started (${sent})` : `Sent to printer (${sent})`);
     } else if (c.url && c.type !== 'download') {
       await sendToPrinter(new Blob([gcode]), name, c);
       ctx.toast('Sent to printer');
@@ -270,6 +284,11 @@ export async function init(c) {
   $('prep-print').onclick = () => confirm('Start printing on your printer now?') && deliver(true);
   $('prep-send').onclick = () => deliver(false);
   $('prep-export').onclick = () => download(new Blob([gcode]), name, 'text/plain');
+  $('prep-export3mf').onclick = async () => {
+    const r = await fetch('/api/slice/last3mf');
+    if (!r.ok) return ctx.toast('Slice the plate first', 4000);
+    download(await r.blob(), name.replace(/\.gcode$/, '') + '.gcode.3mf', 'model/3mf');
+  };
   try {
     const info = await slicerInfo();
     if (!info.available) { $('slice-msg').textContent = 'OrcaSlicer not found — install it to slice here.'; $('slice').disabled = true; return; }

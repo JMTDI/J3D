@@ -17,12 +17,12 @@ const OFFLINE = '__offline__';
 const store = JSON.parse(localStorage.getItem('j3d-settings') || '{}');
 const cfg = () => ({
   aiUrl: $('model-pick').value === OFFLINE ? '' : $('ai-url').value.trim(), aiKey: $('ai-key').value.trim(), aiModel: $('ai-model').value.trim(),
-  type: $('pr-type').value, serial: $('pr-serial').value.trim(), url: $('pr-url').value.trim(), key: $('pr-key').value.trim(),
+  type: $('pr-type').value, format: $('pr-format').value, serial: $('pr-serial').value.trim(), url: $('pr-url').value.trim(), key: $('pr-key').value.trim(),
   bed: [+$('bed-x').value || 220, +$('bed-y').value || 220, +$('bed-z').value || 250],
 });
 for (const [k, v] of Object.entries(store)) if ($(k)) $(k).value = v;
 function saveSettings() {
-  const ids = ['sl-process', 'sl-filament', 'pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-brim', 'pp-layer', 'pp-speed', 'pp-seam', 'pp-ironing', 'pp-fuzzy', 'pp-supporttype', 'pp-raft', 'pp-nozzle', 'pp-bed', 'pp-extra', 'pp-fextra', 'ai-url', 'ai-key', 'ai-model', 'search-key', 'lib-token', 'lib-mwtoken', 'pr-type', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
+  const ids = ['sl-process', 'sl-filament', 'pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-brim', 'pp-layer', 'pp-speed', 'pp-seam', 'pp-ironing', 'pp-fuzzy', 'pp-supporttype', 'pp-raft', 'pp-nozzle', 'pp-bed', 'pp-extra', 'pp-fextra', 'ai-url', 'ai-key', 'ai-model', 'search-key', 'lib-token', 'lib-mwtoken', 'pr-type', 'pr-format', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
   localStorage.setItem('j3d-settings', JSON.stringify({ ...Object.fromEntries(ids.map(i => [i, $(i).value])), 'pp-support': String($('pp-support').checked), 'pp-spiral': String($('pp-spiral').checked) }));
   rebuildBed();
   updateInfo();

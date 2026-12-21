@@ -1,11 +1,11 @@
 import { freecadPath, openInFreecad, removeDir, runScript } from './server/freecad.js';
 import { read3mf } from './server/threemf.js';
-import { allSettings, listProfiles, orcaConfig, plateTo3mf, slice } from './server/orca.js';
+import { LAST_3MF, allSettings, listProfiles, orcaConfig, plateTo3mf, slice } from './server/orca.js';
 import { importProfiles, removeUser } from './server/profiles.js';
 import * as library from './server/library.js';
 import { provider, search } from './server/search.js';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readFile as readLast } from 'node:fs/promises';
 
 // Dev/preview-server bridge: browsers can't talk to Flashforge's HTTP API (no CORS), run a slicer or run
 // FreeCAD, so these endpoints do it server-side. Only this machine may call them.
@@ -78,6 +78,12 @@ function bridge() {
       if (url.pathname === '/api/plate3mf' && req.method === 'POST') {
         res.setHeader('Content-Type', 'model/3mf');
         return res.end(plateTo3mf(JSON.parse((await body(req)).toString())));
+      }
+      if (url.pathname === '/api/slice/last3mf') {
+        const f = await readLast(LAST_3MF).catch(() => null);
+        if (!f) return json(res, 404, { error: 'no sliced 3MF available; slice again' });
+        res.setHeader('Content-Type', 'model/3mf');
+        return res.end(f);
       }
       if (url.pathname === '/api/slice' && req.method === 'POST') {
         const raw = await body(req);

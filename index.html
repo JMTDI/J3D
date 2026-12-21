@@ -258,6 +258,7 @@
     <details class="ws-prepare" open><summary><span>Output</span></summary><div class="body">
       <button id="prep-print" class="primary wide" disabled>Print plate</button>
       <div class="two"><button id="prep-send" disabled>Send to printer</button><button id="prep-export" disabled>Export G-code</button></div>
+      <button id="prep-export3mf" class="wide" disabled>Export .gcode.3mf (Orca format)</button>
     </div></details>
     <details class="ws-prepare"><summary><span>Legend</span></summary><div class="body">
       <div id="legend"></div>
@@ -353,6 +354,9 @@
           <option value="moonraker">Moonraker (Klipper)</option>
           <option value="flashforge">Flashforge AD5X / 5M (LAN)</option>
         </select>
+      </label>
+      <label>Send format (Flashforge)
+        <select id="pr-format"><option value="3mf">3MF package, like Orca (falls back to G-code)</option><option value="gcode">Plain G-code</option></select>
       </label>
       <label>Printer URL / IP <input id="pr-url" placeholder="http://octopi.local or 192.168.1.50" /></label>
       <label>API key / Check code <input id="pr-key" type="password" /></label>

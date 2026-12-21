@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { build3mf } from './threemf.js';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { listUser, userDir } from './profiles.js';
@@ -20,6 +20,7 @@ export function orcaConfig() {
   return { cmd: cmd.split(/\s+/), profiles: dirs.find(d => existsSync(join(d, 'machine'))) };
 }
 
+export const LAST_3MF = join(homedir(), '.cache', 'j3d', 'last.gcode.3mf');
 const AD5X = /@FF AD5X\.json$/;
 export const listProfiles = async (dir, kind) => {
   const sys = (await readdir(join(dir, kind)).catch(() => [])).filter(f => AD5X.test(f)).map(f => f.replace(/\.json$/, '')).sort();
@@ -164,10 +165,12 @@ export async function slice(input, q) {
       await writeFile(f, JSON.stringify(fil));
       filFiles.push(f);
     }
-    const args = [...cmd, '--slice', '0', '--outputdir', dir,
+    const args = [...cmd, '--slice', '0', '--outputdir', dir, '--export-3mf', 'plate.gcode.3mf',
       '--load-settings', [join(profiles, 'machine', 'Flashforge AD5X 0.4 nozzle.json'), join(dir, 'process.json')].join(';'),
       '--load-filaments', filFiles.join(';'), modelFile];
     await new Promise((ok, no) => execFile(args[0], args.slice(1), { timeout: 600000 }, (e, so, se) => (e ? no(new Error((se || so || e.message).slice(-400))) : ok())));
+    // the same package Orca-Flashforge sends to the printer (G-code + thumbnails + metadata)
+    await copyFile(join(dir, 'plate.gcode.3mf'), LAST_3MF).catch(() => rm(LAST_3MF, { force: true }));
     return await readFile(join(dir, 'plate_1.gcode'));
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
