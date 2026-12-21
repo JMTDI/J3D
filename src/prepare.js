@@ -175,26 +175,73 @@ export function setWorkspace(ws) {
   ctx.onWorkspace?.(ws);
 }
 
+// MaxRects packing (best short side fit) of each object's footprint, centred on the bed.
+// Objects are only turned 90 degrees when they do not fit the way they are.
+function pack(rects, W, H) {
+  let free = [{ x: 0, y: 0, w: W, h: H }];
+  const placed = [], failed = [];
+  const fit = (r, w, h) => {
+    let best = null;
+    for (const f of free) if (w <= f.w + 1e-6 && h <= f.h + 1e-6) {
+      const s = Math.min(f.w - w, f.h - h), l = Math.max(f.w - w, f.h - h);
+      if (!best || s < best.s || (s === best.s && l < best.l)) best = { f, s, l, x: f.x, y: f.y, w, h };
+    }
+    return best;
+  };
+  for (const r of rects) {
+    let pick = fit(r, r.w, r.h), turned = false;
+    if (!pick && !r.locked) { pick = fit(r, r.d, r.w); turned = !!pick; if (pick) pick.w = r.d, pick.h = r.w; }
+    if (!pick) { failed.push(r); continue; }
+    const used = { x: pick.x, y: pick.y, w: pick.w, h: pick.h };
+    const next = [];
+    for (const f of free) {
+      if (used.x >= f.x + f.w || used.x + used.w <= f.x || used.y >= f.y + f.h || used.y + used.h <= f.y) { next.push(f); continue; }
+      if (used.x > f.x) next.push({ x: f.x, y: f.y, w: used.x - f.x, h: f.h });
+      if (used.x + used.w < f.x + f.w) next.push({ x: used.x + used.w, y: f.y, w: f.x + f.w - used.x - used.w, h: f.h });
+      if (used.y > f.y) next.push({ x: f.x, y: f.y, w: f.w, h: used.y - f.y });
+      if (used.y + used.h < f.y + f.h) next.push({ x: f.x, y: used.y + used.h, w: f.w, h: f.y + f.h - used.y - used.h });
+    }
+    free = next.filter((a, i) => a.w > 0.01 && a.h > 0.01 && !next.some((b, j) => j !== i && a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h && (i > j || a.w < b.w || a.h < b.h)));
+    placed.push({ r, ...used, turned });
+  }
+  return { placed, failed };
+}
+
 function arrange() {
   const { cfg, toast, pushHistory } = ctx, meshes = ctx.solids();
   if (!meshes.length) return;
-  const [bx, by] = cfg().bed, gap = 8;
-  const boxes = meshes.map(m => new THREE.Box3().setFromObject(m));
+  const [bx, by] = cfg().bed, gap = 6, margin = 4;
+  const box = m => new THREE.Box3().setFromObject(m);
+  const boxes = meshes.map(box);
   const helpers = ctx.meshes.filter(h => h.userData.role).map(h => {
-    const c = new THREE.Box3().setFromObject(h).getCenter(new THREE.Vector3());
+    const c = box(h).getCenter(new THREE.Vector3());
     return { h, owner: meshes[boxes.findIndex(b => b.containsPoint(c))] };
   }).filter(x => x.owner);
+  const owners = new Set(helpers.map(x => x.owner));
   const before = new Map(meshes.map(m => [m, m.position.clone()]));
-  const items = meshes.map(m => { const b = new THREE.Box3().setFromObject(m); return { m, b, w: b.max.x - b.min.x, d: b.max.z - b.min.z }; })
-    .sort((a, b) => b.d - a.d);
-  let x = -bx / 2 + gap, z = -by / 2 + gap, row = 0;
-  for (const it of items) {
-    if (x + it.w > bx / 2 - gap && x > -bx / 2 + gap) { x = -bx / 2 + gap; z += row + gap; row = 0; }
-    if (z + it.d > by / 2 - gap) toast('Objects do not all fit on the plate', 5000);
-    it.m.position.x += x - it.b.min.x;
-    it.m.position.z += z - it.b.min.z;
-    x += it.w + gap; row = Math.max(row, it.d);
+  const rects = meshes.map((m, i) => ({ m, b: boxes[i], w: boxes[i].max.x - boxes[i].min.x + gap, d: boxes[i].max.z - boxes[i].min.z + gap, locked: owners.has(m) }))
+    .sort((a, b) => Math.max(b.w, b.d) * Math.min(b.w, b.d) - Math.max(a.w, a.d) * Math.min(a.w, a.d) || b.w - a.w);
+  const { placed, failed } = pack(rects, bx - 2 * margin + gap, by - 2 * margin + gap);
+  // centre the whole layout on the bed
+  const minX = Math.min(...placed.map(p => p.x)), maxX = Math.max(...placed.map(p => p.x + p.w - gap));
+  const minY = Math.min(...placed.map(p => p.y)), maxY = Math.max(...placed.map(p => p.y + p.h - gap));
+  const ox = -(maxX - minX) / 2 - minX, oz = -(maxY - minY) / 2 - minY;
+  for (const p of placed) {
+    const m = p.r.m;
+    if (p.turned) { m.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), Math.PI / 2); m.updateMatrixWorld(true); }
+    const b = box(m), cx = p.x + ox + (p.w - gap) / 2, cz = p.y + oz + (p.h - gap) / 2;
+    m.position.x += cx - (b.min.x + b.max.x) / 2;
+    m.position.z += cz - (b.min.z + b.max.z) / 2;
   }
+  // anything that cannot fit goes in a column beside the bed
+  let z = -by / 2;
+  for (const r of failed) {
+    const b = box(r.m);
+    r.m.position.x += bx / 2 + gap - b.min.x;
+    r.m.position.z += z - b.min.z;
+    z += r.d;
+  }
+  if (failed.length) toast(`${failed.length} object${failed.length === 1 ? ' does' : 's do'} not fit on the plate and ${failed.length === 1 ? 'was' : 'were'} placed beside it`, 6000);
   for (const { h, owner } of helpers) h.position.add(owner.position.clone().sub(before.get(owner)));
   pushHistory();
 }
