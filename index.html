@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>J3D — AI 3D Design &amp; Print</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <header>
+    <div class="logo">J<span>3D</span></div>
+    <div class="spacer"></div>
+    <button id="undo" title="Undo (Ctrl+Z)">↶</button>
+    <button id="redo" title="Redo (Ctrl+Y)">↷</button>
+    <button id="save">Save</button>
+    <button id="load">Load</button>
+    <button id="settings">⚙ Settings</button>
+    <button id="print" class="primary">🖨 Print</button>
+  </header>
+
+  <aside id="left">
+    <section>
+      <h3>✨ AI Generate</h3>
+      <textarea id="prompt" rows="3" placeholder="e.g. a toy robot with a cylindrical body, or a tall vase"></textarea>
+      <label class="row"><input type="checkbox" id="replace" /> Replace current scene</label>
+      <button id="generate" class="primary wide">Generate model</button>
+      <div id="aistatus" class="muted"></div>
+    </section>
+    <section>
+      <h3>Add shape</h3>
+      <div class="grid" id="shapes"></div>
+    </section>
+    <section>
+      <h3>Objects</h3>
+      <ul id="objects"></ul>
+    </section>
+  </aside>
+
+  <main id="viewport"></main>
+
+  <aside id="right">
+    <section>
+      <h3>Transform</h3>
+      <div class="grid">
+        <button data-mode="translate" class="mode active">Move</button>
+        <button data-mode="rotate" class="mode">Rotate</button>
+        <button data-mode="scale" class="mode">Scale</button>
+      </div>
+      <label>Color <input type="color" id="color" value="#4f9dff" /></label>
+      <div class="grid">
+        <button id="duplicate">Duplicate</button>
+        <button id="delete">Delete</button>
+      </div>
+      <button id="drop" class="wide">Drop to bed</button>
+      <label class="row"><input type="checkbox" id="snap" /> Snap to grid</label>
+    </section>
+    <section>
+      <h3>Print info</h3>
+      <div id="info" class="muted"></div>
+    </section>
+    <section>
+      <h3>Export</h3>
+      <div class="grid">
+        <button id="exp-stl">STL</button>
+        <button id="exp-obj">OBJ</button>
+        <button id="exp-glb">GLB</button>
+      </div>
+    </section>
+  </aside>
+
+  <dialog id="settings-dlg">
+    <form method="dialog">
+      <h2>Settings</h2>
+      <h4>AI (any OpenAI-compatible endpoint)</h4>
+      <label>Base URL <input id="ai-url" placeholder="https://api.openai.com/v1" /></label>
+      <label>API key <input id="ai-key" type="password" placeholder="sk-..." /></label>
+      <label>Model <input id="ai-model" placeholder="gpt-4o-mini" /></label>
+      <p class="muted">Keys are stored only in this browser. Leave blank to use the built-in offline generator.</p>
+      <h4>Printer</h4>
+      <label>Type
+        <select id="pr-type">
+          <option value="download">Download only</option>
+          <option value="octoprint">OctoPrint</option>
+          <option value="moonraker">Moonraker (Klipper)</option>
+        </select>
+      </label>
+      <label>Printer URL <input id="pr-url" placeholder="http://octopi.local" /></label>
+      <label>API key <input id="pr-key" type="password" /></label>
+      <div class="grid">
+        <label>Bed X (mm) <input id="bed-x" type="number" value="220" /></label>
+        <label>Bed Y (mm) <input id="bed-y" type="number" value="220" /></label>
+        <label>Height (mm) <input id="bed-z" type="number" value="250" /></label>
+      </div>
+      <menu><button value="ok" class="primary">Done</button></menu>
+    </form>
+  </dialog>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
