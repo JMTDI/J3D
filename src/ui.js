@@ -59,4 +59,69 @@ export function init(ctx) {
     if (v !== null) d.open = v === '1';
     d.addEventListener('toggle', () => localStorage.setItem(key(d), d.open ? '1' : '0'));
   });
+
+  contextMenu(ctx);
+}
+
+// Right-click menu: object actions on a model, scene actions on empty space (right-drag still pans).
+function contextMenu(ctx) {
+  const THREE = ctx.THREE, canvas = ctx.renderer.domElement, ray = new THREE.Raycaster();
+  const menu = document.createElement('div');
+  menu.id = 'ctx-menu';
+  document.body.appendChild(menu);
+  const hide = () => { menu.style.display = 'none'; };
+  const click = id => () => $(id).click();
+  const mode = m => () => document.querySelector(`.mode[data-mode=${m}]`).click();
+
+  const focus = obj => {
+    const b = new THREE.Box3().setFromObject(obj), c = b.getCenter(new THREE.Vector3()), r = b.getSize(new THREE.Vector3()).length();
+    const dir = ctx.camera.position.clone().sub(ctx.orbit.target).normalize();
+    ctx.orbit.target.copy(c);
+    ctx.camera.position.copy(c).addScaledVector(dir, Math.max(r * 1.8, 40));
+  };
+  const resetView = () => { ctx.orbit.target.set(0, 0, 0); ctx.camera.position.set(220, 200, 260); };
+
+  const objectItems = m => [
+    ['Move', mode('translate'), 'W'], ['Rotate', mode('rotate'), 'E'], ['Scale', mode('scale'), 'R'], '-',
+    ['Duplicate', click('duplicate'), 'Ctrl+D'], ['Drop to bed', click('drop'), 'G'], ['Focus on object', () => focus(m), ''], '-',
+    ...(m.userData.role ? [] : [['Add region here', click('ob-add-modifier')], ['Add support blocker', click('ob-add-blocker')], ['Add support enforcer', click('ob-add-enforcer')], '-']),
+    ['Delete', click('delete'), 'Del', true],
+  ];
+  const sceneItems = () => [
+    ['Auto-arrange objects', click('arrange')], ['Reset view', resetView], '-',
+    ['Open 3MF…', click('ob-open3mf')], ['Undo', click('undo'), 'Ctrl+Z'], ['Redo', click('redo'), 'Ctrl+Shift+Z'],
+  ];
+
+  function show(x, y, items) {
+    menu.innerHTML = '';
+    for (const it of items) {
+      if (it === '-') { menu.appendChild(Object.assign(document.createElement('hr'))); continue; }
+      const [label, fn, key, danger] = it, b = document.createElement('button');
+      b.className = danger ? 'danger' : '';
+      b.innerHTML = `<span>${label}</span><kbd>${key || ''}</kbd>`;
+      b.onclick = () => { hide(); fn(); };
+      menu.appendChild(b);
+    }
+    menu.style.display = 'block';
+    menu.style.left = Math.min(x, innerWidth - menu.offsetWidth - 6) + 'px';
+    menu.style.top = Math.min(y, innerHeight - menu.offsetHeight - 6) + 'px';
+  }
+
+  let down = null;
+  canvas.addEventListener('pointerdown', e => { hide(); down = e.button === 2 ? [e.clientX, e.clientY] : null; });
+  canvas.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    const ws = document.body.dataset.ws;
+    if (ws === 'device' || (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4)) return;
+    if (ws === 'prepare') return show(e.clientX, e.clientY, [['Auto-arrange objects', click('arrange')], ['Reset view', resetView], ['Slice plate', click('slice')]]);
+    const r = canvas.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), ctx.camera);
+    const hit = ray.intersectObjects(ctx.meshes, false)[0];
+    if (hit) { ctx.select(hit.object); show(e.clientX, e.clientY, objectItems(hit.object)); }
+    else show(e.clientX, e.clientY, sceneItems());
+  });
+  addEventListener('pointerdown', e => { if (!menu.contains(e.target) && e.target !== canvas) hide(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+  addEventListener('blur', hide);
+  addEventListener('wheel', hide, { passive: true });
 }
