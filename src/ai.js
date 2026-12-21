@@ -10,12 +10,12 @@ Rules: units are millimetres; Y is up; the whole model must fit within 150mm; pa
 so the model is one printable solid; use 3-40 parts; sit the model on y=0 (bottom at 0).
 size = full bounding size of the part (cylinder/cone/sphere: [diameter,height,diameter]; torus: [outer diameter, tube diameter*2, outer diameter]).`;
 
-export async function generate(prompt, cfg) {
-  if (cfg.url) return aiGenerate(prompt, cfg);
+export async function generate(prompt, cfg, history = []) {
+  if (cfg.url) return aiGenerate(prompt, cfg, history);
   return { ...localGenerate(prompt), source: 'offline' };
 }
 
-async function aiGenerate(prompt, { url, key, model }) {
+async function aiGenerate(prompt, { url, key, model }, history) {
   const res = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
@@ -23,7 +23,7 @@ async function aiGenerate(prompt, { url, key, model }) {
     body: JSON.stringify({
       ...(model ? { model } : {}),
       temperature: 0.7,
-      messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: prompt }],
+      messages: [{ role: 'system', content: SYSTEM }, ...history, { role: 'user', content: prompt }],
     }),
   });
   if (!res.ok) throw new Error(`AI request failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
@@ -32,7 +32,7 @@ async function aiGenerate(prompt, { url, key, model }) {
   if (!json) throw new Error('AI returned no JSON');
   const out = JSON.parse(json[0]);
   if (!Array.isArray(out.parts) || !out.parts.length) throw new Error('AI returned no parts');
-  return { name: out.name || prompt.slice(0, 30), parts: out.parts.slice(0, 80), source: 'ai' };
+  return { name: out.name || prompt.slice(0, 30), parts: out.parts.slice(0, 80), source: 'ai', raw: json[0] };
 }
 
 export const LOCAL_SERVERS = [

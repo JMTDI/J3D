@@ -509,10 +509,10 @@ function move(d) {
 }
 
 // AI: the model writes a script, which becomes the first feature of the tree.
-export async function generate(prompt, c, replaceAll, onStatus) {
+export async function generate(prompt, c, replaceAll, onStatus, history = []) {
   let out;
   try {
-    out = await generateCad(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel }, onStatus);
+    out = await generateCad(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel }, onStatus, history);
   } catch (e) {
     if (e.cause?.script) {
       state.features = [{ type: 'script', enabled: true, code: e.cause.script }];

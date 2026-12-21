@@ -37,8 +37,10 @@ FEM is pressure-only on a coarse mesh.
 ## Interface
 
 Three guided steps (Design → Prepare → Device) with collapsible side panels, a floating transform toolbar,
-an AI prompt dock at the bottom of the viewport, and a status bar showing printer/AI connection.
-Shortcuts: W/E/R move/rotate/scale, G drop to bed, Ctrl+D duplicate, Del delete, Enter in the prompt to generate.
+an AI chat at the bottom of the viewport (follow-up messages such as "make it taller" edit the last result; the model sees the recent conversation), and a status bar showing printer/AI connection.
+Shortcuts: W/E/R move/rotate/scale, G drop to bed, Ctrl+D duplicate, Del delete, Enter in the chat to send.
+
+**Mobile:** on narrow screens the side panels become slide-over drawers (menu and properties buttons in the header), the toolbar scrolls sideways, one finger orbits, two fingers pan/zoom, and a long-press opens the context menu.
 
 **Navigation (FreeCAD-style):** a view cube (click a face for Front/Top/Right/Rear/Bottom/Left), keys 0–6 for standard views,
 F to fit, zoom-to-cursor, and three mouse styles (Orbit, FreeCAD gesture, middle-button orbit). The build plate is see-through

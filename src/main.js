@@ -7,6 +7,7 @@ import * as ui from './ui.js';
 import * as nav from './nav.js';
 import * as prepare from './prepare.js';
 import * as device from './device.js';
+import * as chat from './chat.js';
 import { detectLocal, generate, listModels } from './ai.js';
 import { bounds, download, flashforgeDetail, sendFlashforge, toGLB, toOBJ, toSTL } from './print.js';
 
@@ -314,8 +315,8 @@ $('model-refresh').onclick = async () => {
     if ($('ai-url').value.trim()) fillModels(await listModels($('ai-url').value.trim(), $('ai-key').value.trim()));
     else { const f = await detectLocal(); if (!f) throw new Error('no local server found'); $('ai-url').value = f.url; fillModels(f.models); }
     saveSettings();
-    $('aistatus').textContent = 'Models refreshed';
-  } catch (e) { renderPicker([]); $('aistatus').textContent = 'Could not load models: ' + e.message; }
+    toast('Models refreshed');
+  } catch (e) { renderPicker([]); toast('Could not load models: ' + e.message); }
 };
 renderPicker([]);
 if ($('ai-url').value.trim()) listModels($('ai-url').value.trim(), $('ai-key').value.trim()).then(fillModels).catch(() => {});
@@ -339,29 +340,36 @@ function toast(msg, ms = 3500) {
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = 'none'), ms);
 }
 
-// AI generate
+// AI chat: each message generates (or edits) a model; history lets follow-ups refine the last result
+let convo = [], lastIds = [];
+const turns = mode => convo.filter(t => t.mode === mode).slice(-3).flatMap(t => [{ role: 'user', content: t.prompt }, { role: 'assistant', content: t.raw }]);
+chat.init(() => $('generate').click(), () => { convo = []; lastIds = []; });
 $('generate').onclick = async () => {
   const prompt = $('prompt').value.trim();
   if (!prompt) return toast('Describe what you want to make');
-  const c = cfg();
+  $('prompt').value = '';
+  const c = cfg(), mode = $('gen-mode').value, refine = $('refine').checked && convo.some(t => t.mode === mode);
+  chat.user(prompt);
+  const bot = chat.reply(c.aiUrl ? `Asking ${c.aiModel || 'the model'}…` : 'Working on it (built-in generator)…');
   $('generate').disabled = true;
-  $('aistatus').textContent = c.aiUrl ? `Asking ${c.aiModel || 'AI'}…` : 'Generating (offline mode)…';
   try {
-    if ($('gen-mode').value === 'cad') {
-      const out = await design.generate(prompt, c, $('replace').checked, m => { $('aistatus').textContent = m; });
+    if (mode === 'cad') {
+      const out = await design.generate(prompt, c, $('replace').checked, m => bot.set(m), refine ? turns(mode) : []);
       dropToBed();
-      $('aistatus').textContent = `Built "${out.name}" in FreeCAD (${out.source}) — edit it in the Model tree`;
+      convo.push({ mode, prompt, raw: out.script });
+      bot.done(`Built "${out.name}" in FreeCAD (${out.source}). Edit it in the Model tree, or ask me to change it.`);
       return;
     }
-    const out = await generate(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel });
+    const out = await generate(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel }, refine ? turns(mode) : []);
     if ($('replace').checked) [...meshes].forEach(removeMesh);
-    out.parts.forEach(p => addPart({ ...p, name: out.name }, false));
+    else if (refine) lastIds.forEach(m => meshes.includes(m) && removeMesh(m));
+    lastIds = out.parts.map(p => addPart({ ...p, name: out.name }, false));
     select(null); dropToBed();
     orbit.target.set(0, 50, 0);
-    $('aistatus').textContent = `Created "${out.name}" (${out.parts.length} parts, ${out.source})`;
+    convo.push({ mode, prompt, raw: out.raw || JSON.stringify({ name: out.name, parts: out.parts }) });
+    bot.done(`${refine ? 'Updated' : 'Created'} "${out.name}" with ${out.parts.length} parts (${out.source}).`);
   } catch (e) {
-    $('aistatus').textContent = '';
-    toast('AI error: ' + e.message, 6000);
+    bot.fail('Error: ' + e.message);
   } finally { $('generate').disabled = false; }
 };
 

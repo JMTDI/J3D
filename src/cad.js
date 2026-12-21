@@ -76,12 +76,12 @@ export async function runCad(script) {
 }
 
 // Ask the AI for a script; on a FreeCAD error, feed it back for up to two repairs.
-export async function generateCad(prompt, ai, onStatus = () => {}) {
+export async function generateCad(prompt, ai, onStatus = () => {}, history = []) {
   if (!ai.url) {
     const o = offlineScript(prompt);
     return { ...o, result: await runCad(o.script), source: 'offline' };
   }
-  const msgs = [{ role: 'system', content: CAD_SYSTEM }, { role: 'user', content: prompt }];
+  const msgs = [{ role: 'system', content: CAD_SYSTEM }, ...history, { role: 'user', content: prompt }];
   let script = await chat(ai, msgs);
   for (let i = 0; ; i++) {
     onStatus(i ? `Fixing script (attempt ${i + 1})…` : 'Running FreeCAD…');

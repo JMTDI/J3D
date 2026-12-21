@@ -61,6 +61,38 @@ export function init(ctx) {
   });
 
   contextMenu(ctx);
+  mobile(ctx);
+}
+
+// Phone layout: the side panels become drawers; long-press stands in for right-click.
+function mobile(ctx) {
+  const body = document.body, close = () => body.classList.remove('drawer-left', 'drawer-right');
+  const toggle = side => () => { const open = body.classList.contains('drawer-' + side); close(); if (!open) body.classList.add('drawer-' + side); };
+  $('m-left').onclick = toggle('left');
+  $('m-right').onclick = toggle('right');
+  $('m-scrim').onclick = close;
+  $('m-open').onclick = () => { close(); $('load').click(); };
+  $('m-save').onclick = () => { close(); $('save').click(); };
+  if (matchMedia('(max-width: 800px)').matches) $('ai-dock').classList.add('collapsed');
+  new MutationObserver(close).observe(body, { attributes: true, attributeFilter: ['data-ws'] });
+  addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+
+  const canvas = ctx.renderer.domElement;
+  let timer = 0, start = null;
+  const cancel = () => { clearTimeout(timer); start = null; };
+  canvas.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch' || !e.isPrimary) return;
+    start = [e.clientX, e.clientY];
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!start) return;
+      canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: start[0], clientY: start[1] }));
+      start = null;
+    }, 550);
+  });
+  canvas.addEventListener('pointermove', e => { if (start && Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 8) cancel(); });
+  canvas.addEventListener('pointerup', cancel);
+  canvas.addEventListener('pointercancel', cancel);
 }
 
 // Right-click menu: object actions on a model, scene actions on empty space (right-drag still pans).
