@@ -5,7 +5,7 @@ import { TYPE_COLORS, gcodeStats, parseGcode } from './gcode.js';
 
 const $ = id => document.getElementById(id);
 let ctx, gcode = null, name = 'j3d-model.gcode', preview = null, layerEnd = [], layerZ = [], used = new Set();
-const PP = ['pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-brim'];
+const PP = ['pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-brim', 'pp-layer', 'pp-speed', 'pp-seam', 'pp-ironing', 'pp-fuzzy', 'pp-supporttype', 'pp-raft', 'pp-nozzle', 'pp-bed', 'pp-extra', 'pp-fextra'];
 
 export const hasSlice = () => !!gcode;
 
@@ -59,6 +59,9 @@ function params() {
     process: $('sl-process').value, filament: $('sl-filament').value,
     infill: $('pp-infill').value, walls: $('pp-walls').value, top: $('pp-top').value, bottom: $('pp-bottom').value,
     pattern: $('pp-pattern').value, support: $('pp-support').checked ? 1 : 0, brim: $('pp-brim').value,
+    layer: $('pp-layer').value, speed: $('pp-speed').value, seam: $('pp-seam').value, ironing: $('pp-ironing').value, fuzzy: $('pp-fuzzy').value,
+    supporttype: $('pp-supporttype').value, raft: $('pp-raft').value, spiral: $('pp-spiral').checked ? 1 : 0,
+    nozzle: $('pp-nozzle').value, bed: $('pp-bed').value, extra: $('pp-extra').value, fextra: $('pp-fextra').value,
   };
 }
 
@@ -70,6 +73,7 @@ export async function slice() {
   const s = b.getSize(new THREE.Vector3());
   if (s.x > c.bed[0] || s.z > c.bed[1] || s.y > c.bed[2]) return toast('Model exceeds your build volume', 5000);
   if (Math.abs(b.min.y) > 0.5) ctx.dropToBed();
+  ctx.saveSettings();
   const btn = $('slice');
   btn.disabled = true;
   const t0 = Date.now();
@@ -118,6 +122,23 @@ export function setWorkspace(ws) {
   ctx.onWorkspace?.(ws);
 }
 
+function arrange() {
+  const { meshes, cfg, toast, pushHistory } = ctx;
+  if (!meshes.length) return;
+  const [bx, by] = cfg().bed, gap = 8;
+  const items = meshes.map(m => { const b = new THREE.Box3().setFromObject(m); return { m, b, w: b.max.x - b.min.x, d: b.max.z - b.min.z }; })
+    .sort((a, b) => b.d - a.d);
+  let x = -bx / 2 + gap, z = -by / 2 + gap, row = 0;
+  for (const it of items) {
+    if (x + it.w > bx / 2 - gap && x > -bx / 2 + gap) { x = -bx / 2 + gap; z += row + gap; row = 0; }
+    if (z + it.d > by / 2 - gap) toast('Objects do not all fit on the plate', 5000);
+    it.m.position.x += x - it.b.min.x;
+    it.m.position.z += z - it.b.min.z;
+    x += it.w + gap; row = Math.max(row, it.d);
+  }
+  pushHistory();
+}
+
 export async function init(c) {
   ctx = c;
   $('layer-ctl').style.display = 'none';
@@ -127,6 +148,7 @@ export async function init(c) {
   $('pp-infill').oninput = () => { $('pp-infill-v').textContent = $('pp-infill').value + '%'; };
   $('pp-infill-v').textContent = $('pp-infill').value + '%';
   $('slice').onclick = slice;
+  $('arrange').onclick = arrange;
   $('prep-print').onclick = () => confirm('Start printing on your printer now?') && deliver(true);
   $('prep-send').onclick = () => deliver(false);
   $('prep-export').onclick = () => download(new Blob([gcode]), name, 'text/plain');
@@ -137,7 +159,7 @@ export async function init(c) {
     fill($('sl-process'), info.processes, saved['sl-process'] || info.processes.find(n => n.startsWith('0.20mm Standard')));
     fill($('sl-filament'), info.filaments, saved['sl-filament'] || info.filaments.find(n => /PLA Basic/.test(n)));
     for (const id of PP) if (saved[id] !== undefined) $(id).value = saved[id];
-    if (saved['pp-support']) $('pp-support').checked = saved['pp-support'] === 'true';
+    for (const id of ['pp-support', 'pp-spiral']) if (saved[id]) $(id).checked = saved[id] === 'true';
     $('pp-infill-v').textContent = $('pp-infill').value + '%';
   } catch { $('slice-msg').textContent = 'Slicer bridge unavailable'; }
 }

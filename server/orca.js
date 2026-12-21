@@ -35,6 +35,25 @@ async function loadChain(dir, name, depth = 0) {
 const PATTERNS = ['gyroid', 'grid', 'cubic', 'honeycomb', 'lightning', 'rectilinear', 'triangles', 'zig-zag'];
 const int = (v, lo, hi) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= lo && n <= hi ? String(n) : null; };
 
+const ENUMS = {
+  seam: ['seam_position', ['nearest', 'aligned', 'back', 'random']],
+  ironing: ['ironing_type', ['no ironing', 'top', 'topmost', 'solid']],
+  fuzzy: ['fuzzy_skin', ['none', 'external', 'all']],
+  supporttype: ['support_type', ['normal(auto)', 'tree(auto)', 'normal(manual)', 'tree(manual)']],
+};
+const num = (v, lo, hi) => { const n = Number(v); return v !== null && v !== '' && Number.isFinite(n) && n >= lo && n <= hi ? String(n) : null; };
+const BLOCKED = /^(inherits|name|from|version|instantiation)$|gcode/;
+
+// "key = value" lines for any Orca setting; keys are restricted to plain setting names and G-code templates are refused.
+function parseExtra(text) {
+  const o = {};
+  for (const line of String(text || '').split('\n')) {
+    const m = /^\s*([a-z][a-z0-9_]*)\s*[=:]\s*(.{0,200}?)\s*$/.exec(line);
+    if (m && !BLOCKED.test(m[1])) o[m[1]] = m[2];
+  }
+  return o;
+}
+
 export function overridesFrom(q) {
   const o = {};
   const set = (k, v) => { if (v !== null && v !== undefined && v !== '') o[k] = v; };
@@ -45,6 +64,21 @@ export function overridesFrom(q) {
   if (PATTERNS.includes(q.get('pattern'))) set('sparse_infill_pattern', q.get('pattern'));
   if (q.has('support')) set('enable_support', q.get('support') === '1' ? '1' : '0');
   if (['no_brim', 'outer_only', 'auto_brim'].includes(q.get('brim'))) set('brim_type', q.get('brim'));
+  set('layer_height', num(q.get('layer'), 0.04, 0.6));
+  set('outer_wall_speed', num(q.get('speed'), 5, 600));
+  set('raft_layers', int(q.get('raft'), 0, 10));
+  if (q.has('spiral')) set('spiral_mode', q.get('spiral') === '1' ? '1' : '0');
+  for (const [k, [key, vals]] of Object.entries(ENUMS)) if (vals.includes(q.get(k))) set(key, q.get(k));
+  return { ...parseExtra(q.get('extra')), ...o };
+}
+
+export function filamentOverridesFrom(q) {
+  const o = {};
+  const arr = (k, v) => { if (v !== null) o[k] = [v]; };
+  arr('nozzle_temperature', num(q.get('nozzle'), 150, 350));
+  arr('nozzle_temperature_initial_layer', num(q.get('nozzle'), 150, 350));
+  for (const k of ['hot_plate_temp', 'hot_plate_temp_initial_layer', 'textured_plate_temp', 'textured_plate_temp_initial_layer']) arr(k, num(q.get('bed'), 0, 120));
+  for (const [k, v] of Object.entries(parseExtra(q.get('fextra')))) o[k] = [v];
   return o;
 }
 
@@ -60,7 +94,11 @@ export async function slice(stl, q) {
     Object.assign(proc, overridesFrom(q), { inherits: '', name: 'j3d process', from: 'User' });
     delete proc.instantiation;
     await writeFile(join(dir, 'process.json'), JSON.stringify(proc));
-    const filament = join(profiles, 'filament', safeName(q.get('filament') || 'Flashforge PLA Basic @FF AD5X') + '.json');
+    const fil = await loadChain(join(profiles, 'filament'), q.get('filament') || 'Flashforge PLA Basic @FF AD5X');
+    Object.assign(fil, filamentOverridesFrom(q), { inherits: '', from: 'User' });
+    delete fil.instantiation;
+    const filament = join(dir, 'filament.json');
+    await writeFile(filament, JSON.stringify(fil));
     const args = [...cmd, '--slice', '0', '--outputdir', dir,
       '--load-settings', [join(profiles, 'machine', 'Flashforge AD5X 0.4 nozzle.json'), join(dir, 'process.json')].join(';'),
       '--load-filaments', filament, join(dir, 'model.stl')];

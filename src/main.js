@@ -17,8 +17,8 @@ const cfg = () => ({
 });
 for (const [k, v] of Object.entries(store)) if ($(k)) $(k).value = v;
 function saveSettings() {
-  const ids = ['sl-process', 'sl-filament', 'pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-brim', 'ai-url', 'ai-key', 'ai-model', 'pr-type', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
-  localStorage.setItem('j3d-settings', JSON.stringify({ ...Object.fromEntries(ids.map(i => [i, $(i).value])), 'pp-support': String($('pp-support').checked) }));
+  const ids = ['sl-process', 'sl-filament', 'pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-brim', 'pp-layer', 'pp-speed', 'pp-seam', 'pp-ironing', 'pp-fuzzy', 'pp-supporttype', 'pp-raft', 'pp-nozzle', 'pp-bed', 'pp-extra', 'pp-fextra', 'ai-url', 'ai-key', 'ai-model', 'pr-type', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
+  localStorage.setItem('j3d-settings', JSON.stringify({ ...Object.fromEntries(ids.map(i => [i, $(i).value])), 'pp-support': String($('pp-support').checked), 'pp-spiral': String($('pp-spiral').checked) }));
   rebuildBed();
   updateInfo();
 }
@@ -375,13 +375,14 @@ $('load').onclick = () => {
 const need = () => (meshes.length ? true : (toast('Nothing to export'), false));
 $('exp-stl').onclick = () => need() && download(toSTL(meshes), 'model.stl');
 $('exp-obj').onclick = () => need() && download(toOBJ(meshes), 'model.obj', 'text/plain');
+$('exp-step').onclick = () => { const b = design.stepBlob(); b ? download(b, 'model.step') : toast('Build a CAD solid in the Design tree first — STEP needs a FreeCAD body', 5000); };
 $('exp-glb').onclick = async () => need() && download(await toGLB(meshes), 'model.glb');
 $('print').onclick = () => { if (!need()) return; prepare.setWorkspace('prepare'); prepare.slice(); };
 
 // ---- workspaces ----
 const ctx = {
   THREE, scene, camera, renderer, orbit, gizmo, meshes, cadGeos, cfg, toast, addPart, removeMesh, select, pushHistory, dropToBed,
-  selected: () => selected, onWorkspace: device.onWorkspace,
+  selected: () => selected, saveSettings, onWorkspace: device.onWorkspace,
 };
 design.init(ctx);
 device.init(ctx);

@@ -24,7 +24,7 @@ function bridge() {
         const { dir, result } = await runScript((await body(req)).toString());
         try {
           if (!result.ok) return json(res, 200, result);
-          return json(res, 200, { ...result, stl: (await readFile(join(dir, 'out.stl'))).toString('base64') });
+          return json(res, 200, { ...result, stl: (await readFile(join(dir, 'out.stl'))).toString('base64'), step: (await readFile(join(dir, 'out.step'))).toString('base64') });
         } finally { await removeDir(dir); }
       }
       if (url.pathname === '/api/freecad/open' && req.method === 'POST') {

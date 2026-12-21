@@ -87,6 +87,42 @@
       <label>Adhesion
         <select id="pp-brim"><option value="no_brim">None / skirt</option><option value="outer_only">Brim</option><option value="auto_brim">Auto brim</option></select></label>
     </section>
+    <section class="ws-prepare">
+      <h3>Quality &amp; speed</h3>
+      <div class="grid2">
+        <label>Layer height <input id="pp-layer" type="number" step="0.02" min="0.04" max="0.6" placeholder="profile" /></label>
+        <label>Wall speed <input id="pp-speed" type="number" min="5" max="600" placeholder="profile" /></label>
+      </div>
+      <label>Seam
+        <select id="pp-seam"><option value="">profile</option><option>nearest</option><option>aligned</option><option>back</option><option>random</option></select></label>
+      <label>Ironing
+        <select id="pp-ironing"><option value="">profile</option><option value="no ironing">off</option><option value="top">top surfaces</option><option value="topmost">topmost</option><option value="solid">all solid</option></select></label>
+      <label>Fuzzy skin
+        <select id="pp-fuzzy"><option value="">profile</option><option value="none">off</option><option value="external">outer walls</option><option value="all">all walls</option></select></label>
+    </section>
+    <section class="ws-prepare">
+      <h3>Support &amp; adhesion</h3>
+      <label>Support type
+        <select id="pp-supporttype"><option value="">profile</option><option>normal(auto)</option><option>tree(auto)</option><option>normal(manual)</option><option>tree(manual)</option></select></label>
+      <div class="grid2">
+        <label>Raft layers <input id="pp-raft" type="number" min="0" max="10" placeholder="0" /></label>
+        <label class="row"><input type="checkbox" id="pp-spiral" /> Spiral vase</label>
+      </div>
+    </section>
+    <section class="ws-prepare">
+      <h3>Temperatures</h3>
+      <div class="grid2">
+        <label>Nozzle °C <input id="pp-nozzle" type="number" min="150" max="350" placeholder="filament" /></label>
+        <label>Bed °C <input id="pp-bed" type="number" min="0" max="120" placeholder="filament" /></label>
+      </div>
+    </section>
+    <section class="ws-prepare">
+      <h3>Advanced — any Orca setting</h3>
+      <label>Process <span class="muted">key = value per line</span>
+        <textarea id="pp-extra" rows="4" spellcheck="false" placeholder="wall_generator = arachne&#10;detect_thin_wall = 1"></textarea></label>
+      <label>Filament <span class="muted">key = value</span>
+        <textarea id="pp-fextra" rows="3" spellcheck="false" placeholder="filament_flow_ratio = 0.98"></textarea></label>
+    </section>
 
     <!-- ===== Device ===== -->
     <section class="ws-device"><h3>Device</h3><div class="muted">Printer status appears in the main panel.</div></section>
@@ -132,12 +168,14 @@
         <button id="exp-stl">STL</button>
         <button id="exp-obj">OBJ</button>
         <button id="exp-glb">GLB</button>
+        <button id="exp-step" title="Exact CAD solid from FreeCAD">STEP</button>
       </div>
       <button id="send-gcode" class="wide">Send sliced G-code…</button>
     </section>
 
     <section class="ws-prepare">
       <h3>Plate</h3>
+      <button id="arrange" class="wide">Auto-arrange objects</button>
       <button id="slice" class="primary wide">Slice plate</button>
       <div id="slice-msg" class="muted"></div>
     </section>
