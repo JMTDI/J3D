@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import * as design from './design.js';
+import * as orca from './orca.js';
 import * as prepare from './prepare.js';
 import * as device from './device.js';
 import { detectLocal, generate, listModels } from './ai.js';
@@ -77,6 +78,8 @@ addEventListener('resize', resize);
 
 // ---- objects ----
 const meshes = [];
+// Modifier / support blocker / enforcer volumes are slicer helpers, not part of the printed model.
+const solids = () => meshes.filter(m => !m.userData.role);
 let selected = null;
 
 // Imported CAD solids can't be rebuilt from parameters, so their geometry is kept by id.
@@ -84,7 +87,7 @@ const cadGeos = new Map();
 let cadSeq = 0;
 function makeGeometry(p) {
   switch (p.type) {
-    case 'cad': return cadGeos.get(p.cadId) || new THREE.BoxGeometry(1, 1, 1);
+    case 'cad': case 'mesh': return cadGeos.get(p.cadId) || new THREE.BoxGeometry(1, 1, 1);
     case 'sphere': return new THREE.SphereGeometry(0.5, 32, 20);
     case 'cylinder': return new THREE.CylinderGeometry(0.5, 0.5, 1, 40);
     case 'cone': return new THREE.ConeGeometry(0.5, 1, 40);
@@ -101,27 +104,36 @@ function makeGeometry(p) {
 const unitSize = { torus: [1, 0.3, 1], capsule: [0.5, 1, 0.5], lathe: [1, 1, 1] };
 
 function addPart(p, record = true) {
-  const type = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'lathe', 'cad'].includes(p.type) ? p.type : 'box';
+  const type = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'lathe', 'cad', 'mesh'].includes(p.type) ? p.type : 'box';
   const part = { ...p, type };
   const mesh = new THREE.Mesh(makeGeometry(part), new THREE.MeshStandardMaterial({
     color: new THREE.Color(/^#[0-9a-f]{3,8}$/i.test(p.color) ? p.color : '#4f9dff'), roughness: 0.55, metalness: 0.05,
   }));
   const num = (v, d) => (Number.isFinite(+v) ? +v : d);
   const size = (p.size || [20, 20, 20]).map((v, i) => Math.max(0.5, num(v, 20)) / (unitSize[type]?.[i] ?? 1));
-  mesh.scale.set(...(type === 'lathe' || type === 'cad' ? [1, 1, 1] : size));
+  mesh.scale.set(...(type === 'lathe' || type === 'cad' || type === 'mesh' ? [1, 1, 1] : size));
   mesh.position.set(...(p.position || [0, 0, 0]).map(v => num(v, 0)));
   mesh.rotation.set(...(p.rotation || [0, 0, 0]).map(v => THREE.MathUtils.degToRad(num(v, 0))));
-  mesh.userData = { type, profile: p.profile, name: p.name || type, cadId: p.cadId };
+  mesh.userData = { type, profile: p.profile, name: p.name || type, cadId: p.cadId, role: p.role, orca: p.orca };
+  orcaLook(mesh);
   scene.add(mesh);
   meshes.push(mesh);
   if (record) { select(mesh); pushHistory(); }
   return mesh;
 }
 
+const ROLE_COLOR = { modifier: '#ff9f1c', blocker: '#ff4d4d', enforcer: '#3ddc84' };
+function orcaLook(m) {
+  const c = ROLE_COLOR[m.userData.role];
+  if (!c) return;
+  m.material.color.set(c);
+  Object.assign(m.material, { transparent: true, opacity: 0.35, depthWrite: false });
+}
+
 function removeMesh(m) {
   if (selected === m) select(null);
   scene.remove(m);
-  if (m.userData.type !== 'cad') m.geometry.dispose();
+  if (m.userData.type !== 'cad' && m.userData.type !== 'mesh') m.geometry.dispose();
   meshes.splice(meshes.indexOf(m), 1);
 }
 
@@ -130,6 +142,7 @@ function select(m) {
   if (m) { gizmo.attach(m); $('color').value = '#' + m.material.color.getHexString(); } else gizmo.detach();
   renderList();
   updateInfo();
+  ctx.onSelect?.();
 }
 
 function renderList() {
@@ -145,18 +158,18 @@ function renderList() {
 }
 
 function updateInfo() {
-  if (!meshes.length) { $('info').textContent = 'Scene is empty'; return; }
-  const b = bounds(meshes), s = b.getSize(new THREE.Vector3()), [bx, by, bz] = cfg().bed;
+  if (!solids().length) { $('info').textContent = 'Scene is empty'; return; }
+  const b = bounds(solids()), s = b.getSize(new THREE.Vector3()), [bx, by, bz] = cfg().bed;
   const fits = s.x <= bx && s.z <= by && s.y <= bz && b.min.y >= -0.01;
   $('info').textContent =
     `Size: ${s.x.toFixed(1)} × ${s.z.toFixed(1)} × ${s.y.toFixed(1)} mm\n` +
-    `Objects: ${meshes.length}\n` +
+    `Objects: ${solids().length}\n` +
     (s.x > bx || s.z > by || s.y > bz ? '⚠ Larger than build volume' : b.min.y < -0.01 ? '⚠ Below the bed (use Drop to bed)' : b.min.y > 0.5 ? '⚠ Floating above bed' : fits ? '✓ Fits build volume' : '');
 }
 
 // ---- undo/redo ----
 const ser = () => JSON.stringify({ features: design.snapshot(), parts: meshes.map(m => ({
-  type: m.userData.type, profile: m.userData.profile, name: m.userData.name, cadId: m.userData.cadId,
+  type: m.userData.type, profile: m.userData.profile, name: m.userData.name, cadId: m.userData.cadId, role: m.userData.role, orca: m.userData.orca,
   position: m.position.toArray(), rotation: [m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg),
   scale: m.scale.toArray(), color: '#' + m.material.color.getHexString(),
 })) });
@@ -205,9 +218,9 @@ $('duplicate').onclick = () => {
   select(c); pushHistory();
 };
 function dropToBed() {
-  if (!meshes.length) return;
-  const b = bounds(meshes);
-  meshes.forEach(m => { m.position.y -= b.min.y; });
+  if (!solids().length) return;
+  const b = bounds(solids());
+  solids().forEach(m => { m.position.y -= b.min.y; });
   pushHistory();
 }
 $('drop').onclick = dropToBed;
@@ -372,19 +385,20 @@ $('load').onclick = () => {
 };
 
 // export / print
-const need = () => (meshes.length ? true : (toast('Nothing to export'), false));
-$('exp-stl').onclick = () => need() && download(toSTL(meshes), 'model.stl');
-$('exp-obj').onclick = () => need() && download(toOBJ(meshes), 'model.obj', 'text/plain');
+const need = () => (solids().length ? true : (toast('Nothing to export'), false));
+$('exp-stl').onclick = () => need() && download(toSTL(solids()), 'model.stl');
+$('exp-obj').onclick = () => need() && download(toOBJ(solids()), 'model.obj', 'text/plain');
 $('exp-step').onclick = () => { const b = design.stepBlob(); b ? download(b, 'model.step') : toast('Build a CAD solid in the Design tree first — STEP needs a FreeCAD body', 5000); };
-$('exp-glb').onclick = async () => need() && download(await toGLB(meshes), 'model.glb');
+$('exp-glb').onclick = async () => need() && download(await toGLB(solids()), 'model.glb');
 $('print').onclick = () => { if (!need()) return; prepare.setWorkspace('prepare'); prepare.slice(); };
 
 // ---- workspaces ----
 const ctx = {
-  THREE, scene, camera, renderer, orbit, gizmo, meshes, cadGeos, cfg, toast, addPart, removeMesh, select, pushHistory, dropToBed,
+  THREE, scene, camera, renderer, orbit, gizmo, meshes, solids, cadGeos, restoreLook: orcaLook, cfg, toast, addPart, removeMesh, select, pushHistory, dropToBed,
   selected: () => selected, saveSettings, onWorkspace: device.onWorkspace,
 };
 design.init(ctx);
+orca.init(ctx);
 device.init(ctx);
 prepare.init(ctx);
 document.querySelectorAll('#tabs button').forEach(b => { b.onclick = () => prepare.setWorkspace(b.dataset.ws); });

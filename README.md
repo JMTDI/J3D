@@ -17,3 +17,19 @@ Browser-based 3D design tool: generate models from text, edit them, and print.
 npm install
 npm run dev
 ```
+
+## Advanced FreeCAD / Orca integration
+
+**FreeCAD (real engine):** multi-body assemblies with placement and mates, constrained sketches (the real Sketcher solver),
+TechDraw-style drawing sheets (SVG), and CalculiX FEM stress tests (pressure loads, region fixtures) coloured onto the model.
+
+**OrcaSlicer (real CLI):**
+- *Per-object settings* — Design → Slicer settings: any Orca process key (`key = value`) applied to one object.
+- *Per-region settings* — "+ Region" adds a modifier box; its settings apply only inside it.
+- *Support control* — "+ Blocker" / "+ Enforcer" boxes (Orca's volumes; a box approximation of painted supports).
+- *Multi-colour* — four filament slots (Prepare → Filament); assign objects to slots. Orca rejects mixes with incompatible
+  nozzle temperatures (e.g. PLA + PETG). Sending to the AD5X material station is best-effort and unverified on hardware.
+- *3MF projects* — Save/Open 3MF in Orca's native layout (objects, parts, modifiers, per-object settings).
+
+Limits: the sketcher is a constraint DSL rather than a full interactive sketcher; TechDraw has bbox dimensions only;
+FEM is pressure-only on a coarse mesh.

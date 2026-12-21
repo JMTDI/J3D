@@ -1,5 +1,6 @@
 import { freecadPath, openInFreecad, removeDir, runScript } from './server/freecad.js';
-import { allSettings, listProfiles, orcaConfig, slice } from './server/orca.js';
+import { read3mf } from './server/threemf.js';
+import { allSettings, listProfiles, orcaConfig, plateTo3mf, slice } from './server/orca.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -46,8 +47,14 @@ function bridge() {
       }
 
       if (url.pathname === '/api/slicer/settings') return json(res, 200, await allSettings(url.searchParams));
+      if (url.pathname === '/api/read3mf' && req.method === 'POST') return json(res, 200, read3mf(await body(req)));
+      if (url.pathname === '/api/plate3mf' && req.method === 'POST') {
+        res.setHeader('Content-Type', 'model/3mf');
+        return res.end(plateTo3mf(JSON.parse((await body(req)).toString())));
+      }
       if (url.pathname === '/api/slice' && req.method === 'POST') {
-        const g = await slice(await body(req), url.searchParams);
+        const raw = await body(req);
+        const g = await slice(url.searchParams.get('plate') ? JSON.parse(raw.toString()) : raw, url.searchParams);
         res.setHeader('Content-Type', 'text/plain');
         return res.end(g);
       }
@@ -81,7 +88,8 @@ function bridge() {
             headers: {
               ...auth, fileSize: String(data.length), printNow: q.get('print') === '1' ? 'true' : 'false',
               levelingBeforePrint: q.get('level') === '1' ? 'true' : 'false',
-              flowCalibration: 'false', useMatlStation: 'false', gcodeToolCnt: '0', firstLayerInspection: 'false', timeLapseVideo: 'false',
+              flowCalibration: 'false', useMatlStation: q.get('mappings') ? 'true' : 'false', gcodeToolCnt: q.get('mappings') ? String(JSON.parse(Buffer.from(q.get('mappings'), 'base64').toString()).length) : '0',
+              ...(q.get('mappings') ? { materialMappings: q.get('mappings') } : {}), firstLayerInspection: 'false', timeLapseVideo: 'false',
             },
           });
           const text = await r.text();

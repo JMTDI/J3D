@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
+import { build3mf } from './threemf.js';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -118,27 +119,40 @@ export async function allSettings(q) {
   return settingsCache.get(key);
 }
 
-export async function slice(stl, q) {
+// Slices either a plain STL (Buffer) or a plate ({objects}) written as a 3MF project.
+// Plates carry per-object settings, modifier regions, support blockers/enforcers and filament slots.
+export async function slice(input, q) {
   const { cmd, profiles } = orcaConfig();
   if (!profiles) throw new Error('OrcaSlicer AD5X profiles not found (set J3D_ORCA_PROFILES)');
   const root = join(homedir(), '.cache', 'j3d');
   await mkdir(root, { recursive: true });
   const dir = await mkdtemp(join(root, 'job-'));
   try {
-    await writeFile(join(dir, 'model.stl'), stl);
+    const raw = Buffer.isBuffer(input);
+    const zipped = raw && input.subarray(0, 2).toString() === 'PK';
+    const modelFile = join(dir, raw && !zipped ? 'model.stl' : 'plate.3mf');
+    await writeFile(modelFile, raw ? input : build3mf(input));
     const proc = await loadChain(join(profiles, 'process'), q.get('process') || '0.20mm Standard @FF AD5X');
     Object.assign(proc, typed(proc, overridesFrom(q)), { inherits: '', name: 'j3d process', from: 'User' });
     delete proc.instantiation;
     await writeFile(join(dir, 'process.json'), JSON.stringify(proc));
-    const fil = await loadChain(join(profiles, 'filament'), q.get('filament') || 'Flashforge PLA Basic @FF AD5X');
-    Object.assign(fil, Object.fromEntries(Object.entries(filamentOverridesFrom(q)).map(([k, v]) => [k, Array.isArray(v) ? v : String(v).split(',').map(x => x.trim())])), { inherits: '', from: 'User' });
-    delete fil.instantiation;
-    const filament = join(dir, 'filament.json');
-    await writeFile(filament, JSON.stringify(fil));
+    const names = (q.get('filaments') || q.get('filament') || 'Flashforge PLA Basic @FF AD5X').split('|').filter(Boolean).slice(0, 4);
+    const filFiles = [];
+    for (const [i, nm] of names.entries()) {
+      const fil = await loadChain(join(profiles, 'filament'), nm);
+      Object.assign(fil, Object.fromEntries(Object.entries(filamentOverridesFrom(q)).map(([k, v]) => [k, Array.isArray(v) ? v : String(v).split(',').map(x => x.trim())])), { inherits: '', from: 'User', name: `j3d filament ${i + 1}` });
+      delete fil.instantiation;
+      const f = join(dir, `filament${i}.json`);
+      await writeFile(f, JSON.stringify(fil));
+      filFiles.push(f);
+    }
     const args = [...cmd, '--slice', '0', '--outputdir', dir,
       '--load-settings', [join(profiles, 'machine', 'Flashforge AD5X 0.4 nozzle.json'), join(dir, 'process.json')].join(';'),
-      '--load-filaments', filament, join(dir, 'model.stl')];
+      '--load-filaments', filFiles.join(';'), modelFile];
     await new Promise((ok, no) => execFile(args[0], args.slice(1), { timeout: 600000 }, (e, so, se) => (e ? no(new Error((se || so || e.message).slice(-400))) : ok())));
     return await readFile(join(dir, 'plate_1.gcode'));
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
+
+// Exports the plate as an OrcaSlicer-compatible 3MF project file.
+export const plateTo3mf = plate => build3mf(plate);

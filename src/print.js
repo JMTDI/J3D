@@ -54,8 +54,17 @@ export async function sliceStl(blob, opts = {}) {
   return r.blob();
 }
 
-export async function sendFlashforge(gcode, name, cfg, { print = false, level = true } = {}) {
-  const q = ffQuery(cfg, { name, print: print ? '1' : '0', level: level ? '1' : '0' });
+export async function slicePlate(plate, opts = {}) {
+  const r = await fetch('/api/slice?' + new URLSearchParams({ ...opts, plate: '1' }), { method: 'POST', body: JSON.stringify(plate) });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Slicer failed (${r.status})`);
+  return r.blob();
+}
+
+export async function sendFlashforge(gcode, name, cfg, { print = false, level = true, tools = [] } = {}) {
+  const extra = { name, print: print ? '1' : '0', level: level ? '1' : '0' };
+  // Multi-colour: map each used tool to the material-station slot with the same number.
+  if (tools.length > 1) extra.mappings = btoa(JSON.stringify(tools.map(t => ({ toolId: t.tool, slotId: t.tool + 1, materialName: t.material, toolMaterialColor: t.color, slotMaterialColor: t.color }))));
+  const q = ffQuery(cfg, extra);
   const r = await (await fetch('/api/flashforge/upload?' + q, { method: 'POST', body: gcode })).json();
   if (r.error) throw new Error(r.error);
   if (r.code !== 0) throw new Error(r.message);

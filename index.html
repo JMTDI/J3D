@@ -68,7 +68,9 @@
     </section>
     <section class="ws-prepare">
       <h3>Filament</h3>
-      <select id="sl-filament" class="wide"></select>
+      <div class="slot"><input type="color" id="slot-c1" title="Colour of filament 1" /><select id="sl-filament"></select></div>
+      <div id="slots-more"></div>
+      <div class="muted">Assign objects to a slot in Design → Slicer settings. Slots 2–4 enable multi-colour (AD5X material station).</div>
     </section>
     <section class="ws-prepare">
       <h3>Process</h3>
@@ -160,6 +162,19 @@
       </div>
       <button id="drop" class="wide">Drop to bed</button>
       <label class="row"><input type="checkbox" id="snap" /> Snap to grid</label>
+    </section>
+    <section class="ws-design" id="orca-obj">
+      <h3>Slicer settings <span class="muted" id="ob-name"></span></h3>
+      <label>Type <select id="ob-role"></select></label>
+      <label>Filament slot <select id="ob-slot"></select></label>
+      <textarea id="ob-settings" rows="4" spellcheck="false"></textarea>
+      <div class="muted">Overrides only this object (or the region, for modifiers). Any Orca process key.</div>
+      <div class="grid">
+        <button id="ob-add-modifier" title="Region with its own settings (Orca modifier)">+ Region</button>
+        <button id="ob-add-blocker" title="No supports inside this box">+ Blocker</button>
+        <button id="ob-add-enforcer" title="Force supports inside this box">+ Enforcer</button>
+      </div>
+      <div class="grid"><button id="ob-open3mf">Open 3MF…</button><button id="ob-save3mf">Save 3MF</button></div>
     </section>
     <section class="ws-design">
       <h3>Print info</h3>

@@ -126,3 +126,5 @@ aside input, aside select, aside textarea { min-width: 0; max-width: 100%; }
 #fem-legend { display: none; position: fixed; right: 16px; bottom: 16px; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 11px; width: 150px; }
 #fem-legend .bar { height: 10px; margin: 6px 0 3px; border-radius: 4px; background: linear-gradient(90deg, hsl(240,100%,50%), hsl(180,100%,50%), hsl(120,100%,50%), hsl(60,100%,50%), hsl(0,100%,50%)); }
 #fem-legend .spread { display: flex; justify-content: space-between; }
+#orca-obj textarea { width: 100%; box-sizing: border-box; font: 11px/1.4 ui-monospace, monospace; margin: 4px 0; }
+.slot { display: flex; gap: 6px; margin: 4px 0; align-items: center; } .slot select { flex: 1; min-width: 0; } .slot input[type=color] { width: 30px; height: 26px; padding: 0; flex: none; }

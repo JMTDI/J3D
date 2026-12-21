@@ -1,0 +1,155 @@
+// OrcaSlicer-style per-object / per-region settings, support volumes, filament slots and 3MF projects.
+import * as THREE from 'three';
+import { download } from './print.js';
+
+const $ = id => document.getElementById(id);
+const ROLES = { part: 'Part', modifier: 'Modifier region', blocker: 'Support blocker', enforcer: 'Support enforcer' };
+const DEFAULT_COLORS = ['#f2754e', '#ffffff', '#4f9dff', '#3ddc84'];
+let ctx, seq = 0;
+export const slots = JSON.parse(localStorage.getItem('j3d-slots') || 'null') || DEFAULT_COLORS.map((color, i) => ({ color, filament: '' }));
+export const saveSlots = () => localStorage.setItem('j3d-slots', JSON.stringify(slots));
+
+export const slotOf = m => Math.min(4, Math.max(1, m.userData.orca?.slot || 1));
+const settingsOf = m => m.userData.orca?.settings || {};
+const orcaOf = m => (m.userData.orca ||= { slot: 1, settings: {} });
+
+export function parseLines(text) {
+  const out = {};
+  for (const l of text.split('\n')) {
+    const m = /^\s*([a-z][a-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(l);
+    if (m) out[m[1]] = m[2];
+  }
+  return out;
+}
+const toLines = o => Object.entries(o || {}).map(([k, v]) => `${k} = ${v}`).join('\n');
+
+function triangles(m, bed) {
+  m.updateWorldMatrix(true, false);
+  const pos = m.geometry.attributes.position, idx = m.geometry.index;
+  const n = idx ? idx.count : pos.count, out = new Array(n * 3), v = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    v.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(m.matrixWorld);
+    out[i * 3] = v.x + bed[0] / 2; out[i * 3 + 1] = -v.z + bed[1] / 2; out[i * 3 + 2] = v.y; // editor Y-up → slicer Z-up
+  }
+  return out;
+}
+
+// Groups modifier / blocker / enforcer volumes under the solid that contains their centre.
+export function buildPlate() {
+  const bed = ctx.cfg().bed, solids = ctx.solids();
+  const boxes = solids.map(m => new THREE.Box3().setFromObject(m));
+  const objects = solids.map(m => ({ name: m.userData.name, extruder: slotOf(m), settings: settingsOf(m), volumes: [{ role: 'part', tris: triangles(m, bed) }] }));
+  let orphans = 0;
+  for (const h of ctx.meshes.filter(x => x.userData.role)) {
+    const c = new THREE.Box3().setFromObject(h).getCenter(new THREE.Vector3());
+    const i = boxes.findIndex(b => b.containsPoint(c));
+    if (i < 0) { orphans++; continue; }
+    objects[i].volumes.push({ role: h.userData.role, name: h.userData.name, settings: settingsOf(h), tris: triangles(h, bed) });
+  }
+  return { plate: { objects }, orphans };
+}
+
+// The verified single-STL path stays the default; plates are used only when Orca-specific data exists.
+export const needsPlate = () =>
+  ctx.meshes.some(m => m.userData.role || slotOf(m) !== 1 || Object.keys(settingsOf(m)).length);
+
+export const usedSlots = () => [...new Set(ctx.solids().map(slotOf))].sort();
+
+function refresh() {
+  const m = ctx.selected();
+  const on = !!m;
+  for (const id of ['ob-slot', 'ob-settings']) $(id).disabled = !on;
+  $('ob-role').disabled = !on || m?.userData.type === 'cad';
+  $('ob-name').textContent = m ? `${m.userData.name}` : 'Select an object';
+  if (!m) { $('ob-settings').value = ''; return; }
+  $('ob-role').value = m.userData.role || 'part';
+  $('ob-slot').value = String(slotOf(m));
+  $('ob-slot').parentElement.style.display = m.userData.role ? 'none' : '';
+  $('ob-settings').value = toLines(settingsOf(m));
+  $('ob-settings').placeholder = m.userData.role === 'modifier'
+    ? 'Settings applied inside this region:\nsparse_infill_density = 60%\nwall_loops = 4'
+    : m.userData.role ? 'Blockers/enforcers need no settings' : 'Settings for this object only:\nsparse_infill_density = 40%\nlayer_height = 0.12';
+}
+
+function paintSlot(m) {
+  if (!m.userData.role) m.material.color.set(slots[slotOf(m) - 1].color);
+}
+
+function addVolume(role) {
+  const t = ctx.selected();
+  const b = t && !t.userData.role ? new THREE.Box3().setFromObject(t) : null;
+  const size = b ? b.getSize(new THREE.Vector3()) : new THREE.Vector3(20, 20, 20);
+  const c = b ? b.getCenter(new THREE.Vector3()) : new THREE.Vector3(0, 10, 0);
+  const m = ctx.addPart({ type: 'box', name: ROLES[role], role, position: [c.x, c.y, c.z], size: [size.x * 0.6, size.y * 0.6, size.z * 0.6], color: '#ffffff' }, true);
+  ctx.restoreLook(m);
+}
+
+async function save3mf() {
+  if (!ctx.solids().length) return ctx.toast('Nothing to save');
+  const { plate, orphans } = buildPlate();
+  const r = await fetch('/api/plate3mf', { method: 'POST', body: JSON.stringify(plate) });
+  if (!r.ok) throw new Error('3MF export failed');
+  download(await r.blob(), 'plate.3mf');
+  ctx.toast(orphans ? `Saved 3MF — ${orphans} region box(es) outside any object were skipped` : 'Saved 3MF (open it in OrcaSlicer)', 5000);
+}
+
+function open3mf() {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.3mf';
+  inp.onchange = async () => {
+    try {
+      const r = await fetch('/api/read3mf', { method: 'POST', body: await inp.files[0].arrayBuffer() });
+      const plate = await r.json();
+      if (plate.error) throw new Error(plate.error);
+      const [bx, by] = ctx.cfg().bed;
+      let count = 0;
+      for (const o of plate.objects) for (const v of o.volumes) {
+        const g = new THREE.BufferGeometry(), p = new Float32Array(v.tris.length);
+        for (let i = 0; i < p.length; i += 3) { p[i] = v.tris[i] - bx / 2; p[i + 1] = v.tris[i + 2]; p[i + 2] = -(v.tris[i + 1] - by / 2); }
+        g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+        g.computeBoundingBox();
+        const c = g.boundingBox.getCenter(new THREE.Vector3());
+        g.translate(-c.x, -c.y, -c.z);
+        g.computeVertexNormals();
+        const id = 'imp' + ++seq + '_' + Date.now();
+        ctx.cadGeos.set(id, g);
+        const role = v.role === 'part' ? undefined : v.role, slot = Math.min(4, o.extruder || 1);
+        const m = ctx.addPart({ type: 'mesh', cadId: id, name: v.name || o.name, role, position: c.toArray(), color: slots[slot - 1].color,
+          orca: { slot, settings: role ? v.settings : { ...o.settings, ...v.settings } } }, false);
+        ctx.restoreLook(m);
+        count++;
+      }
+      ctx.pushHistory();
+      ctx.toast(`Imported ${count} volume${count === 1 ? '' : 's'} from 3MF`, 4000);
+    } catch (e) { ctx.toast('3MF import: ' + e.message, 6000); }
+  };
+  inp.click();
+}
+
+export function init(c) {
+  ctx = c;
+  for (const [k, l] of Object.entries(ROLES)) $('ob-role').add(new Option(l, k));
+  for (let i = 1; i <= 4; i++) $('ob-slot').add(new Option(`Filament ${i}`, String(i)));
+  $('ob-role').onchange = () => {
+    const m = ctx.selected();
+    if (!m) return;
+    m.userData.role = $('ob-role').value === 'part' ? undefined : $('ob-role').value;
+    if (m.userData.role) { m.material = m.material.clone(); ctx.restoreLook(m); } else Object.assign(m.material, { transparent: false, opacity: 1, depthWrite: true });
+    paintSlot(m);
+    ctx.pushHistory(); refresh();
+  };
+  $('ob-slot').onchange = () => { const m = ctx.selected(); if (!m) return; orcaOf(m).slot = +$('ob-slot').value; paintSlot(m); ctx.pushHistory(); };
+  $('ob-settings').onchange = () => {
+    const m = ctx.selected();
+    if (!m) return;
+    orcaOf(m).settings = parseLines($('ob-settings').value);
+    ctx.pushHistory();
+  };
+  $('ob-add-modifier').onclick = () => addVolume('modifier');
+  $('ob-add-blocker').onclick = () => addVolume('blocker');
+  $('ob-add-enforcer').onclick = () => addVolume('enforcer');
+  $('ob-save3mf').onclick = () => save3mf().catch(e => ctx.toast(e.message, 6000));
+  $('ob-open3mf').onclick = open3mf;
+  ctx.onSelect = refresh;
+  refresh();
+}

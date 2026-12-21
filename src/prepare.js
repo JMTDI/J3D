@@ -1,11 +1,12 @@
 // Orca-style Prepare workspace: slice with the local OrcaSlicer, preview layers, send to the printer.
 import * as THREE from 'three';
-import { download, sendFlashforge, sendToPrinter, slicerInfo, sliceStl, toSTL } from './print.js';
+import { download, sendFlashforge, sendToPrinter, slicePlate, slicerInfo, sliceStl, toSTL } from './print.js';
+import * as orca from './orca.js';
 import { init as initAllSettings } from './settings.js';
 import { TYPE_COLORS, gcodeStats, parseGcode } from './gcode.js';
 
 const $ = id => document.getElementById(id);
-let ctx, gcode = null, name = 'j3d-model.gcode', preview = null, layerEnd = [], layerZ = [], used = new Set();
+let sliceSlots = [1], ctx, gcode = null, name = 'j3d-model.gcode', preview = null, layerEnd = [], layerZ = [], used = new Set();
 const PP = ['pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-brim', 'pp-layer', 'pp-speed', 'pp-seam', 'pp-ironing', 'pp-fuzzy', 'pp-supporttype', 'pp-raft', 'pp-nozzle', 'pp-bed', 'pp-extra', 'pp-fextra'];
 
 export const hasSlice = () => !!gcode;
@@ -55,9 +56,15 @@ function buildPreview(text) {
   return true;
 }
 
+const slotSel = i => (i === 1 ? $('sl-filament') : $('sl-filament' + i));
+function filamentNames() {
+  const top = Math.max(...orca.usedSlots(), 1);
+  return Array.from({ length: top }, (_, i) => slotSel(i + 1).value || $('sl-filament').value).join('|');
+}
+
 function params() {
   return {
-    process: $('sl-process').value, filament: $('sl-filament').value,
+    process: $('sl-process').value, filament: $('sl-filament').value, filaments: filamentNames(),
     infill: $('pp-infill').value, walls: $('pp-walls').value, top: $('pp-top').value, bottom: $('pp-bottom').value,
     pattern: $('pp-pattern').value, support: $('pp-support').checked ? 1 : 0, brim: $('pp-brim').value,
     layer: $('pp-layer').value, speed: $('pp-speed').value, seam: $('pp-seam').value, ironing: $('pp-ironing').value, fuzzy: $('pp-fuzzy').value,
@@ -67,7 +74,7 @@ function params() {
 }
 
 export async function slice() {
-  const { meshes, cfg, toast } = ctx;
+  const meshes = ctx.solids(), { cfg, toast } = ctx;
   if (!meshes.length) return toast('Nothing to slice');
   const c = cfg(), b = new THREE.Box3();
   meshes.forEach(m => b.expandByObject(m));
@@ -82,7 +89,13 @@ export async function slice() {
   try {
     const wasPreview = $('vp-preview').classList.contains('active');
     if (wasPreview) showPreview(false);
-    const blob = await sliceStl(new Blob([toSTL(meshes)], { type: 'model/stl' }), params());
+    let blob;
+    if (orca.needsPlate()) {
+      const { plate, orphans } = orca.buildPlate();
+      if (orphans) toast(`${orphans} region box(es) are not inside any object and were ignored`, 5000);
+      blob = await slicePlate(plate, params());
+    } else blob = await sliceStl(new Blob([toSTL(meshes)], { type: 'model/stl' }), params());
+    sliceSlots = orca.needsPlate() ? orca.usedSlots() : [1];
     gcode = await blob.text();
     if (!buildPreview(gcode)) throw new Error('Slicer produced no printable paths');
     const st = gcodeStats(gcode);
@@ -103,7 +116,8 @@ async function deliver(start) {
   if (!gcode) return;
   try {
     if (c.type === 'flashforge') {
-      await sendFlashforge(new Blob([gcode]), name, c, { print: start });
+      const tools = sliceSlots.length > 1 ? sliceSlots.map(n => ({ tool: n - 1, color: orca.slots[n - 1].color.toUpperCase(), material: (slotSel(n).value.match(/PLA|PETG|ABS|ASA|TPU|PA|PC/)?.[0] || 'PLA') })) : [];
+      await sendFlashforge(new Blob([gcode]), name, c, { print: start, tools });
       ctx.toast(start ? 'Print started ✓' : 'G-code sent to printer ✓');
     } else if (c.url && c.type !== 'download') {
       await sendToPrinter(new Blob([gcode]), name, c);
@@ -124,9 +138,15 @@ export function setWorkspace(ws) {
 }
 
 function arrange() {
-  const { meshes, cfg, toast, pushHistory } = ctx;
+  const { cfg, toast, pushHistory } = ctx, meshes = ctx.solids();
   if (!meshes.length) return;
   const [bx, by] = cfg().bed, gap = 8;
+  const boxes = meshes.map(m => new THREE.Box3().setFromObject(m));
+  const helpers = ctx.meshes.filter(h => h.userData.role).map(h => {
+    const c = new THREE.Box3().setFromObject(h).getCenter(new THREE.Vector3());
+    return { h, owner: meshes[boxes.findIndex(b => b.containsPoint(c))] };
+  }).filter(x => x.owner);
+  const before = new Map(meshes.map(m => [m, m.position.clone()]));
   const items = meshes.map(m => { const b = new THREE.Box3().setFromObject(m); return { m, b, w: b.max.x - b.min.x, d: b.max.z - b.min.z }; })
     .sort((a, b) => b.d - a.d);
   let x = -bx / 2 + gap, z = -by / 2 + gap, row = 0;
@@ -137,6 +157,7 @@ function arrange() {
     it.m.position.z += z - it.b.min.z;
     x += it.w + gap; row = Math.max(row, it.d);
   }
+  for (const { h, owner } of helpers) h.position.add(owner.position.clone().sub(before.get(owner)));
   pushHistory();
 }
 
@@ -160,6 +181,21 @@ export async function init(c) {
     const saved = JSON.parse(localStorage.getItem('j3d-settings') || '{}');
     fill($('sl-process'), info.processes, saved['sl-process'] || info.processes.find(n => n.startsWith('0.20mm Standard')));
     fill($('sl-filament'), info.filaments, saved['sl-filament'] || info.filaments.find(n => /PLA Basic/.test(n)));
+    for (let i = 1; i <= 4; i++) {
+      const c = $('slot-c' + i) || (() => {
+        const row = document.createElement('div');
+        row.className = 'slot';
+        row.innerHTML = `<input type="color" id="slot-c${i}" title="Colour of filament ${i}" /><select id="sl-filament${i}"></select>`;
+        $('slots-more').appendChild(row);
+        return $('slot-c' + i);
+      })();
+      c.value = orca.slots[i - 1].color;
+      c.onchange = () => { orca.slots[i - 1].color = c.value; orca.saveSlots(); ctx.meshes.forEach(m => { if (!m.userData.role && orca.slotOf(m) === i) m.material.color.set(c.value); }); };
+      if (i > 1) {
+        fill(slotSel(i), info.filaments, orca.slots[i - 1].filament || info.filaments.find(n => /PLA Basic/.test(n)));
+        slotSel(i).onchange = () => { orca.slots[i - 1].filament = slotSel(i).value; orca.saveSlots(); };
+      }
+    }
     for (const id of PP) if (saved[id] !== undefined) $(id).value = saved[id];
     for (const id of ['pp-support', 'pp-spiral']) if (saved[id]) $(id).checked = saved[id] === 'true';
     $('pp-infill-v').textContent = $('pp-infill').value + '%';
