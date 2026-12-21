@@ -70,3 +70,7 @@ Toolbar-free: **Model library…** at the top of the left panel.
 - **File / drag and drop**: STL, OBJ and 3MF.
 
 Imported models land on the bed. "Add & Prepare" jumps to the slicer. Check each model's license.
+
+## Importing OrcaSlicer profiles
+
+Prepare → Quality → **Import filament / print profiles…** accepts exported Orca presets (`.json`) and bundles (`.orca_filament`, `.zip`; Bambu Studio `.bbsflmt`/`.bbscfg` too). Imported profiles join the filament and print-profile lists (a × button removes them) and are stored in `~/.cache/j3d/profiles`. Printer/machine profiles are ignored, since J3D slices for the AD5X, so a profile made for another printer keeps its speeds and accelerations. Check them before printing.

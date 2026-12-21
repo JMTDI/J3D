@@ -84,12 +84,14 @@
     </div></details>
     <details class="ws-prepare" open><summary><span>Printer &amp; filament</span></summary><div class="body">
       <div class="card"><b>Flashforge AD5X</b><br /><span class="muted" id="printer-line">0.4 mm nozzle</span></div>
-      <div class="slot"><input type="color" id="slot-c1" title="Colour of filament 1" /><select id="sl-filament"></select></div>
+      <div class="slot"><input type="color" id="slot-c1" title="Colour of filament 1" /><select id="sl-filament"></select><button id="rm-filament" class="icon" hidden title="Remove this imported profile">×</button></div>
       <div id="slots-more"></div>
       <div class="muted hint">Assign objects to filament slots in Design → Slicer settings. Slots 2–4 enable multi-colour.</div>
     </div></details>
     <details class="ws-prepare" open><summary><span>Quality</span></summary><div class="body">
-      <label>Profile <select id="sl-process"></select></label>
+      <label>Profile <span class="slot"><select id="sl-process"></select><button id="rm-process" class="icon" hidden title="Remove this imported profile">×</button></span></label>
+      <button id="imp-profiles" class="wide">Import filament / print profiles…</button>
+      <div class="muted hint">OrcaSlicer: export a preset as JSON, or a bundle (.orca_filament). Imported profiles show up in the lists.</div>
       <div class="two">
         <label>Layer height <input id="pp-layer" type="number" step="0.02" min="0.04" max="0.6" placeholder="profile" /></label>
         <label>Wall speed <input id="pp-speed" type="number" min="5" max="600" placeholder="profile" /></label>

@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { listUser, userDir } from './profiles.js';
 
 // OrcaSlicer (flatpak or native) with the Flashforge AD5X profiles from Orca-Flashforge / OrcaSlicer.
 // Override with J3D_ORCA ("cmd args") and J3D_ORCA_PROFILES (the .../system/Flashforge folder).
@@ -20,16 +21,33 @@ export function orcaConfig() {
 }
 
 const AD5X = /@FF AD5X\.json$/;
-export const listProfiles = async (dir, kind) =>
-  (await readdir(join(dir, kind)).catch(() => [])).filter(f => AD5X.test(f)).map(f => f.replace(/\.json$/, '')).sort();
+export const listProfiles = async (dir, kind) => {
+  const sys = (await readdir(join(dir, kind)).catch(() => [])).filter(f => AD5X.test(f)).map(f => f.replace(/\.json$/, '')).sort();
+  const user = (await listUser())[kind] || [];
+  return { system: sys, user };
+};
+
+// Imported profiles first, then the AD5X set, then any other installed vendor so inherited parents resolve.
+async function chainDirs(profiles, kind) {
+  const roots = [join(profiles, '..')];
+  for (const base of [join(homedir(), '.config/OrcaSlicer/system'), join(homedir(), '.config/Orca-Flashforge/system')]) {
+    for (const v of await readdir(base).catch(() => [])) roots.push(join(base, v));
+  }
+  return [userDir(kind), join(profiles, kind), ...roots.map(r => join(r, kind))];
+}
 
 const safeName = n => String(n).replace(/[\\/]/g, '');
 
 // Orca accepts a single process file, so flatten the inherits chain and apply our overrides on top.
-async function loadChain(dir, name, depth = 0) {
+async function loadChain(dirs, name, depth = 0, optional = false) {
   if (depth > 8) throw new Error('profile inheritance too deep');
-  const d = JSON.parse(await readFile(join(dir, safeName(name) + '.json'), 'utf8'));
-  const base = d.inherits ? await loadChain(dir, d.inherits, depth + 1) : {};
+  let d;
+  for (const dir of dirs) {
+    try { d = JSON.parse(await readFile(join(dir, safeName(name) + '.json'), 'utf8')); break; } catch { /* try the next folder */ }
+  }
+  if (!d) { if (optional) return {}; throw new Error(`profile "${name}" not found`); }
+  // a parent that isn't installed only loses its defaults; Orca fills those in
+  const base = d.inherits ? await loadChain(dirs, d.inherits, depth + 1, true) : {};
   return { ...base, ...d };
 }
 
@@ -132,14 +150,14 @@ export async function slice(input, q) {
     const zipped = raw && input.subarray(0, 2).toString() === 'PK';
     const modelFile = join(dir, raw && !zipped ? 'model.stl' : 'plate.3mf');
     await writeFile(modelFile, raw ? input : build3mf(input));
-    const proc = await loadChain(join(profiles, 'process'), q.get('process') || '0.20mm Standard @FF AD5X');
+    const proc = await loadChain(await chainDirs(profiles, 'process'), q.get('process') || '0.20mm Standard @FF AD5X');
     Object.assign(proc, typed(proc, overridesFrom(q)), { inherits: '', name: 'j3d process', from: 'User' });
     delete proc.instantiation;
     await writeFile(join(dir, 'process.json'), JSON.stringify(proc));
     const names = (q.get('filaments') || q.get('filament') || 'Flashforge PLA Basic @FF AD5X').split('|').filter(Boolean).slice(0, 4);
     const filFiles = [];
     for (const [i, nm] of names.entries()) {
-      const fil = await loadChain(join(profiles, 'filament'), nm);
+      const fil = await loadChain(await chainDirs(profiles, 'filament'), nm);
       Object.assign(fil, Object.fromEntries(Object.entries(filamentOverridesFrom(q)).map(([k, v]) => [k, Array.isArray(v) ? v : String(v).split(',').map(x => x.trim())])), { inherits: '', from: 'User', name: `j3d filament ${i + 1}` });
       delete fil.instantiation;
       const f = join(dir, `filament${i}.json`);

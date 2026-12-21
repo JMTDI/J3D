@@ -298,3 +298,4 @@ canvas { touch-action: none; }
 .lib-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
 .lib-file { display: flex; gap: 6px; align-items: center; margin-top: 6px; } .lib-file span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 #lib-dlg .err { color: #e5534b; }
+[hidden] { display: none !important; }

@@ -22,6 +22,41 @@ function fill(sel, items, saved) {
   if (saved && items.includes(saved)) sel.value = saved;
 }
 
+// Re-reads the profile lists after an import or removal, keeping the current choices where they still exist.
+async function refreshProfiles(select = {}) {
+  const info = await slicerInfo();
+  const sels = [['process', $('sl-process')], ['filament', $('sl-filament')], ...[2, 3, 4].map(i => ['filament', slotSel(i)])];
+  for (const [kind, sel] of sels) {
+    if (!sel) continue;
+    const keep = select[kind] && sel.id === (kind === 'process' ? 'sl-process' : 'sl-filament') ? select[kind] : sel.value;
+    fill(sel, kind === 'process' ? info.processes : info.filaments, keep);
+  }
+  for (const [kind, sel] of [['process', $('sl-process')], ['filament', $('sl-filament')]]) {
+    $('rm-' + kind).hidden = !(kind === 'process' ? info.userProcesses : info.userFilaments).includes(sel.value);
+  }
+  return info;
+}
+
+function importProfilesDialog() {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.multiple = true; inp.accept = '.json,.zip,.orca_filament,.orca_printer,.orca_process,.bbsflmt,.bbscfg';
+  inp.onchange = async () => {
+    const added = [], skipped = [];
+    for (const f of inp.files) {
+      const r = await fetch('/api/profiles/import', { method: 'POST', body: await f.arrayBuffer() }).then(r => r.json()).catch(e => ({ error: e.message }));
+      if (r.error) skipped.push(`${f.name}: ${r.error}`); else { added.push(...r.added); skipped.push(...r.skipped); }
+    }
+    const pick = {};
+    for (const a of added) pick[a.kind] = a.name;
+    await refreshProfiles(pick);
+    $('slice-msg').textContent = added.length ? `Imported ${added.length} profile${added.length === 1 ? '' : 's'}: ${added.map(a => a.name).join(', ')}.` : 'Nothing imported.';
+    if (skipped.length) $('slice-msg').textContent += ' Skipped: ' + skipped.join('; ');
+    saveAfterPick();
+  };
+  inp.click();
+}
+const saveAfterPick = () => ctx.saveSettings?.();
+
 function showPreview(on) {
   $('vp-model').classList.toggle('active', !on);
   $('vp-preview').classList.toggle('active', on);
@@ -170,6 +205,16 @@ export async function init(c) {
   $('pp-infill').oninput = () => { $('pp-infill-v').textContent = $('pp-infill').value + '%'; };
   $('pp-infill-v').textContent = $('pp-infill').value + '%';
   $('slice').onclick = slice;
+  $('imp-profiles').onclick = importProfilesDialog;
+  for (const kind of ['process', 'filament']) {
+    const sel = $(kind === 'process' ? 'sl-process' : 'sl-filament');
+    sel.addEventListener('change', () => refreshProfiles().catch(() => {}));
+    $('rm-' + kind).onclick = async () => {
+      if (!confirm(`Remove imported profile "${sel.value}"?`)) return;
+      await fetch(`/api/profiles/remove?kind=${kind}&name=${encodeURIComponent(sel.value)}`, { method: 'POST' });
+      await refreshProfiles();
+    };
+  }
   $('arrange').onclick = arrange;
   initAllSettings();
   $('prep-print').onclick = () => confirm('Start printing on your printer now?') && deliver(true);
@@ -196,6 +241,8 @@ export async function init(c) {
         slotSel(i).onchange = () => { orca.slots[i - 1].filament = slotSel(i).value; orca.saveSlots(); };
       }
     }
+    $('rm-process').hidden = !info.userProcesses.includes($('sl-process').value);
+    $('rm-filament').hidden = !info.userFilaments.includes($('sl-filament').value);
     for (const id of PP) if (saved[id] !== undefined) $(id).value = saved[id];
     for (const id of ['pp-support', 'pp-spiral']) if (saved[id]) $(id).checked = saved[id] === 'true';
     $('pp-infill-v').textContent = $('pp-infill').value + '%';

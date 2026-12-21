@@ -96,7 +96,7 @@ ${parts}  </object>
   ]);
 }
 
-function unzip(buf) {
+export function unzip(buf) {
   let e = buf.length - 22;
   while (e >= 0 && buf.readUInt32LE(e) !== 0x06054b50) e--;
   if (e < 0) throw new Error('Not a 3MF (zip) file');

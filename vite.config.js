@@ -1,6 +1,7 @@
 import { freecadPath, openInFreecad, removeDir, runScript } from './server/freecad.js';
 import { read3mf } from './server/threemf.js';
 import { allSettings, listProfiles, orcaConfig, plateTo3mf, slice } from './server/orca.js';
+import { importProfiles, removeUser } from './server/profiles.js';
 import * as library from './server/library.js';
 import { provider, search } from './server/search.js';
 import { readFile } from 'node:fs/promises';
@@ -63,7 +64,13 @@ function bridge() {
       if (url.pathname === '/api/slicer') {
         const { profiles } = orcaConfig();
         if (!profiles) return json(res, 200, { available: !!process.env.J3D_SLICER_CMD, processes: [], filaments: [] });
-        return json(res, 200, { available: true, processes: await listProfiles(profiles, 'process'), filaments: await listProfiles(profiles, 'filament') });
+        const [p, f] = [await listProfiles(profiles, 'process'), await listProfiles(profiles, 'filament')];
+        return json(res, 200, { available: true, processes: [...p.system, ...p.user], filaments: [...f.system, ...f.user], userProcesses: p.user, userFilaments: f.user });
+      }
+      if (url.pathname === '/api/profiles/import' && req.method === 'POST') return json(res, 200, await importProfiles(await body(req)));
+      if (url.pathname === '/api/profiles/remove' && req.method === 'POST') {
+        await removeUser(url.searchParams.get('kind'), url.searchParams.get('name') || '');
+        return json(res, 200, { ok: true });
       }
 
       if (url.pathname === '/api/slicer/settings') return json(res, 200, await allSettings(url.searchParams));
