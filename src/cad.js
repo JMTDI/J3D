@@ -2,6 +2,15 @@
 // sketches (constrained outlines padded or pocketed into solids). The tree is the same one you edit in
 // the Model panel; headless FreeCAD builds it and the STL is imported into the scene.
 
+// FDM design rules shared by every CAD prompt.
+export const PLAYBOOK = `
+FDM design rules (apply them without being asked):
+- Walls at least 1.2 mm (3 perimeters of a 0.4 mm nozzle is 1.2); features thinner than 0.8 mm do not print. Text and ribs at least 0.8 mm wide and 0.6 mm tall.
+- Holes print about 0.2 mm small: screw clearance holes M2 2.4, M3 3.4, M4 4.5, M5 5.5, M6 6.6; press-fit pins and magnets +0.1 to 0.15 mm; heat-set inserts follow their datasheet (M3 about 4.0 mm). Sliding or hinged fits need 0.3 mm clearance per side; snap fits 0.2.
+- Keep overhangs under 45 degrees: use chamfers instead of flat ceilings, teardrop or diamond-shaped horizontal holes, bridges under 40 mm.
+- Give the part a large flat face on the bed (z=0). Fillet inside corners that carry load (r at least 1 mm); layer lines are the weak direction, so keep tension loads along the layers, not across them.
+- Split anything over 200 mm or awkward to print into parts with alignment pins or tongue-and-groove joints.`;
+
 export const CAD_SYSTEM = `You design 3D-printable parts for FreeCAD as a feature tree built from SKETCHES. Reply with ONLY a JSON object (no prose, no markdown fences):
 {"name": string, "features": [Feature, ...]}
 Units are millimetres, Z is up, the part rests on z=0 and fits within 200 mm. Features run in order; each one adds to or cuts from the solid. The first feature must be an "add".
@@ -20,7 +29,8 @@ Example (box enclosure 80x50x30, 2 mm walls):
 {"name":"enclosure","features":[
  {"type":"csketch","op":"add","z":0,"h":30,"pts":[[0,0],[80,0],[80,50],[0,50]],"cons":["H L0","H L2","V L1","V L3","LEN L0 80","LEN L1 50","FIX P0 0 0"],"circles":[]},
  {"type":"csketch","op":"cut","z":2,"h":30,"pts":[[2,2],[78,2],[78,48],[2,48]],"cons":["H L0","H L2","V L1","V L3","LEN L0 76","LEN L1 46","FIX P0 2 2"],"circles":[]},
- {"type":"fillet","r":3,"edges":"vertical"}]}`;
+ {"type":"fillet","r":3,"edges":"vertical"}]}
+${PLAYBOOK}`;
 
 const rect = (x, y, w, h, z, ht, op = 'add', circles = []) => ({
   type: 'csketch', op, z, h: ht, pts: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
@@ -122,7 +132,8 @@ result = (
     .edges("|Z").fillet(radius)
     .faces(">Z").shell(-wall)
 )
-\`\`\``;
+\`\`\`
+${PLAYBOOK}`;
 
 const CQ = {
   enclosure: `import cadquery as cq

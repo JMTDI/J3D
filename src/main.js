@@ -9,6 +9,7 @@ import * as prepare from './prepare.js';
 import * as project from './project.js';
 import * as checks from './checks.js';
 import * as quality from './quality.js';
+import * as brief from './brief.js';
 import * as device from './device.js';
 import * as chat from './chat.js';
 import * as library from './library.js';
@@ -365,6 +366,8 @@ $('search-test').onclick = async () => {
 let convo = [], lastIds = [];
 const turns = mode => convo.filter(t => t.mode === mode).slice(-3).flatMap(t => [{ role: 'user', content: t.prompt }, { role: 'assistant', content: t.raw }]);
 chat.init(() => $('generate').click(), () => { convo = []; lastIds = []; });
+$('ask-first').checked = localStorage.getItem('j3d-askfirst') !== '0';
+$('ask-first').onchange = () => localStorage.setItem('j3d-askfirst', $('ask-first').checked ? '1' : '0');
 $('generate').onclick = async () => {
   const prompt = $('prompt').value.trim();
   if (!prompt) return toast('Describe what you want to make');
@@ -375,11 +378,18 @@ $('generate').onclick = async () => {
   const bot = chat.reply(c.aiUrl ? `Asking ${c.aiModel || 'the model'}…` : 'Working on it (built-in generator)…');
   $('generate').disabled = true;
   try {
+    if ($('ask-first').checked && !refine) {
+      bot.set('Checking what I need to know first…');
+      const a = await brief.ask(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel });
+      if (!a) { $('prompt').value = prompt; return bot.fail('Cancelled.'); }
+      ask = a.prompt;
+      bot.set(c.aiUrl ? `Asking ${c.aiModel || 'the model'}…` : 'Working on it (built-in generator)…');
+    }
     if ($('web-search').checked) {
       bot.set('Searching the web…');
       const r = await webSearch(prompt).catch(e => { throw new Error('Web search failed: ' + e.message); });
       sources = r.results.length;
-      if (sources) ask = `${prompt}\n\nWeb search results (use them for dimensions and details; do not copy text):\n` + r.results.map((x, i) => `${i + 1}. ${x.title} (${x.url}): ${x.snippet}`).join('\n');
+      if (sources) ask = `${ask}\n\nWeb search results (use them for dimensions and details; do not copy text):\n` + r.results.map((x, i) => `${i + 1}. ${x.title} (${x.url}): ${x.snippet}`).join('\n');
       bot.set(c.aiUrl ? `Asking ${c.aiModel || 'the model'}…` : 'Working on it (built-in generator)…');
     }
     if (mode === 'cad' || mode === 'cq') {

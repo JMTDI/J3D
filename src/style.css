@@ -525,3 +525,11 @@ body[data-ws=prepare] #orca-empty:not([hidden]) { display: flex; }
 #quality-card b { float: right; font-weight: 600; }
 #q-note { margin: 6px 0 8px; }
 #q-note .warn { color: #d29922; }
+
+/* ask-first dialog */
+#brief-dlg { width: min(520px, 94vw); }
+.brief-q { display: block; margin-bottom: 10px; }
+.brief-q span { display: block; margin-bottom: 3px; }
+.brief-q input, .brief-q select { width: 100%; }
+.brief-verdict { padding: 8px 10px; margin-bottom: 12px; border-radius: var(--r); background: var(--panel3); }
+.brief-verdict.buy { border-left: 3px solid #d29922; }

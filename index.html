@@ -151,6 +151,7 @@
           <option value="cq">CAD solid (CadQuery)</option>
         </select>
         <label class="row" title="Look the request up on the web first and give the results to the model"><input type="checkbox" id="web-search" /> Search web</label>
+        <label class="row" title="Before generating, the AI asks a few questions that change the design and says if it's better to buy the part"><input type="checkbox" id="ask-first" checked /> Ask first</label>
         <label class="row"><input type="checkbox" id="refine" checked /> Edit last result</label>
         <label class="row"><input type="checkbox" id="replace" /> Replace scene</label>
       </div>
@@ -225,6 +226,12 @@
   <div class="bom-opts"><label>Filament <select id="bom-mat"></select></label><label>Infill % <input id="bom-infill" type="number" min="0" max="100" /></label><label>Spool $/kg <input id="bom-spool" type="number" min="0" step="any" /></label><label>Spares % <input id="bom-spares" type="number" min="0" /></label></div>
   <div class="bom-wrap"><table id="bom-table"><thead><tr><th>Item</th><th>Spec</th><th>Supplier</th><th>Link</th><th>Unit $</th><th>Qty</th><th>Cost $</th><th></th></tr></thead><tbody id="bom-rows"></tbody></table></div>
   <div id="bom-total" class="bom-total"></div><div class="muted bom-status" id="bom-status"></div>
+</dialog>
+  <dialog id="brief-dlg">
+  <h2>A few questions first</h2>
+  <div id="brief-verdict" class="brief-verdict" hidden></div>
+  <form id="brief-form" onsubmit="return false"></form>
+  <div class="row"><button id="brief-go" class="primary">Generate</button><button id="brief-skip">Skip questions</button><button id="brief-cancel" class="ghost">Cancel</button></div>
 </dialog>
   <dialog id="chk-dlg" class="big-dlg">
   <div class="dlg-head"><b>Print check</b><span class="spacer"></span><button id="chk-run">Run again</button><button id="chk-close">Done</button></div>
