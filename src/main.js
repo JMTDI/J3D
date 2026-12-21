@@ -10,7 +10,7 @@ import * as device from './device.js';
 import * as chat from './chat.js';
 import * as library from './library.js';
 import { detectLocal, generate, listModels } from './ai.js';
-import { bounds, download, flashforgeDetail, sendFlashforge, toGLB, toOBJ, toSTL } from './print.js';
+import { autoName, bounds, download, flashforgeDetail, sendFlashforge, toGLB, toOBJ, toSTL } from './print.js';
 
 const $ = id => document.getElementById(id);
 const OFFLINE = '__offline__';
@@ -429,10 +429,10 @@ $('load').onclick = () => {
 
 // export / print
 const need = () => (solids().length ? true : (toast('Nothing to export'), false));
-$('exp-stl').onclick = () => need() && download(toSTL(solids()), 'model.stl');
-$('exp-obj').onclick = () => need() && download(toOBJ(solids()), 'model.obj', 'text/plain');
-$('exp-step').onclick = () => { const b = design.stepBlob(); b ? download(b, 'model.step') : toast('Build a CAD solid in the Design tree first — STEP needs a FreeCAD body', 5000); };
-$('exp-glb').onclick = async () => need() && download(await toGLB(solids()), 'model.glb');
+$('exp-stl').onclick = () => need() && download(toSTL(solids()), `${autoName(solids())}.stl`);
+$('exp-obj').onclick = () => need() && download(toOBJ(solids()), `${autoName(solids())}.obj`, 'text/plain');
+$('exp-step').onclick = () => { const b = design.stepBlob(); b ? download(b, `${autoName(solids())}.step`) : toast('Build a CAD solid in the Design tree first — STEP needs a FreeCAD body', 5000); };
+$('exp-glb').onclick = async () => need() && download(await toGLB(solids()), `${autoName(solids())}.glb`);
 $('print').onclick = () => { if (!need()) return; prepare.setWorkspace('prepare'); prepare.slice(); };
 
 // ---- workspaces ----

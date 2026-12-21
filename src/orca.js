@@ -1,6 +1,6 @@
 // OrcaSlicer-style per-object / per-region settings, support volumes, filament slots and 3MF projects.
 import * as THREE from 'three';
-import { download } from './print.js';
+import { autoName, download } from './print.js';
 
 const $ = id => document.getElementById(id);
 const ROLES = { part: 'Part', modifier: 'Modifier region', blocker: 'Support blocker', enforcer: 'Support enforcer' };
@@ -89,7 +89,7 @@ async function save3mf() {
   const { plate, orphans } = buildPlate();
   const r = await fetch('/api/plate3mf', { method: 'POST', body: JSON.stringify(plate) });
   if (!r.ok) throw new Error('3MF export failed');
-  download(await r.blob(), 'plate.3mf');
+  download(await r.blob(), `${autoName(ctx.solids(), 'plate')}.3mf`);
   ctx.toast(orphans ? `Saved 3MF — ${orphans} region box(es) outside any object were skipped` : 'Saved 3MF (open it in OrcaSlicer)', 5000);
 }
 

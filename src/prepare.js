@@ -1,7 +1,7 @@
 // Orca-style Prepare workspace: slice with the local OrcaSlicer, preview layers, send to the printer.
 import * as THREE from 'three';
 import * as slicefix from './slicefix.js';
-import { download, sendFlashforge, sendToPrinter, slicePlate, slicerInfo, sliceStl, toSTL } from './print.js';
+import { autoName, download, sendFlashforge, sendToPrinter, slicePlate, slicerInfo, sliceStl, toSTL } from './print.js';
 import * as orca from './orca.js';
 import { init as initAllSettings } from './settings.js';
 import { TYPE_COLORS, gcodeStats, parseGcode } from './gcode.js';
@@ -134,6 +134,7 @@ export async function slice() {
     } else blob = await sliceStl(new Blob([toSTL(meshes)], { type: 'model/stl' }), params());
     sliceSlots = orca.needsPlate() ? orca.usedSlots() : [1];
     gcode = await blob.text();
+    name = autoName(ctx.solids(), 'j3d-model') + '.gcode';
     if (!buildPreview(gcode)) throw new Error('Slicer produced no printable paths');
     const st = gcodeStats(gcode);
     $('stats').innerHTML = [['Time', st.time], ['Filament', st.grams && `${(+st.grams).toFixed(1)} g · ${(st.mm / 1000).toFixed(2)} m`], ['Layers', st.layers || layerEnd.length]]

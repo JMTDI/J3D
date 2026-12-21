@@ -3,6 +3,18 @@ import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 
+// File base name from the scene: the most common object name, slugified.
+export function autoName(solids, fallback = 'model') {
+  const count = new Map();
+  for (const m of solids || []) {
+    const n = (m.userData?.name || '').trim();
+    if (n && !/^(box|sphere|cylinder|cone|torus|mesh)$/i.test(n)) count.set(n, (count.get(n) || 0) + 1);
+  }
+  const best = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const slug = (best || '').normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').toLowerCase().slice(0, 40);
+  return slug || fallback;
+}
+
 export function download(data, filename, type = 'application/octet-stream') {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([data], { type }));
