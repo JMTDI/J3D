@@ -74,3 +74,7 @@ Imported models land on the bed. "Add & Prepare" jumps to the slicer. Check each
 ## Importing OrcaSlicer profiles
 
 Prepare → Quality → **Import filament / print profiles…** accepts exported Orca presets (`.json`) and bundles (`.orca_filament`, `.zip`; Bambu Studio `.bbsflmt`/`.bbscfg` too). Imported profiles join the filament and print-profile lists (a × button removes them) and are stored in `~/.cache/j3d/profiles`. Printer/machine profiles are ignored, since J3D slices for the AD5X, so a profile made for another printer keeps its speeds and accelerations. Check them before printing.
+
+## Fix slice errors with AI
+
+When slicing fails, the error appears under the Slice button with a **Fix with AI** button. The model sees the slicer's message, your current settings and the object count, then proposes changes to known settings only (for example turning off spiral vase or removing a bad override). Changes are listed, and **Slice again** retries. If the cause is the model itself (non-manifold, too large), the model explains what to change. Needs an AI model selected.

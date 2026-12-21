@@ -299,3 +299,7 @@ canvas { touch-action: none; }
 .lib-file { display: flex; gap: 6px; align-items: center; margin-top: 6px; } .lib-file span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 #lib-dlg .err { color: #e5534b; }
 [hidden] { display: none !important; }
+
+#slice-err { margin: 8px 0; padding: 8px; border: 1px solid #e5534b; border-radius: 3px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+#slice-err[hidden] { display: none; }
+#slice-err .err-text { color: #e5534b; word-break: break-word; }

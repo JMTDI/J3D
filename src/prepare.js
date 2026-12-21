@@ -1,5 +1,6 @@
 // Orca-style Prepare workspace: slice with the local OrcaSlicer, preview layers, send to the printer.
 import * as THREE from 'three';
+import * as slicefix from './slicefix.js';
 import { download, sendFlashforge, sendToPrinter, slicePlate, slicerInfo, sliceStl, toSTL } from './print.js';
 import * as orca from './orca.js';
 import { init as initAllSettings } from './settings.js';
@@ -117,6 +118,7 @@ export async function slice() {
   if (s.x > c.bed[0] || s.z > c.bed[1] || s.y > c.bed[2]) return toast('Model exceeds your build volume', 5000);
   if (Math.abs(b.min.y) > 0.5) ctx.dropToBed();
   ctx.saveSettings();
+  $('slice-err').hidden = true;
   const btn = $('slice');
   btn.disabled = true;
   const t0 = Date.now();
@@ -143,6 +145,7 @@ export async function slice() {
   } catch (e) {
     $('slice-msg').textContent = '';
     toast('Slice error: ' + e.message, 8000);
+    slicefix.show(e.message, { params, solids: ctx.solids, ctx, reslice: slice });
   } finally { clearInterval(tick); btn.disabled = false; }
 }
 
