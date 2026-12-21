@@ -34,6 +34,15 @@ TechDraw-style drawing sheets (SVG), and CalculiX FEM stress tests (pressure loa
 Limits: the sketcher is a constraint DSL rather than a full interactive sketcher; TechDraw has bbox dimensions only;
 FEM is pressure-only on a coarse mesh.
 
+## Web search for the AI
+
+The chat has a **Search web** toggle: the dev server looks your request up and gives the top results to the model (dimensions, reference details). Endpoint: `GET /api/search?q=…` (local access only). Provider, by priority:
+
+1. `SERPER_API_KEY` — [serper.dev](https://serper.dev) (Google results). Put it in a git-ignored `.env` file (`SERPER_API_KEY=...`) or export it, then restart the server.
+2. `SEARXNG_URL` — your own SearXNG instance with JSON output enabled.
+3. `BRAVE_API_KEY` — Brave Search API.
+4. Otherwise DuckDuckGo, which often blocks automated requests, so use one of the above.
+
 ## Interface
 
 Three guided steps (Design → Prepare → Device) with collapsible side panels, a floating transform toolbar,

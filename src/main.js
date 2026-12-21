@@ -350,24 +350,33 @@ $('generate').onclick = async () => {
   $('prompt').value = '';
   const c = cfg(), mode = $('gen-mode').value, refine = $('refine').checked && convo.some(t => t.mode === mode);
   chat.user(prompt);
+  let ask = prompt, sources = 0;
   const bot = chat.reply(c.aiUrl ? `Asking ${c.aiModel || 'the model'}…` : 'Working on it (built-in generator)…');
   $('generate').disabled = true;
   try {
+    if ($('web-search').checked) {
+      bot.set('Searching the web…');
+      const r = await (await fetch('/api/search?q=' + encodeURIComponent(prompt))).json();
+      if (r.error) throw new Error('Web search failed: ' + r.error);
+      sources = r.results.length;
+      if (sources) ask = `${prompt}\n\nWeb search results (use them for dimensions and details; do not copy text):\n` + r.results.map((x, i) => `${i + 1}. ${x.title} (${x.url}): ${x.snippet}`).join('\n');
+      bot.set(c.aiUrl ? `Asking ${c.aiModel || 'the model'}…` : 'Working on it (built-in generator)…');
+    }
     if (mode === 'cad') {
-      const out = await design.generate(prompt, c, $('replace').checked, m => bot.set(m), refine ? turns(mode) : []);
+      const out = await design.generate(ask, c, $('replace').checked, m => bot.set(m), refine ? turns(mode) : []);
       dropToBed();
-      convo.push({ mode, prompt, raw: out.script });
-      bot.done(`Built "${out.name}" in FreeCAD (${out.source}). Edit it in the Model tree, or ask me to change it.`);
+      convo.push({ mode, prompt: ask, raw: out.script });
+      bot.done(`Built "${out.name}" in FreeCAD (${out.source}). Edit it in the Model tree, or ask me to change it.${sources ? ` Used ${sources} web results.` : ''}`);
       return;
     }
-    const out = await generate(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel }, refine ? turns(mode) : []);
+    const out = await generate(ask, { url: c.aiUrl, key: c.aiKey, model: c.aiModel }, refine ? turns(mode) : []);
     if ($('replace').checked) [...meshes].forEach(removeMesh);
     else if (refine) lastIds.forEach(m => meshes.includes(m) && removeMesh(m));
     lastIds = out.parts.map(p => addPart({ ...p, name: out.name }, false));
     select(null); dropToBed();
     orbit.target.set(0, 50, 0);
-    convo.push({ mode, prompt, raw: out.raw || JSON.stringify({ name: out.name, parts: out.parts }) });
-    bot.done(`${refine ? 'Updated' : 'Created'} "${out.name}" with ${out.parts.length} parts (${out.source}).`);
+    convo.push({ mode, prompt: ask, raw: out.raw || JSON.stringify({ name: out.name, parts: out.parts }) });
+    bot.done(`${refine ? 'Updated' : 'Created'} "${out.name}" with ${out.parts.length} parts (${out.source}).${sources ? ` Used ${sources} web results.` : ''}`);
   } catch (e) {
     bot.fail('Error: ' + e.message);
   } finally { $('generate').disabled = false; }

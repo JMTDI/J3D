@@ -1,6 +1,7 @@
 import { freecadPath, openInFreecad, removeDir, runScript } from './server/freecad.js';
 import { read3mf } from './server/threemf.js';
 import { allSettings, listProfiles, orcaConfig, plateTo3mf, slice } from './server/orca.js';
+import { provider, search } from './server/search.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -20,6 +21,12 @@ function bridge() {
     // These endpoints run local programs, so only this machine may call them.
     if (!/^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || '')) return json(res, 403, { error: 'local access only' });
     try {
+      if (url.pathname === '/api/search/status') return json(res, 200, { provider: provider() });
+      if (url.pathname === '/api/search') {
+        const q = (url.searchParams.get('q') || '').trim().slice(0, 300);
+        if (!q) return json(res, 400, { error: 'missing q' });
+        return json(res, 200, await search(q, Math.min(+url.searchParams.get('n') || 5, 10)));
+      }
       if (url.pathname === '/api/freecad/status') return json(res, 200, { available: !!freecadPath() });
       if (url.pathname === '/api/freecad/run' && req.method === 'POST') {
         const { dir, result } = await runScript((await body(req)).toString());
