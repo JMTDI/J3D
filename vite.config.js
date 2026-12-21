@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { freecadPath, openInFreecad, removeDir, runScript } from './server/freecad.js';
 
 // OrcaSlicer (flatpak or native) with the Flashforge AD5X profiles from Orca-Flashforge / OrcaSlicer.
 // Override with J3D_ORCA ("cmd args"), J3D_ORCA_PROFILES (the .../system/Flashforge folder).
@@ -37,7 +38,23 @@ function bridge() {
   const handler = async (req, res, next) => {
     const url = new URL(req.url, 'http://x');
     if (!url.pathname.startsWith('/api/')) return next();
+    // These endpoints run local programs, so only this machine may call them.
+    if (!/^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || '')) return json(res, 403, { error: 'local access only' });
     try {
+      if (url.pathname === '/api/freecad/status') return json(res, 200, { available: !!freecadPath() });
+      if (url.pathname === '/api/freecad/run' && req.method === 'POST') {
+        const { dir, result } = await runScript((await body(req)).toString());
+        try {
+          if (!result.ok) return json(res, 200, result);
+          return json(res, 200, { ...result, stl: (await readFile(join(dir, 'out.stl'))).toString('base64') });
+        } finally { await removeDir(dir); }
+      }
+      if (url.pathname === '/api/freecad/open' && req.method === 'POST') {
+        const data = await body(req);
+        await openInFreecad(url.searchParams.get('kind') === 'script' ? { script: data.toString() } : { stl: data });
+        return json(res, 200, { ok: true });
+      }
+
       if (url.pathname === '/api/slicer') {
         const { profiles } = orcaConfig();
         if (!profiles) return json(res, 200, { available: !!process.env.J3D_SLICER_CMD, processes: [], filaments: [] });

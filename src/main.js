@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { generateCad, runCad } from './cad.js';
 import { detectLocal, generate, listModels } from './ai.js';
 import { bounds, download, flashforgeDetail, sendFlashforge, sendToPrinter, slicerAvailable, slicerInfo, sliceStl, toGLB, toOBJ, toSTL } from './print.js';
 
@@ -76,8 +78,12 @@ addEventListener('resize', resize);
 const meshes = [];
 let selected = null;
 
+// Imported CAD solids can't be rebuilt from parameters, so their geometry is kept by id.
+const cadGeos = new Map();
+let cadSeq = 0;
 function makeGeometry(p) {
   switch (p.type) {
+    case 'cad': return cadGeos.get(p.cadId) || new THREE.BoxGeometry(1, 1, 1);
     case 'sphere': return new THREE.SphereGeometry(0.5, 32, 20);
     case 'cylinder': return new THREE.CylinderGeometry(0.5, 0.5, 1, 40);
     case 'cone': return new THREE.ConeGeometry(0.5, 1, 40);
@@ -94,17 +100,17 @@ function makeGeometry(p) {
 const unitSize = { torus: [1, 0.3, 1], capsule: [0.5, 1, 0.5], lathe: [1, 1, 1] };
 
 function addPart(p, record = true) {
-  const type = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'lathe'].includes(p.type) ? p.type : 'box';
+  const type = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'lathe', 'cad'].includes(p.type) ? p.type : 'box';
   const part = { ...p, type };
   const mesh = new THREE.Mesh(makeGeometry(part), new THREE.MeshStandardMaterial({
     color: new THREE.Color(/^#[0-9a-f]{3,8}$/i.test(p.color) ? p.color : '#4f9dff'), roughness: 0.55, metalness: 0.05,
   }));
   const num = (v, d) => (Number.isFinite(+v) ? +v : d);
   const size = (p.size || [20, 20, 20]).map((v, i) => Math.max(0.5, num(v, 20)) / (unitSize[type]?.[i] ?? 1));
-  mesh.scale.set(...(type === 'lathe' ? [1, 1, 1] : size));
+  mesh.scale.set(...(type === 'lathe' || type === 'cad' ? [1, 1, 1] : size));
   mesh.position.set(...(p.position || [0, 0, 0]).map(v => num(v, 0)));
   mesh.rotation.set(...(p.rotation || [0, 0, 0]).map(v => THREE.MathUtils.degToRad(num(v, 0))));
-  mesh.userData = { type, profile: p.profile, name: p.name || type };
+  mesh.userData = { type, profile: p.profile, name: p.name || type, cadId: p.cadId };
   scene.add(mesh);
   meshes.push(mesh);
   if (record) { select(mesh); pushHistory(); }
@@ -114,7 +120,7 @@ function addPart(p, record = true) {
 function removeMesh(m) {
   if (selected === m) select(null);
   scene.remove(m);
-  m.geometry.dispose();
+  if (m.userData.type !== 'cad') m.geometry.dispose();
   meshes.splice(meshes.indexOf(m), 1);
 }
 
@@ -149,7 +155,7 @@ function updateInfo() {
 
 // ---- undo/redo ----
 const ser = () => JSON.stringify(meshes.map(m => ({
-  type: m.userData.type, profile: m.userData.profile, name: m.userData.name,
+  type: m.userData.type, profile: m.userData.profile, name: m.userData.name, cadId: m.userData.cadId,
   position: m.position.toArray(), rotation: [m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg),
   scale: m.scale.toArray(), color: '#' + m.material.color.getHexString(),
 })));
@@ -264,7 +270,11 @@ $('send-gcode').onclick = () => {
   inp.click();
 };
 $('settings').onclick = () => $('settings-dlg').showModal();
-$('settings-dlg').addEventListener('close', saveSettings);
+$('settings-dlg').addEventListener('close', () => {
+  saveSettings();
+  if ($('ai-url').value.trim() && localStorage.getItem('j3d-offline') !== '1') $('model-refresh').click();
+  else renderPicker([]);
+});
 
 function renderPicker(models) {
   const cur = $('ai-model').value;
@@ -272,8 +282,10 @@ function renderPicker(models) {
   const pick = $('model-pick');
   pick.innerHTML = '';
   for (const m of names) pick.add(new Option(m, m));
+  const hasUrl = !!$('ai-url').value.trim();
+  if (!names.length && hasUrl) pick.add(new Option('(server default model)', ''));
   pick.add(new Option('Built-in (offline)', OFFLINE));
-  pick.value = localStorage.getItem('j3d-offline') === '1' || !names.length ? OFFLINE : cur || names[0];
+  pick.value = localStorage.getItem('j3d-offline') === '1' || (!names.length && !hasUrl) ? OFFLINE : cur || names[0] || '';
 }
 function fillModels(models) {
   $('ai-model-list').innerHTML = models.map(m => `<option value="${m.replace(/"/g, '&quot;')}">`).join('');
@@ -324,6 +336,7 @@ $('generate').onclick = async () => {
   $('generate').disabled = true;
   $('aistatus').textContent = c.aiUrl ? `Asking ${c.aiModel || 'AI'}…` : 'Generating (offline mode)…';
   try {
+    if ($('gen-mode').value === 'cad') { await cadGenerate(prompt, c); return; }
     const out = await generate(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel });
     if ($('replace').checked) [...meshes].forEach(removeMesh);
     out.parts.forEach(p => addPart({ ...p, name: out.name }, false));
@@ -336,12 +349,88 @@ $('generate').onclick = async () => {
   } finally { $('generate').disabled = false; }
 };
 
-// save / load
-$('save').onclick = () => download(ser(), 'scene.j3d.json', 'application/json');
+// ---- FreeCAD ----
+function importCadStl(base64, name) {
+  const bin = atob(base64), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  const g = new STLLoader().parse(u.buffer);
+  g.rotateX(-Math.PI / 2); // CAD is Z-up, the editor is Y-up
+  g.computeBoundingBox();
+  const bb = g.boundingBox;
+  g.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
+  g.computeVertexNormals();
+  const id = 'cad' + ++cadSeq + '_' + Date.now();
+  cadGeos.set(id, g);
+  return addPart({ type: 'cad', cadId: id, name, color: '#cfd8e3', position: [0, 0, 0] }, false);
+}
+let cadScript = '';
+function setCadScript(t) { cadScript = t; $('cad-script').value = t; $('cad-edit').disabled = !t; }
+async function cadGenerate(prompt, c) {
+  try {
+    const out = await generateCad(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel }, m => { $('aistatus').textContent = m; });
+    if ($('replace').checked) [...meshes].forEach(removeMesh);
+    const m = importCadStl(out.result.stl, out.name);
+    setCadScript(out.script);
+    select(m); dropToBed();
+    const [x, y, z] = out.result.bbox.map(v => v.toFixed(1));
+    $('aistatus').textContent = `Built "${out.name}" in FreeCAD — ${x} × ${y} × ${z} mm (${out.source})`;
+  } catch (e) {
+    if (e.cause?.script) { setCadScript(e.cause.script); $('cad-dlg').showModal(); }
+    $('aistatus').textContent = '';
+    toast('CAD error: ' + e.message, 8000);
+  }
+}
+$('cad-edit').onclick = () => { $('cad-err').textContent = ''; $('cad-dlg').showModal(); };
+$('cad-run').onclick = async () => {
+  $('cad-err').textContent = 'Running FreeCAD…';
+  try {
+    const r = await runCad($('cad-script').value);
+    if (!r.ok) { $('cad-err').textContent = r.error; return; }
+    if (selected?.userData.type === 'cad') removeMesh(selected);
+    const m = importCadStl(r.stl, 'cad');
+    cadScript = $('cad-script').value; $('cad-edit').disabled = false;
+    select(m); dropToBed();
+    $('cad-err').textContent = `OK — ${r.bbox.map(v => v.toFixed(1)).join(' × ')} mm`;
+  } catch (e) { $('cad-err').textContent = e.message; }
+};
+$('cad-open').onclick = async () => {
+  try {
+    const r = cadScript
+      ? await fetch('/api/freecad/open?kind=script', { method: 'POST', body: cadScript })
+      : meshes.length ? await fetch('/api/freecad/open?kind=stl', { method: 'POST', body: toSTL(meshes) }) : null;
+    if (!r) return toast('Nothing to open');
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    $('cad-status').textContent = 'Opening FreeCAD…';
+  } catch (e) { toast('FreeCAD: ' + e.message, 6000); }
+};
+fetch('/api/freecad/status').then(r => r.json()).then(j => { if (!j.available) $('cad-section').style.display = 'none'; }).catch(() => { $('cad-section').style.display = 'none'; });
+
+// save / load (CAD solids are embedded as base64 vertex data)
+const b64 = f32 => { let s = ''; const u = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength); for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
+const unb64 = t => { const s = atob(t), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); };
+$('save').onclick = () => {
+  const parts = JSON.parse(ser()), cad = {};
+  for (const p of parts) if (p.cadId && !cad[p.cadId]) cad[p.cadId] = b64(cadGeos.get(p.cadId).attributes.position.array);
+  download(JSON.stringify({ v: 2, parts, cad, cadScript: $('cad-script').value }), 'scene.j3d.json', 'application/json');
+};
 $('load').onclick = () => {
   const inp = document.createElement('input');
   inp.type = 'file'; inp.accept = '.json';
-  inp.onchange = async () => { try { restore(await inp.files[0].text()); pushHistory(); } catch { toast('Invalid file'); } };
+  inp.onchange = async () => {
+    try {
+      const d = JSON.parse(await inp.files[0].text());
+      const parts = Array.isArray(d) ? d : d.parts;
+      for (const [id, data] of Object.entries(d.cad || {})) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(unb64(data), 3));
+        g.computeVertexNormals();
+        cadGeos.set(id, g);
+      }
+      if (d.cadScript) { $('cad-script').value = d.cadScript; $('cad-edit').disabled = false; }
+      restore(JSON.stringify(parts)); pushHistory();
+    } catch { toast('Invalid file'); }
+  };
   inp.click();
 };
 

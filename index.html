@@ -25,10 +25,22 @@
         <select id="model-pick" title="AI model"></select>
         <button id="model-refresh" title="Refresh models / detect local AI">⟳</button>
       </div>
+      <select id="gen-mode" title="What to generate" class="wide">
+        <option value="parts">Parts (organic / quick shapes)</option>
+        <option value="cad">CAD solid (FreeCAD, precise)</option>
+      </select>
       <textarea id="prompt" rows="3" placeholder="e.g. a toy robot with a cylindrical body, or a tall vase"></textarea>
       <label class="row"><input type="checkbox" id="replace" /> Replace current scene</label>
       <button id="generate" class="primary wide">Generate model</button>
       <div id="aistatus" class="muted"></div>
+    </section>
+    <section id="cad-section">
+      <h3>FreeCAD</h3>
+      <div class="grid">
+        <button id="cad-edit" disabled>CAD script</button>
+        <button id="cad-open">Open in FreeCAD</button>
+      </div>
+      <div id="cad-status" class="muted"></div>
     </section>
     <section>
       <h3>Add shape</h3>
@@ -73,6 +85,15 @@
       </div>
     </section>
   </aside>
+
+  <dialog id="cad-dlg" style="width:640px">
+    <form method="dialog">
+      <h2>CAD script (FreeCAD Part API)</h2>
+      <textarea id="cad-script" rows="18" spellcheck="false" style="width:100%;font-family:monospace"></textarea>
+      <div class="muted" id="cad-err"></div>
+      <menu><button type="button" id="cad-run" class="primary">Run &amp; replace model</button> <button value="close">Close</button></menu>
+    </form>
+  </dialog>
 
   <dialog id="settings-dlg">
     <form method="dialog">
