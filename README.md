@@ -38,7 +38,7 @@ FEM is pressure-only on a coarse mesh.
 
 The chat has a **Search web** toggle: the dev server looks your request up and gives the top results to the model (dimensions, reference details). Endpoint: `GET /api/search?q=…` (local access only). Provider, by priority:
 
-1. `SERPER_API_KEY` — [serper.dev](https://serper.dev) (Google results). Put it in a git-ignored `.env` file (`SERPER_API_KEY=...`) or export it, then restart the server.
+1. Serper — [serper.dev](https://serper.dev) (Google results). Paste the key in **Settings → Web search**, or put `SERPER_API_KEY` in a git-ignored `.env` file or the environment (restart the server after changing it).
 2. `SEARXNG_URL` — your own SearXNG instance with JSON output enabled.
 3. `BRAVE_API_KEY` — Brave Search API.
 4. Otherwise DuckDuckGo, which often blocks automated requests, so use one of the above.

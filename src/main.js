@@ -21,7 +21,7 @@ const cfg = () => ({
 });
 for (const [k, v] of Object.entries(store)) if ($(k)) $(k).value = v;
 function saveSettings() {
-  const ids = ['sl-process', 'sl-filament', 'pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-brim', 'pp-layer', 'pp-speed', 'pp-seam', 'pp-ironing', 'pp-fuzzy', 'pp-supporttype', 'pp-raft', 'pp-nozzle', 'pp-bed', 'pp-extra', 'pp-fextra', 'ai-url', 'ai-key', 'ai-model', 'pr-type', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
+  const ids = ['sl-process', 'sl-filament', 'pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-brim', 'pp-layer', 'pp-speed', 'pp-seam', 'pp-ironing', 'pp-fuzzy', 'pp-supporttype', 'pp-raft', 'pp-nozzle', 'pp-bed', 'pp-extra', 'pp-fextra', 'ai-url', 'ai-key', 'ai-model', 'search-key', 'pr-type', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
   localStorage.setItem('j3d-settings', JSON.stringify({ ...Object.fromEntries(ids.map(i => [i, $(i).value])), 'pp-support': String($('pp-support').checked), 'pp-spiral': String($('pp-spiral').checked) }));
   rebuildBed();
   updateInfo();
@@ -356,7 +356,7 @@ $('generate').onclick = async () => {
   try {
     if ($('web-search').checked) {
       bot.set('Searching the web…');
-      const r = await (await fetch('/api/search?q=' + encodeURIComponent(prompt))).json();
+      const r = await (await fetch('/api/search?q=' + encodeURIComponent(prompt), { headers: $('search-key').value.trim() ? { 'X-Serper-Key': $('search-key').value.trim() } : {} })).json();
       if (r.error) throw new Error('Web search failed: ' + r.error);
       sources = r.results.length;
       if (sources) ask = `${prompt}\n\nWeb search results (use them for dimensions and details; do not copy text):\n` + r.results.map((x, i) => `${i + 1}. ${x.title} (${x.url}): ${x.snippet}`).join('\n');

@@ -9,7 +9,7 @@ try { process.loadEnvFile(); } catch { /* no .env */ }
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) J3D/1.0';
 const strip = s => s.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
 
-export const provider = () => (process.env.SERPER_API_KEY ? 'serper' : process.env.SEARXNG_URL ? 'searxng' : process.env.BRAVE_API_KEY ? 'brave' : 'duckduckgo');
+export const provider = key => (key || process.env.SERPER_API_KEY ? 'serper' : process.env.SEARXNG_URL ? 'searxng' : process.env.BRAVE_API_KEY ? 'brave' : 'duckduckgo');
 
 async function get(url, headers = {}) {
   const r = await fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal: AbortSignal.timeout(12000) });
@@ -17,13 +17,13 @@ async function get(url, headers = {}) {
   return r;
 }
 
-export async function search(q, n = 5) {
-  const p = provider(), enc = encodeURIComponent(q);
+export async function search(q, n = 5, serperKey = '') {
+  const p = provider(serperKey), enc = encodeURIComponent(q);
   let results;
   if (p === 'serper') {
     const r = await fetch('https://google.serper.dev/search', {
       method: 'POST',
-      headers: { 'X-API-KEY': process.env.SERPER_API_KEY, 'Content-Type': 'application/json' },
+      headers: { 'X-API-KEY': serperKey || process.env.SERPER_API_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify({ q, num: n }),
       signal: AbortSignal.timeout(12000),
     });

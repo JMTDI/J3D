@@ -25,7 +25,7 @@ function bridge() {
       if (url.pathname === '/api/search') {
         const q = (url.searchParams.get('q') || '').trim().slice(0, 300);
         if (!q) return json(res, 400, { error: 'missing q' });
-        return json(res, 200, await search(q, Math.min(+url.searchParams.get('n') || 5, 10)));
+        return json(res, 200, await search(q, Math.min(+url.searchParams.get('n') || 5, 10), req.headers['x-serper-key']));
       }
       if (url.pathname === '/api/freecad/status') return json(res, 200, { available: !!freecadPath() });
       if (url.pathname === '/api/freecad/run' && req.method === 'POST') {

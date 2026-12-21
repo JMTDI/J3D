@@ -317,6 +317,9 @@
       <label>Model <input id="ai-model" list="ai-model-list" placeholder="(server default)" /></label>
       <datalist id="ai-model-list"></datalist>
       <p class="muted" id="ai-msg">Settings stay in this browser. Leave the URL blank to use the built-in offline generator. Ollama needs OLLAMA_ORIGINS=* for browser access.</p>
+      <h4>Web search</h4>
+      <label>Serper.dev API key <input id="search-key" type="password" autocomplete="off" placeholder="(uses SERPER_API_KEY from the server if blank)" /></label>
+      <p class="muted">Used by the chat's Search web option. Stored in this browser only and sent to your local J3D server, which calls serper.dev.</p>
       <h4>Printer</h4>
       <label>Type
         <select id="pr-type">
