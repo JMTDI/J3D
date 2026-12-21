@@ -54,3 +54,18 @@ Shortcuts: W/E/R move/rotate/scale, G drop to bed, Ctrl+D duplicate, Del delete,
 **Navigation (FreeCAD-style):** a view cube (click a face for Front/Top/Right/Rear/Bottom/Left), keys 0–6 for standard views,
 F to fit, zoom-to-cursor, and three mouse styles (Orbit, FreeCAD gesture, middle-button orbit). The build plate is see-through
 so you can orbit below it; toggle with the grid button under the cube.
+
+## AI builds sketches, not scripts
+
+In **CAD solid (FreeCAD)** mode the model returns an editable feature tree (constrained sketches, pads, revolves, holes, fillets, patterns). Nothing is run as code. You can open any sketch in the Model tree and change it, or ask the assistant to modify it ("Edit last result"). Invalid trees are sent back to the model for up to two repairs. The manual Script feature still exists.
+
+## Model library
+
+Toolbar-free: **Model library…** at the top of the left panel.
+
+- **Thingiverse**: search and download straight into the scene. Needs a free app token (thingiverse.com/developers) in Settings → Model library.
+- **Printables**: search and preview work without an account. Printables protects downloads with a Turnstile check, so download the file in your browser and drop it on J3D.
+- **Link**: paste a direct https link to an STL/3MF/OBJ. Local and private addresses are refused, and files are capped at 120 MB.
+- **File / drag and drop**: STL, OBJ and 3MF.
+
+Imported models land on the bed. "Add & Prepare" jumps to the slicer. Check each model's license.

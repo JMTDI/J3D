@@ -1,6 +1,7 @@
 import { freecadPath, openInFreecad, removeDir, runScript } from './server/freecad.js';
 import { read3mf } from './server/threemf.js';
 import { allSettings, listProfiles, orcaConfig, plateTo3mf, slice } from './server/orca.js';
+import * as library from './server/library.js';
 import { provider, search } from './server/search.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -21,6 +22,18 @@ function bridge() {
     // These endpoints run local programs, so only this machine may call them.
     if (!/^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || '')) return json(res, 403, { error: 'local access only' });
     try {
+      if (url.pathname === '/api/library/providers') return json(res, 200, library.providers);
+      if (url.pathname === '/api/library/search') {
+        const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
+        if (!q) return json(res, 400, { error: 'missing q' });
+        return json(res, 200, await library.search(url.searchParams.get('provider'), q, Math.max(1, +url.searchParams.get('page') || 1), req.headers['x-thingiverse-token'] || ''));
+      }
+      if (url.pathname === '/api/library/files') return json(res, 200, await library.files(url.searchParams.get('provider'), url.searchParams.get('id') || '', req.headers['x-thingiverse-token'] || ''));
+      if (url.pathname === '/api/library/download') {
+        const { buf, name } = await library.download(url.searchParams.get('url') || '', req.headers['x-thingiverse-token'] || '');
+        res.setHeader('Content-Type', 'application/octet-stream'); res.setHeader('X-File-Name', encodeURIComponent(name));
+        return res.end(buf);
+      }
       if (url.pathname === '/api/search/status') return json(res, 200, { provider: provider() });
       if (url.pathname === '/api/search') {
         const q = (url.searchParams.get('q') || '').trim().slice(0, 300);

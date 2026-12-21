@@ -8,6 +8,7 @@ import * as nav from './nav.js';
 import * as prepare from './prepare.js';
 import * as device from './device.js';
 import * as chat from './chat.js';
+import * as library from './library.js';
 import { detectLocal, generate, listModels } from './ai.js';
 import { bounds, download, flashforgeDetail, sendFlashforge, toGLB, toOBJ, toSTL } from './print.js';
 
@@ -21,7 +22,7 @@ const cfg = () => ({
 });
 for (const [k, v] of Object.entries(store)) if ($(k)) $(k).value = v;
 function saveSettings() {
-  const ids = ['sl-process', 'sl-filament', 'pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-brim', 'pp-layer', 'pp-speed', 'pp-seam', 'pp-ironing', 'pp-fuzzy', 'pp-supporttype', 'pp-raft', 'pp-nozzle', 'pp-bed', 'pp-extra', 'pp-fextra', 'ai-url', 'ai-key', 'ai-model', 'search-key', 'pr-type', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
+  const ids = ['sl-process', 'sl-filament', 'pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-brim', 'pp-layer', 'pp-speed', 'pp-seam', 'pp-ironing', 'pp-fuzzy', 'pp-supporttype', 'pp-raft', 'pp-nozzle', 'pp-bed', 'pp-extra', 'pp-fextra', 'ai-url', 'ai-key', 'ai-model', 'search-key', 'lib-token', 'pr-type', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
   localStorage.setItem('j3d-settings', JSON.stringify({ ...Object.fromEntries(ids.map(i => [i, $(i).value])), 'pp-support': String($('pp-support').checked), 'pp-spiral': String($('pp-spiral').checked) }));
   rebuildBed();
   updateInfo();
@@ -444,6 +445,7 @@ orca.init(ctx);
 ui.init(ctx);
 nav.init(ctx);
 device.init(ctx);
+library.init(ctx);
 prepare.init(ctx);
 document.querySelectorAll('#tabs button').forEach(b => { b.onclick = () => prepare.setWorkspace(b.dataset.ws); });
 

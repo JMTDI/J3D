@@ -59,6 +59,7 @@
     <div class="mobile-only pad file-row">
       <button id="m-open">Open project</button><button id="m-save">Save project</button>
     </div>
+    <div class="pad"><button id="lib-open" class="wide">Model library…</button></div>
     <!-- ===== Design ===== -->
     <details class="ws-design" open><summary><span>Quick shapes</span></summary><div class="body">
       <div class="grid" id="shapes"></div>
@@ -298,6 +299,21 @@
   <div id="as-list"></div>
   <div class="muted" id="as-foot"></div>
 </dialog>
+<dialog id="lib-dlg">
+  <h2>Model library</h2>
+  <div class="lib-bar">
+    <select id="lib-provider"><option value="thingiverse">Thingiverse</option><option value="printables">Printables (search; manual download)</option></select>
+    <input id="lib-q" placeholder="Search models" autocomplete="off" />
+    <button id="lib-go" class="primary">Search</button>
+  </div>
+  <div class="lib-bar"><input id="lib-url" placeholder="…or paste a link to an STL / 3MF / OBJ file" autocomplete="off" /><button id="lib-url-go">Import link</button></div>
+  <div class="lib-bar"><button id="lib-file">Import file from this device…</button><span class="muted">You can also drop files onto the page.</span></div>
+  <p class="muted" id="lib-msg"></p>
+  <div id="lib-detail" hidden></div>
+  <div id="lib-results"></div>
+  <div class="two"><button id="lib-more" hidden>Load more</button><button id="lib-close">Close</button></div>
+  <p class="muted">Models belong to their authors. Check each model's license before printing or sharing it.</p>
+</dialog>
 <dialog id="settings-dlg">
     <form method="dialog">
       <h2>Settings</h2>
@@ -322,6 +338,9 @@
       <div class="two"><button id="search-test" type="button">Test search</button><span></span></div>
       <p class="muted" id="search-msg"></p>
       <p class="muted">Used by the chat's Search web option. Stored in this browser only and sent to your local J3D server, which calls serper.dev.</p>
+      <h4>Model library</h4>
+      <label>Thingiverse app token <input id="lib-token" type="password" autocomplete="off" placeholder="from thingiverse.com/developers" /></label>
+      <p class="muted">Needed for Thingiverse search only. Printables and link/file import work without it.</p>
       <h4>Printer</h4>
       <label>Type
         <select id="pr-type">

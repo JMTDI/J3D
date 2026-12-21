@@ -93,12 +93,10 @@ async function save3mf() {
   ctx.toast(orphans ? `Saved 3MF — ${orphans} region box(es) outside any object were skipped` : 'Saved 3MF (open it in OrcaSlicer)', 5000);
 }
 
-function open3mf() {
-  const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = '.3mf';
-  inp.onchange = async () => {
-    try {
-      const r = await fetch('/api/read3mf', { method: 'POST', body: await inp.files[0].arrayBuffer() });
+export async function import3mf(buf) {
+  {
+    {
+      const r = await fetch('/api/read3mf', { method: 'POST', body: buf });
       const plate = await r.json();
       if (plate.error) throw new Error(plate.error);
       const [bx, by] = ctx.cfg().bed;
@@ -121,7 +119,14 @@ function open3mf() {
       }
       ctx.pushHistory();
       ctx.toast(`Imported ${count} volume${count === 1 ? '' : 's'} from 3MF`, 4000);
-    } catch (e) { ctx.toast('3MF import: ' + e.message, 6000); }
+    }
+  }
+}
+function open3mf() {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.3mf';
+  inp.onchange = async () => {
+    try { await import3mf(await inp.files[0].arrayBuffer()); } catch (e) { ctx.toast('3MF import: ' + e.message, 6000); }
   };
   inp.click();
 }
