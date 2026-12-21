@@ -5,9 +5,10 @@ import { detectLocal, generate, listModels } from './ai.js';
 import { bounds, download, flashforgeDetail, sendFlashforge, sendToPrinter, slicerAvailable, sliceStl, toGLB, toOBJ, toSTL } from './print.js';
 
 const $ = id => document.getElementById(id);
+const OFFLINE = '__offline__';
 const store = JSON.parse(localStorage.getItem('j3d-settings') || '{}');
 const cfg = () => ({
-  aiUrl: $('ai-url').value.trim(), aiKey: $('ai-key').value.trim(), aiModel: $('ai-model').value.trim(),
+  aiUrl: $('model-pick').value === OFFLINE ? '' : $('ai-url').value.trim(), aiKey: $('ai-key').value.trim(), aiModel: $('ai-model').value.trim(),
   type: $('pr-type').value, serial: $('pr-serial').value.trim(), url: $('pr-url').value.trim(), key: $('pr-key').value.trim(),
   bed: [+$('bed-x').value || 220, +$('bed-y').value || 220, +$('bed-z').value || 250],
 });
@@ -251,10 +252,36 @@ $('send-gcode').onclick = () => {
 $('settings').onclick = () => $('settings-dlg').showModal();
 $('settings-dlg').addEventListener('close', saveSettings);
 
+function renderPicker(models) {
+  const cur = $('ai-model').value;
+  const names = [...new Set([...(cur ? [cur] : []), ...models])];
+  const pick = $('model-pick');
+  pick.innerHTML = '';
+  for (const m of names) pick.add(new Option(m, m));
+  pick.add(new Option('Built-in (offline)', OFFLINE));
+  pick.value = localStorage.getItem('j3d-offline') === '1' || !names.length ? OFFLINE : cur || names[0];
+}
 function fillModels(models) {
   $('ai-model-list').innerHTML = models.map(m => `<option value="${m.replace(/"/g, '&quot;')}">`).join('');
   if (models.length && !$('ai-model').value) $('ai-model').value = models[0];
+  renderPicker(models);
 }
+$('model-pick').onchange = () => {
+  const v = $('model-pick').value;
+  localStorage.setItem('j3d-offline', v === OFFLINE ? '1' : '0');
+  if (v !== OFFLINE) { $('ai-model').value = v; saveSettings(); }
+};
+$('model-refresh').onclick = async () => {
+  localStorage.setItem('j3d-offline', '0');
+  try {
+    if ($('ai-url').value.trim()) fillModels(await listModels($('ai-url').value.trim(), $('ai-key').value.trim()));
+    else { const f = await detectLocal(); if (!f) throw new Error('no local server found'); $('ai-url').value = f.url; fillModels(f.models); }
+    saveSettings();
+    $('aistatus').textContent = 'Models refreshed';
+  } catch (e) { renderPicker([]); $('aistatus').textContent = 'Could not load models: ' + e.message; }
+};
+renderPicker([]);
+if ($('ai-url').value.trim()) listModels($('ai-url').value.trim(), $('ai-key').value.trim()).then(fillModels).catch(() => {});
 $('ai-detect').onclick = async () => {
   $('ai-msg').textContent = 'Scanning localhost…';
   const f = await detectLocal();
@@ -281,7 +308,7 @@ $('generate').onclick = async () => {
   if (!prompt) return toast('Describe what you want to make');
   const c = cfg();
   $('generate').disabled = true;
-  $('aistatus').textContent = c.aiUrl ? 'Asking AI…' : 'Generating (offline mode)…';
+  $('aistatus').textContent = c.aiUrl ? `Asking ${c.aiModel || 'AI'}…` : 'Generating (offline mode)…';
   try {
     const out = await generate(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel });
     if ($('replace').checked) [...meshes].forEach(removeMesh);

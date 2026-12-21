@@ -35,3 +35,5 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 dialog h2, dialog h4 { margin: 8px 0 4px; }
 menu { padding: 0; text-align: right; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #262a35; padding: 10px 16px; border-radius: 8px; border: 1px solid #343949; z-index: 10; }
+.row2 { display: flex; gap: 6px; margin-bottom: 6px; }
+.row2 select { flex: 1; min-width: 0; }

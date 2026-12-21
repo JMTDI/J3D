@@ -21,6 +21,10 @@
   <aside id="left">
     <section>
       <h3>✨ AI Generate</h3>
+      <div class="row2">
+        <select id="model-pick" title="AI model"></select>
+        <button id="model-refresh" title="Refresh models / detect local AI">⟳</button>
+      </div>
       <textarea id="prompt" rows="3" placeholder="e.g. a toy robot with a cylindrical body, or a tall vase"></textarea>
       <label class="row"><input type="checkbox" id="replace" /> Replace current scene</label>
       <button id="generate" class="primary wide">Generate model</button>
