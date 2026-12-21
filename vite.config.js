@@ -27,6 +27,12 @@ function bridge() {
           return json(res, 200, { ...result, stl: (await readFile(join(dir, 'out.stl'))).toString('base64'), step: (await readFile(join(dir, 'out.step'))).toString('base64') });
         } finally { await removeDir(dir); }
       }
+      if ((url.pathname === '/api/freecad/drawing' || url.pathname === '/api/freecad/fem') && req.method === 'POST') {
+        const { script, params } = JSON.parse((await body(req)).toString());
+        const { dir, result } = await runScript(String(script), false, { mode: url.pathname.endsWith('fem') ? 'fem' : 'drawing', params: params || {} });
+        await removeDir(dir);
+        return json(res, 200, result);
+      }
       if (url.pathname === '/api/freecad/open' && req.method === 'POST') {
         const data = await body(req);
         await openInFreecad(url.searchParams.get('kind') === 'script' ? { script: data.toString() } : { stl: data });

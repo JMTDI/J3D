@@ -13,13 +13,14 @@ export function freecadPath() {
 }
 
 // Build a restricted FreeCAD Part script; returns { dir, result } (caller removes dir unless keep).
-export async function runScript(script, keep = false) {
+export async function runScript(script, keep = false, mode = { mode: 'run' }) {
   const fc = freecadPath();
   if (!fc) throw new Error('FreeCAD not found (set J3D_FREECAD)');
   await mkdir(root, { recursive: true });
   const dir = await mkdtemp(join(root, 'cad-'));
   try {
     await writeFile(join(dir, 'script.py'), script);
+    await writeFile(join(dir, 'mode.json'), JSON.stringify(mode));
     const driver = (await readFile(join(here, 'freecad.py'), 'utf8')).replace('JOB_DIR', JSON.stringify(dir));
     await writeFile(join(dir, 'driver.py'), driver);
     await new Promise(ok => execFile(fc, ['-c', `exec(open(${JSON.stringify(join(dir, 'driver.py'))}).read())`],

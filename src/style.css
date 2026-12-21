@@ -115,3 +115,14 @@ menu { padding: 0; text-align: right; }
 #as-foot { padding: 8px 14px; border-top: 1px solid var(--line); }
 aside input, aside select, aside textarea { min-width: 0; max-width: 100%; }
 .grid2 > * { min-width: 0; }
+#body-bar { margin-bottom: 6px; flex-wrap: wrap; }
+#body-bar button { flex: 1; font-size: 12px; padding: 4px 8px; }
+#props .muted { margin: 4px 0; font-size: 11px; line-height: 1.4; }
+#dr-sheet { padding: 10px; background: #ddd; overflow: auto; max-height: 75vh; }
+#dr-sheet svg { width: 100%; height: auto; box-shadow: 0 2px 10px rgba(0,0,0,.3); }
+#dr-status { padding: 8px 12px; }
+#dr-title { width: 180px; } .dlg-head .spacer { flex: 1; }
+#fem-dlg .row { display: flex; gap: 8px; margin-top: 10px; } #fem-dlg .row button { flex: 1; }
+#fem-legend { display: none; position: fixed; right: 16px; bottom: 16px; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 11px; width: 150px; }
+#fem-legend .bar { height: 10px; margin: 6px 0 3px; border-radius: 4px; background: linear-gradient(90deg, hsl(240,100%,50%), hsl(180,100%,50%), hsl(120,100%,50%), hsl(60,100%,50%), hsl(0,100%,50%)); }
+#fem-legend .spread { display: flex; justify-content: space-between; }

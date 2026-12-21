@@ -5,9 +5,16 @@ import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { generateCad, runCad } from './cad.js';
 import { toSTL } from './print.js';
+import * as analyze from './analyze.js';
 
 let ctx;
-const state = { features: [], sel: -1 };
+const newBody = n => ({ name: 'Body ' + n, features: [], place: { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 }, mate: { ref: -1, mode: 'none', gap: 0 } });
+// An assembly is several bodies; `features` always refers to the active body.
+const state = {
+  bodies: [newBody(1)], active: 0, sel: -1,
+  get features() { return this.bodies[this.active].features; },
+  set features(v) { this.bodies[this.active].features = v; },
+};
 let lastStep = null, seq = 0, timer = 0, cadSeq = 0;
 const $ = id => document.getElementById(id);
 const num = v => (Number.isFinite(+v) ? +v : 0);
@@ -77,6 +84,87 @@ def top_faces(s):
     zmax = s.BoundBox.ZMax
     return [f for f in s.Faces if abs(f.BoundBox.ZMin - zmax) < 1e-6 and abs(f.BoundBox.ZMax - zmax) < 1e-6]
 `;
+const PRELUDE3 = `def place(s, rx, ry, rz):
+    s = s.copy()
+    s.rotate(Vector(0, 0, 0), Vector(1, 0, 0), rx)
+    s.rotate(Vector(0, 0, 0), Vector(0, 1, 0), ry)
+    s.rotate(Vector(0, 0, 0), Vector(0, 0, 1), rz)
+    return s
+def mate(s, r, mode, gap):
+    s = s.copy()
+    a = s.BoundBox
+    b = r.BoundBox
+    if mode in ("stack", "center"):
+        s.translate(Vector(b.Center.x - a.Center.x, b.Center.y - a.Center.y, 0))
+    if mode in ("stack", "top"):
+        s.translate(Vector(0, 0, b.ZMax + gap - a.ZMin))
+    if mode == "side":
+        s.translate(Vector(b.XMax + gap - a.XMin, b.Center.y - a.Center.y, 0))
+    if mode == "front":
+        s.translate(Vector(b.Center.x - a.Center.x, b.YMax + gap - a.YMin, 0))
+    return s
+def csketch(pts, cons, circles, h, z):
+    doc = FreeCAD.newDocument("sk")
+    sk = doc.addObject("Sketcher::SketchObject", "S")
+    n = len(pts)
+    for i in range(n):
+        a = pts[i]
+        b = pts[(i + 1) % n]
+        sk.addGeometry(Part.LineSegment(Vector(a[0], a[1], 0), Vector(b[0], b[1], 0)), False)
+    for i in range(n):
+        sk.addConstraint(Sketcher.Constraint("Coincident", i, 2, (i + 1) % n, 1))
+    for c in cons:
+        t = c[0]
+        if t == "H":
+            sk.addConstraint(Sketcher.Constraint("Horizontal", c[1]))
+        elif t == "V":
+            sk.addConstraint(Sketcher.Constraint("Vertical", c[1]))
+        elif t == "PAR":
+            sk.addConstraint(Sketcher.Constraint("Parallel", c[1], c[2]))
+        elif t == "PERP":
+            sk.addConstraint(Sketcher.Constraint("Perpendicular", c[1], c[2]))
+        elif t == "EQ":
+            sk.addConstraint(Sketcher.Constraint("Equal", c[1], c[2]))
+        elif t == "LEN":
+            sk.addConstraint(Sketcher.Constraint("Distance", c[1], c[2]))
+        elif t == "DX":
+            sk.addConstraint(Sketcher.Constraint("DistanceX", c[1], 1, c[1], 2, c[2]))
+        elif t == "DY":
+            sk.addConstraint(Sketcher.Constraint("DistanceY", c[1], 1, c[1], 2, c[2]))
+        elif t == "ANG":
+            sk.addConstraint(Sketcher.Constraint("Angle", c[1], math.radians(c[2])))
+        elif t == "FIX":
+            sk.addConstraint(Sketcher.Constraint("DistanceX", -1, 1, c[1], 1, c[2]))
+            sk.addConstraint(Sketcher.Constraint("DistanceY", -1, 1, c[1], 1, c[3]))
+    doc.recompute()
+    if sk.solve() != 0:
+        raise ValueError("sketch constraints conflict or are redundant")
+    f = Part.Face(sk.Shape.Wires[0])
+    f.translate(Vector(0, 0, z))
+    s = f.extrude(Vector(0, 0, h))
+    for c in circles:
+        s = s.cut(Part.makeCylinder(c[2], h + 2, Vector(c[0], c[1], z - 1)))
+    return s
+`;
+
+// Sketch DSL: "H L0", "LEN L1 30", "PAR L0 L2", "FIX P0 0 0" ... L = line index, P = point index.
+const CONS = { H: 1, V: 1, PAR: 2, PERP: 2, EQ: 2, LEN: 2, DX: 2, DY: 2, ANG: 2, FIX: 3 };
+export function parseCons(text, n) {
+  const out = [];
+  for (const line of String(text || '').split('\n')) {
+    const w = line.trim().split(/[\s,]+/).filter(Boolean);
+    if (!w.length) continue;
+    const t = w[0].toUpperCase();
+    if (!(t in CONS) || w.length < 1 + CONS[t]) throw new Error(`bad constraint: ${line.trim()}`);
+    const idx = x => { const i = parseInt(String(x).replace(/^[LPlp]/, ''), 10); if (!(i >= 0 && i < n)) throw new Error(`no line/point ${x} in: ${line.trim()}`); return i; };
+    if (['PAR', 'PERP', 'EQ'].includes(t)) out.push(`("${t}", ${idx(w[1])}, ${idx(w[2])})`);
+    else if (t === 'FIX') out.push(`("FIX", ${idx(w[1])}, ${num(w[2])}, ${num(w[3])})`);
+    else if (['H', 'V'].includes(t)) out.push(`("${t}", ${idx(w[1])})`);
+    else out.push(`("${t}", ${idx(w[1])}, ${num(w[2])})`);
+  }
+  return out;
+}
+
 const PTS = t => String(t || '').split(/[;\n]/).map(p => p.split(',').map(num)).filter(p => p.length === 2).map(p => `(${p[0]}, ${p[1]})`);
 const V = f => `Vector(${num(f.x)}, ${num(f.y)}, ${num(f.z)})`;
 const OP = f => (f.op === 'cut' ? 'cut' : 'add');
@@ -143,18 +231,49 @@ export const KINDS = {
   move: { label: 'Placement', icon: '✥', op: false, needsBody: true, def: { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 },
     fields: [['rx', 'Rotate X°'], ['ry', 'Rotate Y°'], ['rz', 'Rotate Z°'], ['x', 'Move X'], ['y', 'Move Y'], ['z', 'Move Z']],
     code: f => `result = result.copy()\nresult.rotate(Vector(0, 0, 0), Vector(1, 0, 0), ${num(f.rx)})\nresult.rotate(Vector(0, 0, 0), Vector(0, 1, 0), ${num(f.ry)})\nresult.rotate(Vector(0, 0, 0), Vector(0, 0, 1), ${num(f.rz)})\nresult.translate(${V(f)})` },
+  csketch: { label: 'Constrained sketch', icon: '📐', op: true, def: { z: 0, h: 10, pts: '0,0; 40,0; 40,20; 0,20', cons: 'H L0\nH L2\nV L1\nV L3\nLEN L0 50\nLEN L1 25\nFIX P0 0 0', circles: '25,12.5,5' },
+    fields: [['z', 'Z'], ['h', 'Pad length'], ['pts', 'Outline points (x,y; …)', 'text'], ['cons', 'Constraints (L=line, P=point)', 'text'], ['circles', 'Holes (x,y,r; …)', 'text']],
+    help: 'Lines run point→next point (closed). H/V = horizontal/vertical, PAR/PERP/EQ a b, LEN a mm, DX/DY a mm, ANG a deg, FIX P0 x y. FreeCAD\'s solver moves the outline to satisfy them.',
+    code: f => { const pts = PTS(f.pts); if (pts.length < 3) throw new Error('A sketch needs at least 3 points');
+      const circ = String(f.circles || '').split(/[;\n]/).map(c => c.split(',').map(num)).filter(c => c.length === 3 && c[2] > 0).map(c => `(${c.join(', ')})`);
+      return `result = combine(result, csketch([${pts.join(', ')}], [${parseCons(f.cons, pts.length).join(', ')}], [${circ.join(', ')}], ${num(f.h)}, ${num(f.z)}), "${OP(f)}")`; } },
   script: { label: 'Script', icon: '</>', op: false, def: { code: 'result = Part.makeBox(40, 30, 20)' }, code: f => String(f.code || '') },
 };
 
-export function compile(features = state.features) {
-  const on = features.filter(f => f.enabled !== false && KINDS[f.type]);
-  if (!on.length) return null;
-  return PRELUDE + PRELUDE2 + on.map(f => KINDS[f.type].code(f)).join('\n') + '\n';
+const MATES = { none: 'Free', stack: 'Stack on top, centred', top: 'On top (keep X/Y)', center: 'Centre on (keep Z)', side: 'Beside (+X)', front: 'Beside (+Y)' };
+
+const bodyCode = features => features.filter(f => f.enabled !== false && KINDS[f.type]).map(f => KINDS[f.type].code(f)).join('\n');
+
+export function compile(bodies = state.bodies) {
+  if (Array.isArray(bodies) && bodies.length && !bodies[0].features) bodies = [{ ...newBody(1), features: bodies }];
+  const live = bodies.filter(b => bodyCode(b.features));
+  if (!live.length) return null;
+  const head = PRELUDE + PRELUDE2 + PRELUDE3;
+  if (bodies.length === 1) return head + bodyCode(bodies[0].features) + '\n';
+  const out = [head, 'parts = []'];
+  bodies.forEach((b, i) => {
+    const code = bodyCode(b.features);
+    if (!code) return out.push('parts.append(None)');
+    const p = b.place || {}, m = b.mate || {};
+    out.push(`def body_${i}():`, '    result = None', ...code.split('\n').map(l => '    ' + l), '    return result');
+    out.push(`b = place(body_${i}(), ${num(p.rx)}, ${num(p.ry)}, ${num(p.rz)})`);
+    const ref = Math.round(num(m.ref));
+    if (m.mode && m.mode !== 'none' && ref >= 0 && ref < i && bodyCode(bodies[ref].features))
+      out.push(`b = mate(b, parts[${ref}], ${JSON.stringify(Object.keys(MATES).includes(m.mode) ? m.mode : 'none')}, ${num(m.gap)})`);
+    out.push(`b.translate(Vector(${num(p.x)}, ${num(p.y)}, ${num(p.z)}))`, 'parts.append(b)');
+  });
+  out.push('solids = [p for p in parts if p is not None]');
+  out.push(state.fuse ? 'result = solids[0].multiFuse(solids[1:]).removeSplitter() if len(solids) > 1 else solids[0]' : 'result = Part.Compound(solids)');
+  return out.join('\n') + '\n';
 }
 
-export const snapshot = () => JSON.parse(JSON.stringify(state.features));
-export function load(features) {
-  state.features = Array.isArray(features) ? JSON.parse(JSON.stringify(features)) : [];
+export const snapshot = () => JSON.parse(JSON.stringify({ bodies: state.bodies, active: state.active, fuse: !!state.fuse }));
+export function load(doc) {
+  const d = JSON.parse(JSON.stringify(doc || []));
+  if (Array.isArray(d)) state.bodies = [{ ...newBody(1), features: d }];
+  else if (d.bodies?.length) { state.bodies = d.bodies; state.fuse = !!d.fuse; }
+  else state.bodies = [newBody(1)];
+  state.active = Math.min(d.active || 0, state.bodies.length - 1);
   state.sel = Math.min(state.sel, state.features.length - 1);
   render();
 }
@@ -168,12 +287,13 @@ function applyCad(r, name = 'cad') {
   g.rotateX(-Math.PI / 2); // CAD is Z-up, the editor is Y-up
   g.computeBoundingBox();
   const bb = g.boundingBox;
+  g.userData.xf = { cx: (bb.min.x + bb.max.x) / 2, miny: bb.min.y, cz: (bb.min.z + bb.max.z) / 2 };
   g.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
   g.computeVertexNormals();
   const id = 'cad' + ++cadSeq + '_' + Date.now();
   ctx.cadGeos.set(id, g);
   const m = cadMesh();
-  if (m) { m.geometry = g; m.userData.cadId = id; return m; }
+  if (m) { analyze.clearStress(); m.geometry = g; m.userData.cadId = id; return m; }
   return ctx.addPart({ type: 'cad', cadId: id, name, color: '#cfd8e3', position: [0, 0, 0] }, false);
 }
 
@@ -183,7 +303,8 @@ function setState(text, err = '') {
 }
 
 async function rebuild() {
-  const code = compile();
+  let code;
+  try { code = compile(); } catch (e) { return setState('✗ error', e.message); }
   const mine = ++seq;
   if (!code) {
     const m = cadMesh();
@@ -220,16 +341,18 @@ function render() {
   const tree = $('tree');
   tree.innerHTML = '';
   const root = document.createElement('li');
-  root.className = 'root';
-  root.textContent = '▾ Body';
+  root.className = 'root' + (state.sel === -1 ? ' sel' : '');
+  root.textContent = '▾ ' + state.bodies[state.active].name;
+  root.onclick = () => { state.sel = -1; render(); };
   tree.appendChild(root);
+  renderBodies();
   state.features.forEach((f, i) => {
     const k = KINDS[f.type];
     const li = document.createElement('li');
     li.className = (i === state.sel ? 'sel ' : '') + (f.enabled === false ? 'off' : '');
     const op = k.op ? `<span class="op-${f.op === 'cut' ? 'cut' : 'add'}">${f.op === 'cut' ? '⊖' : '⊕'}</span>` : '<span></span>';
     li.innerHTML = `<span>${k.icon}</span><span>${k.label} ${i + 1}</span>${op}`;
-    li.onclick = () => { state.sel = state.sel === i ? -1 : i; render(); };
+    li.onclick = () => { state.sel = i; render(); };
     tree.appendChild(li);
   });
   renderProps();
@@ -242,11 +365,76 @@ function field(label, input) {
   return [a, b];
 }
 
+function renderBodies() {
+  const bar = $('body-bar');
+  bar.innerHTML = '';
+  state.bodies.forEach((b, i) => {
+    const btn = document.createElement('button');
+    btn.textContent = b.name;
+    btn.className = i === state.active ? 'active' : '';
+    btn.onclick = () => { state.active = i; state.sel = -1; render(); };
+    bar.appendChild(btn);
+  });
+  const add = document.createElement('button');
+  add.textContent = '+ Body'; add.title = 'Add another body (assembly)';
+  add.onclick = () => { state.bodies.push(newBody(state.bodies.length + 1)); state.active = state.bodies.length - 1; state.sel = -1; render(); };
+  bar.appendChild(add);
+}
+
+function bodyProps(box) {
+  const b = state.bodies[state.active], i = state.active;
+  const head = document.createElement('div');
+  head.className = 'pgrid-head';
+  head.textContent = state.bodies.length > 1 ? 'Properties — Body placement' : 'Properties — Body';
+  box.appendChild(head);
+  const grid = document.createElement('div');
+  grid.className = 'pgrid';
+  const add = (label, el) => field(label, el).forEach(n => grid.appendChild(n));
+  const name = document.createElement('input');
+  name.value = b.name; name.onchange = () => { b.name = name.value || b.name; render(); };
+  add('Name', name);
+  if (state.bodies.length > 1) {
+    for (const [k, l] of [['rx', 'Rotate X°'], ['ry', 'Rotate Y°'], ['rz', 'Rotate Z°'], ['x', 'Offset X'], ['y', 'Offset Y'], ['z', 'Offset Z']]) {
+      const inp = document.createElement('input');
+      inp.type = 'number'; inp.step = 'any'; inp.value = b.place[k];
+      inp.oninput = () => { b.place[k] = +inp.value || 0; schedule(); };
+      add(l, inp);
+    }
+    if (i > 0) {
+      const mode = document.createElement('select');
+      for (const [k, l] of Object.entries(MATES)) mode.add(new Option(l, k));
+      mode.value = b.mate.mode;
+      mode.onchange = () => { b.mate.mode = mode.value; if (b.mate.ref < 0) b.mate.ref = 0; render(); schedule(); };
+      add('Mate', mode);
+      const ref = document.createElement('select');
+      state.bodies.slice(0, i).forEach((o, k) => ref.add(new Option(o.name, k)));
+      ref.value = Math.max(0, b.mate.ref);
+      ref.onchange = () => { b.mate.ref = +ref.value; schedule(); };
+      add('Relative to', ref);
+      const gap = document.createElement('input');
+      gap.type = 'number'; gap.step = 'any'; gap.value = b.mate.gap;
+      gap.oninput = () => { b.mate.gap = +gap.value || 0; schedule(); };
+      add('Gap', gap);
+    }
+    const fuse = document.createElement('input');
+    fuse.type = 'checkbox'; fuse.checked = !!state.fuse;
+    fuse.onchange = () => { state.fuse = fuse.checked; schedule(); };
+    add('Fuse into one solid', fuse);
+  }
+  box.appendChild(grid);
+  if (state.bodies.length > 1) {
+    const del = document.createElement('button');
+    del.textContent = 'Delete this body'; del.className = 'danger wide';
+    del.onclick = () => { state.bodies.splice(i, 1); state.bodies.forEach(o => { if (o.mate.ref >= i) o.mate.ref = -1; }); state.active = Math.max(0, i - 1); state.sel = -1; render(); schedule(); };
+    box.appendChild(del);
+  }
+}
+
 function renderProps() {
   const box = $('props');
   box.innerHTML = '';
   const f = state.features[state.sel];
-  if (!f) return;
+  if (!f) return bodyProps(box);
   const k = KINDS[f.type];
   const head = document.createElement('div');
   head.className = 'pgrid-head';
@@ -262,6 +450,7 @@ function renderProps() {
     run.onclick = () => rebuild();
     box.append(ta, run);
   } else {
+    if (k.help) { const h = document.createElement('div'); h.className = 'muted'; h.textContent = k.help; box.appendChild(h); }
     const grid = document.createElement('div');
     grid.className = 'pgrid';
     const add = (label, el) => field(label, el).forEach(n => grid.appendChild(n));
@@ -374,5 +563,6 @@ export function init(c) {
   $('cad-open').onclick = () => openInFreecad().catch(e => ctx.toast('FreeCAD: ' + e.message, 6000));
   fetch('/api/freecad/status').then(r => r.json()).then(j => { if (!j.available) $('cad-section').style.display = 'none'; })
     .catch(() => { $('cad-section').style.display = 'none'; });
+  analyze.init(c, () => compile(), cadMesh);
   render();
 }

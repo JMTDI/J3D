@@ -43,9 +43,11 @@
 
     <section class="ws-design" id="cad-section">
       <h3>Model <span class="muted" id="cad-state"></span></h3>
+      <div class="seg" id="body-bar"></div>
       <div class="toolbar" id="feature-bar"></div>
       <ul id="tree" class="tree"></ul>
       <div id="props"></div>
+      <div class="seg"><button id="an-draw" title="TechDraw: dimensioned multi-view sheet">📐 Drawing</button><button id="an-fem" title="FEM: CalculiX stress test">🧪 Stress test</button></div>
       <button id="cad-open" class="wide">Open in FreeCAD</button>
       <div id="cad-status" class="muted"></div>
     </section>
@@ -196,6 +198,26 @@
     </section>
   </aside>
 
+  <dialog id="draw-dlg" class="big-dlg">
+  <div class="dlg-head"><b>Technical drawing</b><input id="dr-title" value="J3D part" placeholder="Title" /><span class="spacer"></span>
+    <button id="dr-refresh">Refresh</button><button id="dr-svg">Save SVG</button><button id="dr-print">Print</button><button id="dr-close">Done</button></div>
+  <div id="dr-sheet"></div><div class="muted" id="dr-status"></div>
+</dialog>
+  <dialog id="fem-dlg">
+  <h2>Stress test (FEM)</h2>
+  <p class="muted">Static linear analysis with FreeCAD FEM, gmsh and CalculiX. Fix one side, push on another, see where it bends or breaks.</p>
+  <div class="pgrid">
+    <div>Material</div><div><select id="fem-mat"><option value="pla">PLA</option><option value="petg">PETG</option><option value="abs">ABS</option><option value="aluminium">Aluminium</option><option value="steel">Steel</option></select></div>
+    <div>Fixed side</div><div><select id="fem-fixed"><option>bottom</option><option>top</option><option>left</option><option>right</option><option>front</option><option>back</option></select></div>
+    <div>Load side</div><div><select id="fem-region"><option>top</option><option>bottom</option><option>left</option><option>right</option><option>front</option><option>back</option></select></div>
+    <div>Pressure (MPa)</div><div><input id="fem-load" type="number" step="any" value="1" /></div>
+    <div>Pull instead of push</div><div><input id="fem-rev" type="checkbox" /></div>
+    <div>Include gravity</div><div><input id="fem-grav" type="checkbox" checked /></div>
+    <div>Mesh detail</div><div><input id="fem-res" type="number" min="4" max="40" value="12" /></div>
+  </div>
+  <div id="fem-status" class="muted"></div>
+  <div class="row"><button id="fem-run" class="primary">Run analysis</button><button id="fem-clear">Clear colours</button><button id="fem-close">Close</button></div>
+</dialog>
   <dialog id="allset-dlg" class="big-dlg">
   <div class="dlg-head">
     <b>All slicer settings</b>
@@ -250,5 +272,6 @@
   </dialog>
 
   <script type="module" src="/src/main.js"></script>
+<div id="fem-legend"><b>Stress</b><div class="bar"></div><div class="spread"><span>0</span><span class="max"></span></div></div>
 </body>
 </html>
