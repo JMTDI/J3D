@@ -382,8 +382,8 @@ $('generate').onclick = async () => {
     if (mode === 'cad') {
       const out = await design.generate(ask, c, $('replace').checked, m => bot.set(m), refine ? turns(mode) : []);
       dropToBed();
-      convo.push({ mode, prompt: ask, raw: out.script });
-      bot.done(`Built "${out.name}" in FreeCAD (${out.source}). Edit it in the Model tree, or ask me to change it.${sources ? ` Used ${sources} web results.` : ''}`);
+      convo.push({ mode, prompt: ask, raw: out.raw });
+      bot.done(`Sketched "${out.name}" in FreeCAD (${out.source}): ${out.features.length} features. Edit the sketches in the Model tree, or ask me to change them.${sources ? ` Used ${sources} web results.` : ''}`);
       return;
     }
     const out = await generate(ask, { url: c.aiUrl, key: c.aiKey, model: c.aiModel }, refine ? turns(mode) : []);

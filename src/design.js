@@ -508,20 +508,39 @@ function move(d) {
   schedule();
 }
 
-// AI: the model writes a script, which becomes the first feature of the tree.
-export async function generate(prompt, c, replaceAll, onStatus, history = []) {
-  let out;
-  try {
-    out = await generateCad(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel }, onStatus, history);
-  } catch (e) {
-    if (e.cause?.script) {
-      state.features = [{ type: 'script', enabled: true, code: e.cause.script }];
-      state.sel = 0; render();
+// AI: the model returns a feature tree of sketches; it replaces the active body and is fully editable.
+const FIELD_TEXT = { pts: 'xy', circles: 'xyz', cons: 'lines' };
+export function normalizeFeatures(list) {
+  if (!Array.isArray(list) || !list.length) throw new Error('the model returned no features');
+  return list.slice(0, 40).map((raw, n) => {
+    const k = KINDS[raw?.type];
+    if (!k || raw.type === 'script') throw new Error(`feature ${n + 1}: unknown type "${raw?.type}"`);
+    const f = { type: raw.type, enabled: true, ...JSON.parse(JSON.stringify(k.def)) };
+    if (k.op) f.op = raw.op === 'cut' ? 'cut' : 'add';
+    for (const key of [...k.fields.map(x => x[0]), ...(k.edges ? ['edges'] : [])]) {
+      let v = raw[key];
+      if (v === undefined || v === null) continue;
+      if (Array.isArray(v)) v = FIELD_TEXT[key] === 'lines' ? v.join('\n') : v.map(p => (Array.isArray(p) ? p.join(',') : p)).join('; ');
+      f[key] = typeof f[key] === 'number' ? num(v) : String(v);
     }
-    throw e;
-  }
+    return f;
+  });
+}
+
+// Builds the proposed tree in FreeCAD; used by the AI repair loop.
+async function buildFeatures(list) {
+  const features = normalizeFeatures(list);
+  const code = compile([{ ...newBody(1), features }]);
+  if (!code) throw new Error('the feature tree produced no solid (the first feature must be an "add")');
+  const result = await runCad(code);
+  if (!result.ok) throw new Error(result.error);
+  return { features, result };
+}
+
+export async function generate(prompt, c, replaceAll, onStatus, history = []) {
+  const out = await generateCad(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel }, onStatus, history, buildFeatures);
   if (replaceAll) [...ctx.meshes].forEach(ctx.removeMesh);
-  state.features = [{ type: 'script', enabled: true, code: out.script }];
+  state.features = out.features;
   state.sel = -1;
   const m = applyCad(out.result, out.name);
   lastStep = out.result.step || null;
