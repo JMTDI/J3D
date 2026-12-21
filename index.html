@@ -118,6 +118,7 @@
     </section>
     <section class="ws-prepare">
       <h3>Advanced — any Orca setting</h3>
+      <button id="all-settings" class="wide">⚙ Browse all settings…</button>
       <label>Process <span class="muted">key = value per line</span>
         <textarea id="pp-extra" rows="4" spellcheck="false" placeholder="wall_generator = arachne&#10;detect_thin_wall = 1"></textarea></label>
       <label>Filament <span class="muted">key = value</span>
@@ -195,7 +196,18 @@
     </section>
   </aside>
 
-  <dialog id="settings-dlg">
+  <dialog id="allset-dlg" class="big-dlg">
+  <div class="dlg-head">
+    <b>All slicer settings</b>
+    <div class="seg"><button id="as-proc" class="active">Process</button><button id="as-fil">Filament</button></div>
+    <input id="as-search" type="search" placeholder="Search settings (e.g. seam, retraction, speed)…" />
+    <label class="row"><input type="checkbox" id="as-mod" /> Modified only</label>
+    <button id="as-close">Done</button>
+  </div>
+  <div id="as-list"></div>
+  <div class="muted" id="as-foot"></div>
+</dialog>
+<dialog id="settings-dlg">
     <form method="dialog">
       <h2>Settings</h2>
       <h4>AI (any OpenAI-compatible endpoint)</h4>

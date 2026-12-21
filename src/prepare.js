@@ -1,6 +1,7 @@
 // Orca-style Prepare workspace: slice with the local OrcaSlicer, preview layers, send to the printer.
 import * as THREE from 'three';
 import { download, sendFlashforge, sendToPrinter, slicerInfo, sliceStl, toSTL } from './print.js';
+import { init as initAllSettings } from './settings.js';
 import { TYPE_COLORS, gcodeStats, parseGcode } from './gcode.js';
 
 const $ = id => document.getElementById(id);
@@ -149,6 +150,7 @@ export async function init(c) {
   $('pp-infill-v').textContent = $('pp-infill').value + '%';
   $('slice').onclick = slice;
   $('arrange').onclick = arrange;
+  initAllSettings();
   $('prep-print').onclick = () => confirm('Start printing on your printer now?') && deliver(true);
   $('prep-send').onclick = () => deliver(false);
   $('prep-export').onclick = () => download(new Blob([gcode]), name, 'text/plain');

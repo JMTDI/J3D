@@ -1,5 +1,5 @@
 import { freecadPath, openInFreecad, removeDir, runScript } from './server/freecad.js';
-import { listProfiles, orcaConfig, slice } from './server/orca.js';
+import { allSettings, listProfiles, orcaConfig, slice } from './server/orca.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -39,6 +39,7 @@ function bridge() {
         return json(res, 200, { available: true, processes: await listProfiles(profiles, 'process'), filaments: await listProfiles(profiles, 'filament') });
       }
 
+      if (url.pathname === '/api/slicer/settings') return json(res, 200, await allSettings(url.searchParams));
       if (url.pathname === '/api/slice' && req.method === 'POST') {
         const g = await slice(await body(req), url.searchParams);
         res.setHeader('Content-Type', 'text/plain');

@@ -78,8 +78,44 @@ export function filamentOverridesFrom(q) {
   arr('nozzle_temperature', num(q.get('nozzle'), 150, 350));
   arr('nozzle_temperature_initial_layer', num(q.get('nozzle'), 150, 350));
   for (const k of ['hot_plate_temp', 'hot_plate_temp_initial_layer', 'textured_plate_temp', 'textured_plate_temp_initial_layer']) arr(k, num(q.get('bed'), 0, 120));
-  for (const [k, v] of Object.entries(parseExtra(q.get('fextra')))) o[k] = [v];
+  Object.assign(o, parseExtra(q.get('fextra')));
   return o;
+}
+
+// An override for a list-valued setting must stay a list.
+const typed = (base, extra) => Object.fromEntries(Object.entries(extra).map(([k, v]) =>
+  [k, Array.isArray(base[k]) && !Array.isArray(v) ? String(v).split(',').map(x => x.trim()) : v]));
+
+// Orca profile files only hold overrides; the complete option list (with defaults) is in the config block
+// of a sliced G-code, so slice a tiny cube once per profile pair and read it back.
+const cubeStl = () => {
+  const v = [[0,0,0],[5,0,0],[5,5,0],[0,5,0],[0,0,5],[5,0,5],[5,5,5],[0,5,5]];
+  const t = [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]];
+  const b = Buffer.alloc(84 + 50 * t.length);
+  b.writeUInt32LE(t.length, 80);
+  t.forEach((tri, i) => tri.forEach((vi, j) => v[vi].forEach((c, k) => b.writeFloatLE(c, 84 + 50 * i + 12 + 12 * j + 4 * k)))
+  );
+  return b;
+};
+const FILAMENT_KEY = /^(filament_|nozzle_temperature|.*_plate_temp|fan_|overhang_fan|slow_down|cooling|close_fan|full_fan|reduce_fan|enable_pressure|pressure_advance|temperature_vitrification|additional_cooling|chamber_temp|activate_air|required_nozzle|idle_temp|adaptive_pressure|dont_slow|support_material_interface_fan|default_filament|enable_overhang_bridge_fan|textured_cool)/;
+const MACHINE_KEY = /^(printer_|machine_|nozzle_diameter|nozzle_type|nozzle_volume|bed_|retract|z_hop|wipe|deretract|extruder_|auxiliary|head_wrap|hotend|long_retraction|min_layer_height|max_layer_height|scan_first|single_extruder|support_air|support_chamber|thumbnails|time_cost|use_|silent_mode|template_custom|printable_|purge|parking|default_nozzle|default_print|default_bed|host_type|print_host|printhost|travel_slope|disable_m73|emit_machine|change_|cooling_tube|extra_loading|support_multi)/;
+const settingsCache = new Map();
+
+export async function allSettings(q) {
+  const proc = q.get('process') || '0.20mm Standard @FF AD5X', fil = q.get('filament') || 'Flashforge PLA Basic @FF AD5X';
+  const key = proc + '|' + fil;
+  if (!settingsCache.has(key)) {
+    const g = (await slice(cubeStl(), new URLSearchParams({ process: proc, filament: fil }))).toString();
+    const all = {};
+    for (const l of g.slice(g.indexOf('; CONFIG_BLOCK_START')).split('\n')) {
+      const m = /^; ([a-z][a-z0-9_]*) = (.*)$/.exec(l);
+      if (m && !BLOCKED.test(m[1])) all[m[1]] = m[2];
+    }
+    const process = {}, filament = {};
+    for (const [k, v] of Object.entries(all)) (FILAMENT_KEY.test(k) ? filament : MACHINE_KEY.test(k) ? {} : process)[k] = v;
+    settingsCache.set(key, { process, filament });
+  }
+  return settingsCache.get(key);
 }
 
 export async function slice(stl, q) {
@@ -91,11 +127,11 @@ export async function slice(stl, q) {
   try {
     await writeFile(join(dir, 'model.stl'), stl);
     const proc = await loadChain(join(profiles, 'process'), q.get('process') || '0.20mm Standard @FF AD5X');
-    Object.assign(proc, overridesFrom(q), { inherits: '', name: 'j3d process', from: 'User' });
+    Object.assign(proc, typed(proc, overridesFrom(q)), { inherits: '', name: 'j3d process', from: 'User' });
     delete proc.instantiation;
     await writeFile(join(dir, 'process.json'), JSON.stringify(proc));
     const fil = await loadChain(join(profiles, 'filament'), q.get('filament') || 'Flashforge PLA Basic @FF AD5X');
-    Object.assign(fil, filamentOverridesFrom(q), { inherits: '', from: 'User' });
+    Object.assign(fil, Object.fromEntries(Object.entries(filamentOverridesFrom(q)).map(([k, v]) => [k, Array.isArray(v) ? v : String(v).split(',').map(x => x.trim())])), { inherits: '', from: 'User' });
     delete fil.instantiation;
     const filament = join(dir, 'filament.json');
     await writeFile(filament, JSON.stringify(fil));
