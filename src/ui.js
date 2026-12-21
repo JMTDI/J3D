@@ -2,8 +2,8 @@
 const $ = id => document.getElementById(id);
 const PRINTERS = { download: 'Download only', octoprint: 'OctoPrint', moonraker: 'Moonraker', flashforge: 'Flashforge AD5X' };
 const HINTS = {
-  design: 'W move · E rotate · R scale · G drop to bed · Ctrl+D duplicate · Del delete',
-  prepare: 'Adjust settings on the left, then Slice plate. Drag to orbit, scroll to zoom.',
+  design: 'Mouse: orbit/pan/zoom (style in the corner) · 0-6 views · F fit · W move · E rotate · R scale · G drop to bed · Ctrl+D duplicate · Del delete',
+  prepare: 'Adjust settings on the left, then Slice plate. Keys 0-6 change view, F fits.',
   device: 'Live printer status and controls',
 };
 
@@ -79,7 +79,7 @@ function contextMenu(ctx) {
     ctx.orbit.target.copy(c);
     ctx.camera.position.copy(c).addScaledVector(dir, Math.max(r * 1.8, 40));
   };
-  const resetView = () => { ctx.orbit.target.set(0, 0, 0); ctx.camera.position.set(220, 200, 260); };
+  const resetView = () => $('nav-iso').click();
 
   const objectItems = m => [
     ['Move', mode('translate'), 'W'], ['Rotate', mode('rotate'), 'E'], ['Scale', mode('scale'), 'R'], '-',

@@ -221,3 +221,13 @@ menu { padding: 0; margin: 14px 0 0; text-align: right; }
 #ctx-menu button.danger:hover { background: rgba(255,107,122,.15); color: var(--danger); }
 #ctx-menu kbd { font: 11px ui-monospace, monospace; color: var(--muted); }
 #ctx-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
+
+/* navigation cube */
+#navcube-wrap { top: 12px; right: 14px; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 96px; }
+#navcube { width: 70px; height: 70px; position: relative; transform-style: preserve-3d; margin: 14px 0 6px; }
+#navcube div { position: absolute; left: 0; top: 0; width: 70px; height: 70px; display: grid; place-items: center; font-size: 11px; font-weight: 600; color: var(--text); background: rgba(28,32,39,.92); border: 1px solid var(--line2); cursor: pointer; backface-visibility: hidden; user-select: none; }
+#navcube div:hover { background: var(--accent); color: #05100d; }
+.nav-btns { display: flex; gap: 2px; background: rgba(21,24,29,.88); border: 1px solid var(--line); border-radius: 10px; padding: 2px; }
+.nav-btns button.active { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+#nav-style { font-size: 11px; padding: 3px 4px; background: rgba(21,24,29,.88); }
+#layer-ctl { top: 190px !important; }

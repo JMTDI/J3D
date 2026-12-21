@@ -27,6 +27,7 @@
 <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/></symbol>
 <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21zM8 12l2 2M11 9l2 2M14 6l2 2"/></symbol>
 <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4 20a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1l-6-11V3"/></symbol>
+<symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M9 9h6v6H9z"/></symbol>
 </defs></svg>
   <header>
     <div class="logo"><span class="mark"><svg class="i"><use href="#i-cube"/></svg></span>J<span>3D</span></div>
@@ -173,6 +174,20 @@
       <div class="ico"><svg class="i"><use href="#i-cube"/></svg></div>
       <h2>Start your design</h2>
       <p>Describe a model in the box below, add a quick shape from the left, or open a 3MF.</p>
+    </div>
+
+    <div id="navcube-wrap" class="float">
+      <div id="navcube"></div>
+      <div class="nav-btns">
+        <button id="nav-fit" class="icon sm" title="Fit all (F)"><svg class="i"><use href="#i-fit"/></svg></button>
+        <button id="nav-iso" class="icon sm" title="Isometric (0)"><svg class="i"><use href="#i-cube"/></svg></button>
+        <button id="nav-bed" class="icon sm" title="See-through plate on/off"><svg class="i"><use href="#i-grid"/></svg></button>
+      </div>
+      <select id="nav-style" title="Mouse navigation style">
+        <option value="standard">Orbit</option>
+        <option value="freecad">FreeCAD</option>
+        <option value="cad">CAD (MMB)</option>
+      </select>
     </div>
 
     <div id="vp-bar" class="ws-prepare float">

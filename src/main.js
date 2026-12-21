@@ -4,6 +4,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import * as design from './design.js';
 import * as orca from './orca.js';
 import * as ui from './ui.js';
+import * as nav from './nav.js';
 import * as prepare from './prepare.js';
 import * as device from './device.js';
 import { detectLocal, generate, listModels } from './ai.js';
@@ -34,12 +35,13 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x14161b);
 const camera = new THREE.PerspectiveCamera(45, 1, 1, 5000);
 camera.position.set(220, 200, 280);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x333344, 1.1));
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a93aa, 1.3));
 const sun = new THREE.DirectionalLight(0xffffff, 1.4);
 sun.position.set(150, 300, 200);
 scene.add(sun);
 
 const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.enableDamping = true; orbit.dampingFactor = 0.12; orbit.zoomToCursor = true;
 orbit.target.set(0, 40, 0);
 const gizmo = new TransformControls(camera, renderer.domElement);
 gizmo.addEventListener('dragging-changed', e => { orbit.enabled = !e.value; });
@@ -58,7 +60,7 @@ function rebuildBed() {
   if (bedGroup) { scene.remove(bedGroup); bedGroup.traverse(o => { o.geometry?.dispose(); }); }
   const [bx, by, bz] = cfg().bed;
   bedGroup = new THREE.Group();
-  const plate = new THREE.Mesh(new THREE.PlaneGeometry(bx, by), new THREE.MeshBasicMaterial({ color: 0x20242e, side: THREE.DoubleSide }));
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(bx, by), new THREE.MeshBasicMaterial({ color: 0x20242e, side: THREE.DoubleSide, ...(localStorage.getItem('j3d-bed') === 'solid' ? {} : { transparent: true, opacity: 0.32, depthWrite: false }) }));
   plate.rotation.x = -Math.PI / 2; plate.position.y = -0.2;
   const grid = new THREE.GridHelper(Math.max(bx, by), Math.round(Math.max(bx, by) / 10), 0x4a5164, 0x2c3140);
   grid.scale.set(bx / Math.max(bx, by), 1, by / Math.max(bx, by));
@@ -400,12 +402,13 @@ $('print').onclick = () => { if (!need()) return; prepare.setWorkspace('prepare'
 
 // ---- workspaces ----
 const ctx = {
-  THREE, scene, camera, renderer, orbit, gizmo, meshes, solids, cadGeos, restoreLook: orcaLook, cfg, toast, addPart, removeMesh, select, pushHistory, dropToBed,
+  THREE, scene, camera, renderer, orbit, rebuildBed, gizmo, meshes, solids, cadGeos, restoreLook: orcaLook, cfg, toast, addPart, removeMesh, select, pushHistory, dropToBed,
   selected: () => selected, saveSettings, onWorkspace: device.onWorkspace,
 };
 design.init(ctx);
 orca.init(ctx);
 ui.init(ctx);
+nav.init(ctx);
 device.init(ctx);
 prepare.init(ctx);
 document.querySelectorAll('#tabs button').forEach(b => { b.onclick = () => prepare.setWorkspace(b.dataset.ws); });
