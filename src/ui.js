@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const PRINTERS = { download: 'Download only', octoprint: 'OctoPrint', moonraker: 'Moonraker', flashforge: 'Flashforge AD5X' };
 const HINTS = {
   design: '0-6 views · F fit · W/E/R move/rotate/scale · G drop to bed · Ctrl+D duplicate · Del delete',
-  prepare: 'Send the plate to OrcaSlicer, slice there, export the G-code and send it to the printer from the right.',
+  prepare: 'Adjust settings on the left, then Slice plate. Keys 0-6 change view, F fits.',
   device: 'Live printer status and controls',
 };
 
@@ -13,6 +13,7 @@ export function init(ctx) {
   function status() {
     const [x, y, z] = ctx.cfg().bed, type = $('pr-type').value;
     chip($('st-printer'), `${PRINTERS[type] || type} · ${x}×${y}×${z} mm`, type === 'download' ? 'warn' : 'ok');
+    $('printer-line').textContent = `0.4 mm nozzle · ${x} × ${y} × ${z} mm`;
     const url = $('ai-url').value.trim(), offline = localStorage.getItem('j3d-offline') === '1';
     if (!url || offline) chip($('st-ai'), 'AI: built-in offline generator', 'warn');
     else chip($('st-ai'), `AI: ${$('ai-model').value || 'server default'}`, 'ok');
@@ -148,9 +149,9 @@ function contextMenu(ctx) {
     e.stopPropagation();
     hide();
     const ws = document.body.dataset.ws;
-    const inView = e.target === canvas || (e.target.closest && e.target.closest('#viewport') && !e.target.closest('#tool-bar, #ai-dock, #navcube-wrap'));
+    const inView = e.target === canvas || (e.target.closest && e.target.closest('#viewport') && !e.target.closest('#tool-bar, #ai-dock, #navcube-wrap, #layer-ctl'));
     if (!inView || ws === 'device' || (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4)) return;
-    if (ws === 'prepare') return;
+    if (ws === 'prepare') return show(e.clientX, e.clientY, [['Auto-arrange objects', click('arrange')], ['Reset view', resetView], ['Slice plate', click('slice')]]);
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), ctx.camera);
     const hit = ray.intersectObjects(ctx.meshes, false)[0];

@@ -38,19 +38,15 @@ const settingLines = (settings, type) => Object.entries(settings || {})
 // plate: { objects: [{ name, extruder, settings, volumes: [{ role, name, settings, tris: number[] }] }] }
 // tris are flat x,y,z triples (three per triangle) in millimetres, bed coordinates, Z up.
 // Layout follows OrcaSlicer's own 3MF: each volume is a mesh object, each plate object assembles them as components.
-export function build3mf(plate, { onBed = false } = {}) {
+export function build3mf(plate) {
   let res = '', build = '', cfg = '', inst = '', next = 1;
   const files = [];
   plate.objects.forEach((o, oi) => {
     const main = o.volumes.filter(v => (v.role || 'part') === 'part');
     const lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
-    let zmin = Infinity;
     for (const v of main.length ? main : o.volumes) for (let i = 0; i + 2 < v.tris.length; i += 3) {
       for (const k of [0, 1]) { lo[k] = Math.min(lo[k], v.tris[i + k]); hi[k] = Math.max(hi[k], v.tris[i + k]); }
-      zmin = Math.min(zmin, v.tris[i + 2]);
     }
-    // Every object sits on the bed; otherwise Orca asks whether objects at different heights are one multi-part object.
-    if (!onBed || !Number.isFinite(zmin)) zmin = 0;
     const cx = (lo[0] + hi[0]) / 2 || 0, cy = (lo[1] + hi[1]) / 2 || 0;
     const ids = [];
     let parts = '';
@@ -66,7 +62,7 @@ export function build3mf(plate, { onBed = false } = {}) {
         return n;
       };
       for (let i = 0; i + 8 < v.tris.length; i += 9) {
-        const n = [0, 1, 2].map(k => vid(+v.tris[i + k * 3] - cx, +v.tris[i + k * 3 + 1] - cy, +v.tris[i + k * 3 + 2] - zmin));
+        const n = [0, 1, 2].map(k => vid(+v.tris[i + k * 3] - cx, +v.tris[i + k * 3 + 1] - cy, +v.tris[i + k * 3 + 2]));
         if (n[0] !== n[1] && n[1] !== n[2] && n[0] !== n[2]) tri += `     <triangle v1="${n[0]}" v2="${n[1]}" v3="${n[2]}"/>\n`;
       }
       files.push([`3D/Objects/object_${id}.model`, `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="${NS}" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p">\n <metadata name="OrcaSlicer">2.5.4</metadata>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <metadata name="Title"></metadata>\n <resources>\n  <object id="${id}" p:UUID="${uuid(id)}" type="model">\n   <mesh>\n    <vertices>\n${verts}    </vertices>\n    <triangles>\n${tri}    </triangles>\n   </mesh>\n  </object>\n </resources>\n <build/>\n</model>\n`]);

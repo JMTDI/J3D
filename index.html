@@ -87,23 +87,36 @@
       <div class="two"><button id="p-bom" title="Printed parts, hardware, suppliers and cost">Parts list</button><button id="p-guide" title="Step-by-step assembly instructions">Assembly guide</button></div>
       <button id="p-check" class="wide" title="Bed fit, overhangs, thin walls, hole tolerances and strength">Print check</button>
     </div></details>
-    <section class="ws-prepare pad" id="quality-card">
-      <h3>Print quality</h3>
+    <div class="ws-prepare side-stack">
+    <section class="pcard" id="quality-card">
+      <header><h3>Print quality</h3></header>
       <label>Detail <b id="q-detail-v"></b><input id="q-detail" type="range" min="0" max="4" step="1" value="1" /></label>
       <label>Strength <b id="q-strength-v"></b><input id="q-strength" type="range" min="0" max="4" step="1" value="1" /></label>
       <div class="two"><label>Speed mm/s <input id="q-speed" type="number" min="20" value="150" /></label><label>Max flow mm³/s <input id="q-flow" type="number" min="2" step="any" value="20" title="What your hotend and filament can melt; 15–25 is typical for PLA on a 0.4 mm nozzle" /></label></div>
       <div id="q-note" class="muted"></div>
-      <div class="two"><button id="q-apply" class="primary" title="Writes layer height, walls and infill into each object's settings, carried to Orca with the plate">Apply to objects</button><button id="q-reset" title="Remove these settings so Orca's profile is used">Reset</button></div>
+      <div class="two"><button id="q-apply" class="primary" title="Sets layer height, walls, infill and shells in the process settings">Apply</button><button id="q-reset" title="Remove these settings so the profile values are used">Reset</button></div>
     </section>
-    <section class="ws-prepare pad" id="orca-card">
-      <h3>OrcaSlicer</h3>
-      <div id="orca-state">Checking Docker…</div>
-      <div id="orca-detail" class="muted"></div>
-      <button id="orca-start" class="primary wide" hidden>Start OrcaSlicer</button>
-      <button id="orca-send" class="primary wide" disabled title="Opens the current plate in OrcaSlicer, with each object's filament slot, settings and modifier regions">Send plate to Orca</button>
-      <div class="two"><button id="orca-tab" hidden>Open in a tab</button><button id="orca-stop" class="ghost" hidden>Stop</button></div>
-      <div class="muted hint">This is the real OrcaSlicer: all printer, filament and process settings, profile import, arrange and preview work as in the desktop app.</div>
+    <section class="pcard">
+      <header><h3>Printer</h3><button id="open-printer-settings" class="icon sm" title="Printer settings (machine, G-code, motion)">⚙</button></header>
+      <div class="pc-main"><b>Flashforge AD5X</b><span class="muted" id="printer-line">0.4 mm nozzle</span></div>
     </section>
+    <section class="pcard">
+      <header><h3>Filament</h3><button id="open-fil-settings" class="icon sm" title="Filament settings (temperatures, cooling, flow)">⚙</button></header>
+      <div class="slot"><input type="color" id="slot-c1" title="Colour of filament 1" /><select id="sl-filament"></select><button id="rm-filament" class="icon sm" hidden title="Remove this imported profile">×</button></div>
+      <div id="slots-more" hidden></div>
+      <button id="slots-toggle" class="ghost sm wide" title="Slots 2–4 enable multi-colour printing; assign objects in Design → Slicer settings">+ More filaments (multi-colour)</button>
+    </section>
+    <section class="pcard">
+      <header><h3>Process</h3><button id="open-process-settings" class="icon sm" title="Process settings (quality, strength, speed, support…)">⚙</button></header>
+      <div class="slot"><select id="sl-process"></select><button id="rm-process" class="icon sm" hidden title="Remove this imported profile">×</button></div>
+      <button id="imp-profiles" class="wide ghost">Import profiles (Orca JSON / bundle)…</button>
+    </section>
+    <section class="pcard">
+      <header><h3>Quick settings</h3><span id="quick-mod" class="muted"></span><button id="quick-reset" class="ghost sm" hidden>Reset</button></header>
+      <div id="quick"></div>
+      <button id="open-all" class="wide">All settings…</button>
+    </section>
+    </div>
     <section class="ws-device pad"><h3>Device</h3><div class="muted">Printer status appears in the main panel.</div></section>
   </aside>
 
@@ -173,8 +186,15 @@
       </select>
     </div>
 
-    <iframe id="orca-frame" class="ws-prepare" hidden title="OrcaSlicer" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
-    <div id="orca-empty" class="ws-prepare"><div><h3>OrcaSlicer</h3>Install and start OrcaSlicer from the panel on the left. Its window then appears here.</div></div>
+    <div id="vp-bar" class="ws-prepare float">
+      <div class="seg"><button id="vp-model" class="active">Model</button><button id="vp-preview">Preview</button></div>
+      <span id="vp-stale" class="muted"></span>
+    </div>
+    <div id="layer-ctl" class="ws-prepare">
+      <span id="layer-top">–</span>
+      <input id="layer-slider" type="range" min="1" max="1" value="1" orient="vertical" />
+      <span>1</span>
+    </div>
     <div id="device-panel" class="ws-device"></div>
   </main>
 
@@ -204,8 +224,22 @@
       </div>
       <button id="send-gcode" class="wide ghost">Send sliced G-code…</button>
     </div></details>
-    <details class="ws-prepare" open><summary><span>Sliced files</span></summary><div class="body">
-      <div id="orca-files" class="muted">Start OrcaSlicer to see what you export.</div>
+    <div class="ws-prepare pad">
+      <button id="slice" class="primary big">Slice plate</button>
+      <div id="slice-msg" class="muted"></div>
+      <div id="slice-err" hidden></div>
+      <button id="arrange" class="wide ghost">Auto-arrange objects</button>
+    </div>
+    <details class="ws-prepare" open id="stats-sec"><summary><span>Estimate</span></summary><div class="body">
+      <div id="stats" class="muted">Not sliced yet</div>
+    </div></details>
+    <details class="ws-prepare" open><summary><span>Output</span></summary><div class="body">
+      <button id="prep-print" class="primary wide" disabled>Print plate</button>
+      <div class="two"><button id="prep-send" disabled>Send to printer</button><button id="prep-export" disabled>Export G-code</button></div>
+      <button id="prep-export3mf" class="wide" disabled>Export .gcode.3mf (Orca format)</button>
+    </div></details>
+    <details class="ws-prepare"><summary><span>Legend</span></summary><div class="body">
+      <div id="legend"></div>
     </div></details>
   </aside>
 
@@ -256,6 +290,19 @@
   </div>
   <div id="fem-status" class="muted"></div>
   <div class="row"><button id="fem-run" class="primary">Run analysis</button><button id="fem-clear">Clear colours</button><button id="fem-close">Close</button></div>
+</dialog>
+<dialog id="oe-dlg" class="oe">
+  <header class="oe-head">
+    <div class="seg oe-tabs"><button id="oe-t-machine">Printer</button><button id="oe-t-filament">Filament</button><button id="oe-t-process" class="active">Process</button></div>
+    <span id="oe-profile" class="muted"></span>
+    <span class="spacer"></span>
+    <input id="oe-search" type="search" placeholder="Search every setting…" />
+    <div class="seg" id="oe-mode" title="How many settings to show"><button data-m="0">Simple</button><button data-m="1" class="active">Advanced</button><button data-m="2">Expert</button></div>
+    <label class="row"><input type="checkbox" id="oe-mod" /> Edited only</label>
+    <button id="oe-reset" title="Reset every edit on this tab">Reset tab</button>
+    <button id="oe-close" class="primary">Done</button>
+  </header>
+  <div class="oe-main"><nav id="oe-nav"></nav><div id="oe-body"></div></div>
 </dialog>
 <dialog id="lib-dlg">
   <h2>Model library</h2>

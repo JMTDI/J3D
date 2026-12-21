@@ -1,6 +1,8 @@
-// Detail / Strength sliders: friendly presets written into each object's Orca overrides, plus a
+// Detail / Strength sliders: friendly presets written into the slicer's process overrides, plus a
 // volumetric-flow warning and a rough print-time estimate.
 import * as project from './project.js';
+import * as slicecfg from './slicecfg.js';
+import * as cfgedit from './cfgedit.js';
 
 const $ = id => document.getElementById(id);
 let ctx;
@@ -19,7 +21,6 @@ const KEYS = ['layer_height', 'wall_loops', 'sparse_infill_density', 'top_shell_
 const store = { speed: 150, flow: 20 };
 try { Object.assign(store, JSON.parse(localStorage.getItem('j3d-quality') || '{}')); } catch { /* defaults */ }
 
-const settingsOf = m => ((m.userData.orca ||= { slot: 1, settings: {} }).settings ||= {});
 const pick = () => ({ d: DETAIL[+$('q-detail').value], s: STRENGTH[+$('q-strength').value] });
 
 export const flowFor = (layer, speed) => LINE * layer * speed;
@@ -47,25 +48,22 @@ function update() {
 }
 
 function apply() {
-  const objs = ctx.solids();
-  if (!objs.length) return ctx.toast('Nothing on the plate yet');
   const { d, s } = pick();
-  for (const m of objs) Object.assign(settingsOf(m), {
-    layer_height: String(d.layer), wall_loops: String(s.walls), sparse_infill_density: `${s.infill}%`,
-    top_shell_layers: String(s.shell), bottom_shell_layers: String(s.shell),
-  });
+  if (!slicecfg.ready()) return ctx.toast('Profile values are still loading; try again in a moment');
+  slicecfg.applyMany({ process: {
+    layer_height: d.layer, wall_loops: s.walls, sparse_infill_density: `${s.infill}%`,
+    top_shell_layers: s.shell, bottom_shell_layers: s.shell,
+  } });
   project.setInfill(s.infill);
-  ctx.pushHistory();
-  ctx.onSelect?.();
-  ctx.toast(`${d.name} detail and ${s.name.toLowerCase()} strength set on ${objs.length} object(s); they travel with "Send plate to Orca".`, 5000);
+  cfgedit.renderQuick();
+  ctx.toast(`${d.name} detail and ${s.name.toLowerCase()} strength applied to the process settings.`, 4000);
   update();
 }
 
 function reset() {
-  for (const m of ctx.solids()) for (const k of KEYS) delete settingsOf(m)[k];
-  ctx.pushHistory();
-  ctx.onSelect?.();
-  ctx.toast('Quality overrides removed; Orca\'s profile applies.');
+  slicecfg.reset('process', KEYS);
+  cfgedit.renderQuick();
+  ctx.toast('Quality settings reset to the profile values.');
 }
 
 export function init(c) {

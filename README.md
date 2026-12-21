@@ -5,10 +5,10 @@ Browser-based 3D design tool: generate models from text, edit them, and print.
 - **AI generate**: any OpenAI-compatible endpoint, including local ones (Ollama, llama.cpp `llama-server`, LM Studio, vLLM). Open Settings → *Detect local AI*; no API key needed. Ollama needs `OLLAMA_ORIGINS=*` for browser access. Without a key, a built-in offline generator (robot, vase, house, table, mug, tree, …) is used.
 - **Edit**: primitives, move/rotate/scale gizmo, colour, snap, duplicate, drop-to-bed, undo/redo, save/load.
 - **Print**: STL export with build-volume checks; one-click upload to OctoPrint or Moonraker. Slice to G-code in your slicer (or printer-side plugin).
-- **Flashforge AD5X**: Settings → printer type *Flashforge*, enter the printer IP, serial number and LAN check code (LAN mode on). Slice in the embedded OrcaSlicer (Prepare), then send or print the exported file from the *Sliced files* list. J3D sends the `.gcode.3mf` package first and falls back to plain G-code. Uploads go through the dev server, so use `npm run dev`.
+- **Flashforge AD5X + OrcaSlicer**: Settings → printer type *Flashforge*, enter the printer IP, serial number and LAN check code (LAN mode on). **Print** slices the model with your installed OrcaSlicer (flatpak or `orca-slicer`) using the AD5X 0.4 nozzle profiles, then uploads the G-code and optionally starts the print. Pick the print profile and filament in Settings. Profiles are read from `~/.config/Orca-Flashforge/system/Flashforge` (override with `J3D_ORCA_PROFILES`; override the command with `J3D_ORCA`). *Send sliced G-code…* uploads a file you sliced yourself. Slicing and uploads go through the dev server, so use `npm run dev`.
 - **Three workspaces** (FreeCAD/Orca-inspired, one J3D look):
   - **Design** — FreeCAD-style parametric *Model* tree: Box/Cylinder/Sphere/Cone/Torus/Ellipsoid/Prism/Tube (add or cut), Sketch pad and Revolve from point profiles, Hole, Fillet, Chamfer, Shell, Linear/Polar array, Mirror, Placement, raw Script and **CadQuery** features (STEP export too) with a property grid. Every edit is rebuilt by headless FreeCAD. *CAD solid (FreeCAD)* generation makes the AI write the first Script feature (offline templates: enclosure, bracket, gear, washer; errors are fed back for up to two repairs). *Open in FreeCAD* opens the model in the GUI (start the server from a desktop terminal). FreeCAD is found at `~/AppImages/freecad.appimage` or via `J3D_FREECAD`.
-  - **Prepare** — the real OrcaSlicer GUI, embedded. J3D runs the [linuxserver/orcaslicer](https://github.com/linuxserver/docker-orcaslicer) Docker image (needs Docker; the ~5 GB image is pulled on first *Start OrcaSlicer*) and shows it in the workspace, so every printer, filament and process setting, profile import, arrange, preview and calibration works exactly as in the desktop app. **Send plate to Orca** (or **Slice & Print**) opens your J3D objects in it as a project, with each object's filament slot, settings and modifier / blocker / enforcer regions. Slice and *Export G-code* (or *Export plate sliced file*) inside Orca; exports appear under *Sliced files* with Send / Print / Save. Orca's config lives in `~/.cache/j3d/orca-gui` (first run shows Orca's setup wizard: pick your printer). Override the image with `J3D_ORCA_IMAGE` and the port with `J3D_ORCA_PORT`.
+  - **Prepare** — Orca-style: printer / filament / process profiles from your Orca-Flashforge install, a *Quick settings* card (layer height, walls, top/bottom, infill, supports, brim, speeds, temperatures) and **All settings…**, a full editor with Orca's own Printer / Filament / Process tabs, pages and groups, Simple / Advanced / Expert levels, search across every tab, edited-value markers and per-setting reset. Option names, tooltips, ranges and choices come from the OrcaSlicer source (`scripts/gen-orca-schema.py` regenerates `server/orca-schema.json`); values come from the selected profiles; machine G-code is editable too. Edits are validated, reset when you switch profile, and sent to OrcaSlicer as overrides. Auto-arrange packs objects on the plate. *Slice plate* runs OrcaSlicer headless, shows a colour-coded layer preview with a layer slider, time and filament estimates, then Print / Send / Export G-code.
   - **Device** — live Flashforge status (temperatures, progress, layer, time, camera) with Pause / Resume / Cancel / Light.
   Scripts run in a restricted sandbox and the API only answers requests from localhost.
 - Export: STL, OBJ, GLB.
@@ -25,18 +25,18 @@ npm run dev
 - **Parts list:** printed parts (grouped, with weight and filament cost from your material, infill and $/kg) plus editable hardware rows with supplier, link, unit price and quantity, spares %, and Amazon / AliExpress / Google Shopping search links per row. *Suggest hardware* asks the AI (or, offline, derives screws and nuts from your Hole features). Export CSV, Markdown or print. It is saved in the project file.
 - **Assembly guide:** a step list from your bodies, mates and parts list (built in), or written by the AI; edit it, save as Markdown or print it with a picture of the scene.
 - **Print check:** bed fit (and whether turning 90° helps), overhang share with the best of six orientations, bed contact, thin walls (rays through the mesh), hole sizes against FDM tolerances (a 3 mm hole for an M3 screw is flagged), mate gaps, and a strength safety factor from the last stress test (derated 50% for layer lines). Sending a plate to Orca also warns when something does not fit the bed.
-- **Print quality:** *Detail* (layer height 0.28–0.08 mm) and *Strength* (walls, infill, shell layers) sliders write per-object settings that travel with the plate to Orca. A flow warning compares layer height × speed with your hotend's max volumetric flow, with a rough time and weight estimate.
+- **Print quality:** *Detail* (layer height 0.28–0.08 mm) and *Strength* (walls, infill, shell layers) sliders set the process settings (the same ones as Quick settings and the full editor, so you can still fine-tune them). A flow warning compares layer height × speed with your hotend's max volumetric flow, with a rough time and weight estimate.
 
 ## Advanced FreeCAD / Orca integration
 
 **FreeCAD (real engine):** multi-body assemblies with placement and mates, constrained sketches (the real Sketcher solver),
 TechDraw-style drawing sheets (SVG), and CalculiX FEM stress tests (pressure loads, region fixtures) coloured onto the model.
 
-**OrcaSlicer (real GUI):**
+**OrcaSlicer (real engine, J3D's own UI):** J3D has no embedded Orca window: the Prepare workspace is J3D's own UI, and slicing runs the real OrcaSlicer binary headless (flatpak `com.orcaslicer.OrcaSlicer` or `orca-slicer`; Orca's settings schema comes from its source), so G-code and the Flashforge `.gcode.3mf` are Orca's own output.
 - *Per-object settings* — Design → Slicer settings: any Orca process key (`key = value`) applied to one object.
 - *Per-region settings* — "+ Region" adds a modifier box; its settings apply only inside it.
 - *Support control* — "+ Blocker" / "+ Enforcer" boxes (Orca's volumes; a box approximation of painted supports).
-- *Multi-colour* — four filament slots (Design → object panel); assign objects to slots. Orca rejects mixes with incompatible
+- *Multi-colour* — four filament slots (Prepare → Filament); assign objects to slots. Orca rejects mixes with incompatible
   nozzle temperatures (e.g. PLA + PETG). Sending to the AD5X material station is best-effort and unverified on hardware.
 - *3MF projects* — Save/Open 3MF in Orca's native layout (objects, parts, modifiers, per-object settings).
 
@@ -78,8 +78,16 @@ Toolbar-free: **Model library…** at the top of the left panel.
 - **Link**: paste a direct https link to an STL/3MF/OBJ. Local and private addresses are refused, and files are capped at 120 MB.
 - **File / drag and drop**: STL, OBJ and 3MF.
 
-Imported models land on the bed. "Add & Prepare" jumps to the Prepare workspace. Check each model's license.
+Imported models land on the bed. "Add & Prepare" jumps to the slicer. Check each model's license.
+
+## Importing OrcaSlicer profiles
+
+Prepare → Quality → **Import filament / print profiles…** accepts exported Orca presets (`.json`) and bundles (`.orca_filament`, `.zip`; Bambu Studio `.bbsflmt`/`.bbscfg` too). Imported profiles join the filament and print-profile lists (a × button removes them) and are stored in `~/.cache/j3d/profiles`. Printer/machine profiles are ignored, since J3D slices for the AD5X, so a profile made for another printer keeps its speeds and accelerations. Check them before printing.
+
+## Fix slice errors with AI
+
+When slicing fails, the error appears under the Slice button with a **Fix with AI** button. The model sees the slicer's message, your current settings and the object count, then proposes changes to known settings only (for example turning off spiral vase or removing a bad override). Changes are listed, and **Slice again** retries. If the cause is the model itself (non-manifold, too large), the model explains what to change. Needs an AI model selected.
 
 ## Sending to a Flashforge printer
 
-Like Orca-Flashforge, J3D sends a `.3mf` package (G-code, thumbnails, slice info) to the printer, produced by OrcaSlicer itself (export *plate sliced file* in Orca). If the printer rejects it, J3D sends plain G-code instead. Change this under Settings → Printer → Send format.
+Like Orca-Flashforge, J3D sends a `.3mf` package (G-code, thumbnails, slice info) to the printer, produced by OrcaSlicer itself. If the printer rejects it, J3D sends plain G-code instead. Change this under Settings → Printer → Send format. **Export .gcode.3mf** in Prepare saves the same package.

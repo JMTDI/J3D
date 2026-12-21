@@ -26,7 +26,7 @@ const cfg = () => ({
 });
 for (const [k, v] of Object.entries(store)) if ($(k)) $(k).value = v;
 function saveSettings() {
-  const ids = ['ai-url', 'ai-key', 'ai-model', 'search-key', 'lib-token', 'lib-mwtoken', 'pr-type', 'pr-format', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
+  const ids = ['sl-process', 'sl-filament', 'ai-url', 'ai-key', 'ai-model', 'search-key', 'lib-token', 'lib-mwtoken', 'pr-type', 'pr-format', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
   localStorage.setItem('j3d-settings', JSON.stringify({ ...Object.fromEntries(ids.map(i => [i, $(i).value])) }));
   rebuildBed();
   updateInfo();
@@ -192,6 +192,7 @@ function pushHistory() {
   history = history.slice(0, hi + 1);
   history.push(ser());
   hi = history.length - 1;
+  prepare.markStale();
   renderList(); updateInfo();
 }
 function restore(json) {
@@ -449,7 +450,7 @@ $('exp-stl').onclick = () => need() && download(toSTL(solids()), `${autoName(sol
 $('exp-obj').onclick = () => need() && download(toOBJ(solids()), `${autoName(solids())}.obj`, 'text/plain');
 $('exp-step').onclick = () => { const b = design.stepBlob(); b ? download(b, `${autoName(solids())}.step`) : toast('Build a CAD solid in the Design tree first — STEP needs a FreeCAD body', 5000); };
 $('exp-glb').onclick = async () => need() && download(await toGLB(solids()), `${autoName(solids())}.glb`);
-$('print').onclick = () => need() && prepare.sliceInOrca();
+$('print').onclick = () => { if (!need()) return; prepare.setWorkspace('prepare'); prepare.slice(); };
 
 // ---- workspaces ----
 const ctx = {

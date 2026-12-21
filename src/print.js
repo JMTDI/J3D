@@ -57,6 +57,21 @@ export async function flashforgeDetail(cfg) {
   return r.detail;
 }
 
+export const slicerInfo = async () => (await fetch('/api/slicer')).json();
+export const slicerAvailable = async () => (await slicerInfo()).available;
+
+export async function sliceStl(blob, opts = {}) {
+  const r = await fetch('/api/slice?' + new URLSearchParams(opts), { method: 'POST', body: blob });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Slicer failed (${r.status})`);
+  return r.blob();
+}
+
+export async function slicePlate(plate, opts = {}) {
+  const r = await fetch('/api/slice?' + new URLSearchParams({ ...opts, plate: '1' }), { method: 'POST', body: JSON.stringify(plate) });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Slicer failed (${r.status})`);
+  return r.blob();
+}
+
 export async function sendFlashforge(gcode, name, cfg, { print = false, level = true, tools = [] } = {}) {
   const extra = { name, print: print ? '1' : '0', level: level ? '1' : '0' };
   // Multi-colour: map each used tool to the material-station slot with the same number.
