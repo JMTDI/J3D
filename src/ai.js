@@ -11,16 +11,17 @@ so the model is one printable solid; use 3-40 parts; sit the model on y=0 (botto
 size = full bounding size of the part (cylinder/cone/sphere: [diameter,height,diameter]; torus: [outer diameter, tube diameter*2, outer diameter]).`;
 
 export async function generate(prompt, cfg) {
-  if (cfg.url && cfg.key) return aiGenerate(prompt, cfg);
+  if (cfg.url) return aiGenerate(prompt, cfg);
   return { ...localGenerate(prompt), source: 'offline' };
 }
 
 async function aiGenerate(prompt, { url, key, model }) {
   const res = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+    signal: AbortSignal.timeout(300000),
     body: JSON.stringify({
-      model: model || 'gpt-4o-mini',
+      ...(model ? { model } : {}),
       temperature: 0.7,
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: prompt }],
     }),
@@ -32,6 +33,29 @@ async function aiGenerate(prompt, { url, key, model }) {
   const out = JSON.parse(json[0]);
   if (!Array.isArray(out.parts) || !out.parts.length) throw new Error('AI returned no parts');
   return { name: out.name || prompt.slice(0, 30), parts: out.parts.slice(0, 80), source: 'ai' };
+}
+
+export const LOCAL_SERVERS = [
+  ['Ollama', 'http://localhost:11434/v1'],
+  ['llama.cpp', 'http://localhost:8080/v1'],
+  ['LM Studio', 'http://localhost:1234/v1'],
+  ['vLLM', 'http://localhost:8000/v1'],
+];
+
+export async function listModels(url, key) {
+  const res = await fetch(url.replace(/\/$/, '') + '/models', {
+    headers: key ? { Authorization: `Bearer ${key}` } : {},
+    signal: AbortSignal.timeout(3000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return ((await res.json()).data || []).map(m => m.id);
+}
+
+export async function detectLocal() {
+  for (const [name, url] of LOCAL_SERVERS) {
+    try { return { name, url, models: await listModels(url) }; } catch { /* try next */ }
+  }
+  return null;
 }
 
 const P = (type, position, size, color, rotation = [0, 0, 0], extra = {}) =>

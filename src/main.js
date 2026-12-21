@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { generate } from './ai.js';
+import { detectLocal, generate, listModels } from './ai.js';
 import { bounds, download, sendToPrinter, toGLB, toOBJ, toSTL } from './print.js';
 
 const $ = id => document.getElementById(id);
@@ -225,6 +225,22 @@ renderer.domElement.addEventListener('pointerup', e => {
 $('settings').onclick = () => $('settings-dlg').showModal();
 $('settings-dlg').addEventListener('close', saveSettings);
 
+function fillModels(models) {
+  $('ai-model-list').innerHTML = models.map(m => `<option value="${m.replace(/"/g, '&quot;')}">`).join('');
+  if (models.length && !$('ai-model').value) $('ai-model').value = models[0];
+}
+$('ai-detect').onclick = async () => {
+  $('ai-msg').textContent = 'Scanning localhost…';
+  const f = await detectLocal();
+  if (!f) { $('ai-msg').textContent = 'No local server found on ports 11434, 8080, 1234, 8000 (or CORS is blocking it).'; return; }
+  $('ai-url').value = f.url; fillModels(f.models);
+  $('ai-msg').textContent = `Found ${f.name} with ${f.models.length} model(s).`;
+};
+$('ai-models').onclick = async () => {
+  try { const m = await listModels($('ai-url').value.trim(), $('ai-key').value.trim()); fillModels(m); $('ai-msg').textContent = `${m.length} model(s) available.`; }
+  catch (e) { $('ai-msg').textContent = 'Could not reach server: ' + e.message; }
+};
+
 // toast
 function toast(msg, ms = 3500) {
   let t = $('toast');
@@ -239,7 +255,7 @@ $('generate').onclick = async () => {
   if (!prompt) return toast('Describe what you want to make');
   const c = cfg();
   $('generate').disabled = true;
-  $('aistatus').textContent = c.aiKey ? 'Asking AI…' : 'Generating (offline mode)…';
+  $('aistatus').textContent = c.aiUrl ? 'Asking AI…' : 'Generating (offline mode)…';
   try {
     const out = await generate(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel });
     if ($('replace').checked) [...meshes].forEach(removeMesh);

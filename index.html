@@ -72,10 +72,21 @@
     <form method="dialog">
       <h2>Settings</h2>
       <h4>AI (any OpenAI-compatible endpoint)</h4>
-      <label>Base URL <input id="ai-url" placeholder="https://api.openai.com/v1" /></label>
-      <label>API key <input id="ai-key" type="password" placeholder="sk-..." /></label>
-      <label>Model <input id="ai-model" placeholder="gpt-4o-mini" /></label>
-      <p class="muted">Keys are stored only in this browser. Leave blank to use the built-in offline generator.</p>
+      <div class="grid">
+        <button type="button" id="ai-detect">🔍 Detect local AI</button>
+        <button type="button" id="ai-models">List models</button>
+      </div>
+      <label>Base URL <input id="ai-url" list="ai-urls" placeholder="http://localhost:11434/v1" /></label>
+      <datalist id="ai-urls">
+        <option value="http://localhost:11434/v1">Ollama</option>
+        <option value="http://localhost:8080/v1">llama.cpp</option>
+        <option value="http://localhost:1234/v1">LM Studio</option>
+        <option value="http://localhost:8000/v1">vLLM</option>
+      </datalist>
+      <label>API key (optional for local) <input id="ai-key" type="password" /></label>
+      <label>Model <input id="ai-model" list="ai-model-list" placeholder="(server default)" /></label>
+      <datalist id="ai-model-list"></datalist>
+      <p class="muted" id="ai-msg">Settings stay in this browser. Leave the URL blank to use the built-in offline generator. Ollama needs OLLAMA_ORIGINS=* for browser access.</p>
       <h4>Printer</h4>
       <label>Type
         <select id="pr-type">
