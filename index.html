@@ -3,24 +3,30 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>J3D — AI 3D Design &amp; Print</title>
+  <title>J3D — Design · Prepare · Print</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
-<body>
+<body data-ws="design">
   <header>
     <div class="logo">J<span>3D</span></div>
+    <nav id="tabs">
+      <button data-ws="design" class="active">◧ Design</button>
+      <button data-ws="prepare">▤ Prepare</button>
+      <button data-ws="device">◉ Device</button>
+    </nav>
     <div class="spacer"></div>
     <button id="undo" title="Undo (Ctrl+Z)">↶</button>
     <button id="redo" title="Redo (Ctrl+Y)">↷</button>
     <button id="save">Save</button>
     <button id="load">Load</button>
     <button id="settings">⚙ Settings</button>
-    <button id="print" class="primary">🖨 Print</button>
+    <button id="print" class="primary">Slice &amp; Print</button>
   </header>
 
   <aside id="left">
-    <section>
-      <h3>✨ AI Generate</h3>
+    <!-- ===== Design ===== -->
+    <section class="ws-design">
+      <h3>✨ Generate</h3>
       <div class="row2">
         <select id="model-pick" title="AI model"></select>
         <button id="model-refresh" title="Refresh models / detect local AI">⟳</button>
@@ -29,33 +35,79 @@
         <option value="parts">Parts (organic / quick shapes)</option>
         <option value="cad">CAD solid (FreeCAD, precise)</option>
       </select>
-      <textarea id="prompt" rows="3" placeholder="e.g. a toy robot with a cylindrical body, or a tall vase"></textarea>
+      <textarea id="prompt" rows="3" placeholder="e.g. a toy robot, or an enclosure 80x50x30 with 2mm walls"></textarea>
       <label class="row"><input type="checkbox" id="replace" /> Replace current scene</label>
       <button id="generate" class="primary wide">Generate model</button>
       <div id="aistatus" class="muted"></div>
     </section>
-    <section id="cad-section">
-      <h3>FreeCAD</h3>
-      <div class="grid">
-        <button id="cad-edit" disabled>CAD script</button>
-        <button id="cad-open">Open in FreeCAD</button>
-      </div>
+
+    <section class="ws-design" id="cad-section">
+      <h3>Model <span class="muted" id="cad-state"></span></h3>
+      <div class="toolbar" id="feature-bar"></div>
+      <ul id="tree" class="tree"></ul>
+      <div id="props"></div>
+      <button id="cad-open" class="wide">Open in FreeCAD</button>
       <div id="cad-status" class="muted"></div>
     </section>
-    <section>
-      <h3>Add shape</h3>
+
+    <section class="ws-design">
+      <h3>Add mesh shape</h3>
       <div class="grid" id="shapes"></div>
     </section>
-    <section>
+    <section class="ws-design">
       <h3>Objects</h3>
       <ul id="objects"></ul>
     </section>
+
+    <!-- ===== Prepare ===== -->
+    <section class="ws-prepare">
+      <h3>Printer</h3>
+      <div class="card"><b>Flashforge AD5X</b><br /><span class="muted">0.4 mm nozzle · 220 × 220 × 220 mm</span></div>
+    </section>
+    <section class="ws-prepare">
+      <h3>Filament</h3>
+      <select id="sl-filament" class="wide"></select>
+    </section>
+    <section class="ws-prepare">
+      <h3>Process</h3>
+      <label>Quality profile <select id="sl-process"></select></label>
+      <label>Walls <input id="pp-walls" type="number" min="1" max="10" value="2" /></label>
+      <label>Sparse infill <span class="muted" id="pp-infill-v">15%</span>
+        <input id="pp-infill" type="range" min="0" max="100" step="5" value="15" /></label>
+      <label>Infill pattern
+        <select id="pp-pattern">
+          <option>gyroid</option><option>grid</option><option>cubic</option><option>honeycomb</option>
+          <option>lightning</option><option>rectilinear</option><option>triangles</option>
+        </select></label>
+      <div class="grid2">
+        <label>Top layers <input id="pp-top" type="number" min="0" max="30" value="5" /></label>
+        <label>Bottom layers <input id="pp-bottom" type="number" min="0" max="30" value="3" /></label>
+      </div>
+      <label class="row"><input type="checkbox" id="pp-support" /> Supports</label>
+      <label>Adhesion
+        <select id="pp-brim"><option value="no_brim">None / skirt</option><option value="outer_only">Brim</option><option value="auto_brim">Auto brim</option></select></label>
+    </section>
+
+    <!-- ===== Device ===== -->
+    <section class="ws-device"><h3>Device</h3><div class="muted">Printer status appears in the main panel.</div></section>
   </aside>
 
-  <main id="viewport"></main>
+  <main id="viewport">
+    <div id="vp-bar" class="ws-prepare">
+      <button id="vp-model" class="active">Model</button>
+      <button id="vp-preview">Preview</button>
+      <span id="vp-stale" class="muted"></span>
+    </div>
+    <div id="layer-ctl" class="ws-prepare">
+      <span id="layer-top">–</span>
+      <input id="layer-slider" type="range" min="1" max="1" value="1" orient="vertical" />
+      <span>1</span>
+    </div>
+    <div id="device-panel" class="ws-device"></div>
+  </main>
 
   <aside id="right">
-    <section>
+    <section class="ws-design">
       <h3>Transform</h3>
       <div class="grid">
         <button data-mode="translate" class="mode active">Move</button>
@@ -70,30 +122,40 @@
       <button id="drop" class="wide">Drop to bed</button>
       <label class="row"><input type="checkbox" id="snap" /> Snap to grid</label>
     </section>
-    <section>
+    <section class="ws-design">
       <h3>Print info</h3>
       <div id="info" class="muted"></div>
     </section>
-    <section>
-      <h3>Printer</h3>
-      <button id="send-gcode" class="wide">Send sliced G-code…</button>
+    <section class="ws-design">
       <h3>Export</h3>
       <div class="grid">
         <button id="exp-stl">STL</button>
         <button id="exp-obj">OBJ</button>
         <button id="exp-glb">GLB</button>
       </div>
+      <button id="send-gcode" class="wide">Send sliced G-code…</button>
+    </section>
+
+    <section class="ws-prepare">
+      <h3>Plate</h3>
+      <button id="slice" class="primary wide">Slice plate</button>
+      <div id="slice-msg" class="muted"></div>
+    </section>
+    <section class="ws-prepare" id="stats-sec">
+      <h3>Estimate</h3>
+      <div id="stats" class="muted">Not sliced yet</div>
+    </section>
+    <section class="ws-prepare">
+      <h3>Output</h3>
+      <button id="prep-print" class="primary wide" disabled>Print plate</button>
+      <button id="prep-send" class="wide" disabled>Send to printer</button>
+      <button id="prep-export" class="wide" disabled>Export G-code</button>
+    </section>
+    <section class="ws-prepare">
+      <h3>Legend</h3>
+      <div id="legend"></div>
     </section>
   </aside>
-
-  <dialog id="cad-dlg" style="width:640px">
-    <form method="dialog">
-      <h2>CAD script (FreeCAD Part API)</h2>
-      <textarea id="cad-script" rows="18" spellcheck="false" style="width:100%;font-family:monospace"></textarea>
-      <div class="muted" id="cad-err"></div>
-      <menu><button type="button" id="cad-run" class="primary">Run &amp; replace model</button> <button value="close">Close</button></menu>
-    </form>
-  </dialog>
 
   <dialog id="settings-dlg">
     <form method="dialog">
@@ -126,16 +188,13 @@
       <label>Printer URL / IP <input id="pr-url" placeholder="http://octopi.local or 192.168.1.50" /></label>
       <label>API key / Check code <input id="pr-key" type="password" /></label>
       <label id="pr-serial-row">Serial number (Flashforge) <input id="pr-serial" placeholder="SNADVA5M…" /></label>
-      <h4>Slicer (OrcaSlicer)</h4>
-      <label>Print profile <select id="sl-process"></select></label>
-      <label>Filament <select id="sl-filament"></select></label>
-      <div class="grid"><button type="button" id="pr-test">Test printer</button></div>
-      <p class="muted" id="pr-msg">Print slices with your installed OrcaSlicer using its AD5X 0.4 nozzle profiles. Flashforge: enable LAN mode on the printer; the check code is shown in its network settings. AD5X build volume is 220×220×220 mm.</p>
       <div class="grid">
         <label>Bed X (mm) <input id="bed-x" type="number" value="220" /></label>
         <label>Bed Y (mm) <input id="bed-y" type="number" value="220" /></label>
-        <label>Height (mm) <input id="bed-z" type="number" value="250" /></label>
+        <label>Height (mm) <input id="bed-z" type="number" value="220" /></label>
       </div>
+      <div class="grid"><button type="button" id="pr-test">Test printer</button></div>
+      <p class="muted" id="pr-msg">Flashforge: enable LAN mode on the printer; the check code is shown in its network settings. Slicing uses your installed OrcaSlicer.</p>
       <menu><button value="ok" class="primary">Done</button></menu>
     </form>
   </dialog>
