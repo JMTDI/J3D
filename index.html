@@ -105,8 +105,11 @@
       <label>Printer URL / IP <input id="pr-url" placeholder="http://octopi.local or 192.168.1.50" /></label>
       <label>API key / Check code <input id="pr-key" type="password" /></label>
       <label id="pr-serial-row">Serial number (Flashforge) <input id="pr-serial" placeholder="SNADVA5M…" /></label>
+      <h4>Slicer (OrcaSlicer)</h4>
+      <label>Print profile <select id="sl-process"></select></label>
+      <label>Filament <select id="sl-filament"></select></label>
       <div class="grid"><button type="button" id="pr-test">Test printer</button></div>
-      <p class="muted" id="pr-msg">Flashforge: enable LAN mode on the printer; the check code is shown in its network settings. AD5X build volume is 220×220×220 mm.</p>
+      <p class="muted" id="pr-msg">Print slices with your installed OrcaSlicer using its AD5X 0.4 nozzle profiles. Flashforge: enable LAN mode on the printer; the check code is shown in its network settings. AD5X build volume is 220×220×220 mm.</p>
       <div class="grid">
         <label>Bed X (mm) <input id="bed-x" type="number" value="220" /></label>
         <label>Bed Y (mm) <input id="bed-y" type="number" value="220" /></label>

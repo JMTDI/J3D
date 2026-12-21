@@ -12,8 +12,9 @@ export function download(data, filename, type = 'application/octet-stream') {
 }
 
 // Clone meshes into a plain group (no gizmo/helpers) for export.
-function exportGroup(meshes) {
+function exportGroup(meshes, zUp = false) {
   const g = new THREE.Group();
+  if (zUp) g.rotation.x = Math.PI / 2; // editor is Y-up, slicers expect Z-up
   for (const m of meshes) {
     m.updateWorldMatrix(true, false);
     const c = new THREE.Mesh(m.geometry, m.material);
@@ -27,9 +28,9 @@ function exportGroup(meshes) {
 export const bounds = meshes => new THREE.Box3().setFromObject(exportGroup(meshes));
 
 export function toSTL(meshes) {
-  return new STLExporter().parse(exportGroup(meshes), { binary: true });
+  return new STLExporter().parse(exportGroup(meshes, true), { binary: true });
 }
-export const toOBJ = meshes => new OBJExporter().parse(exportGroup(meshes));
+export const toOBJ = meshes => new OBJExporter().parse(exportGroup(meshes, true));
 export const toGLB = meshes =>
   new Promise((res, err) => new GLTFExporter().parse(exportGroup(meshes), res, err, { binary: true }));
 
@@ -44,10 +45,11 @@ export async function flashforgeDetail(cfg) {
   return r.detail;
 }
 
-export const slicerAvailable = async () => (await (await fetch('/api/slicer')).json()).available;
+export const slicerInfo = async () => (await fetch('/api/slicer')).json();
+export const slicerAvailable = async () => (await slicerInfo()).available;
 
-export async function sliceStl(blob) {
-  const r = await fetch('/api/slice', { method: 'POST', body: blob });
+export async function sliceStl(blob, opts = {}) {
+  const r = await fetch('/api/slice?' + new URLSearchParams(opts), { method: 'POST', body: blob });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Slicer failed (${r.status})`);
   return r.blob();
 }

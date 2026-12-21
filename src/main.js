@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { detectLocal, generate, listModels } from './ai.js';
-import { bounds, download, flashforgeDetail, sendFlashforge, sendToPrinter, slicerAvailable, sliceStl, toGLB, toOBJ, toSTL } from './print.js';
+import { bounds, download, flashforgeDetail, sendFlashforge, sendToPrinter, slicerAvailable, slicerInfo, sliceStl, toGLB, toOBJ, toSTL } from './print.js';
 
 const $ = id => document.getElementById(id);
 const OFFLINE = '__offline__';
@@ -14,7 +14,7 @@ const cfg = () => ({
 });
 for (const [k, v] of Object.entries(store)) if ($(k)) $(k).value = v;
 function saveSettings() {
-  const ids = ['ai-url', 'ai-key', 'ai-model', 'pr-type', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
+  const ids = ['sl-process', 'sl-filament', 'ai-url', 'ai-key', 'ai-model', 'pr-type', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
   localStorage.setItem('j3d-settings', JSON.stringify(Object.fromEntries(ids.map(i => [i, $(i).value]))));
   rebuildBed();
   updateInfo();
@@ -223,6 +223,20 @@ renderer.domElement.addEventListener('pointerup', e => {
 });
 
 // settings
+async function loadSlicerProfiles() {
+  try {
+    const info = await slicerInfo();
+    for (const [id, list] of [['sl-process', info.processes], ['sl-filament', info.filaments]]) {
+      const keep = store[id] || $(id).value;
+      $(id).innerHTML = '';
+      list.forEach(n => $(id).add(new Option(n, n)));
+      if (list.includes(keep)) $(id).value = keep;
+      else if (id === 'sl-process') $(id).value = list.find(n => n.startsWith('0.20mm Standard')) || list[0] || '';
+      else $(id).value = list.find(n => n === 'Flashforge PLA Basic @FF AD5X') || list[0] || '';
+    }
+  } catch { /* no bridge (static build) */ }
+}
+loadSlicerProfiles();
 $('pr-type').onchange = () => {
   if ($('pr-type').value === 'flashforge') { $('bed-x').value = $('bed-y').value = $('bed-z').value = 220; }
 };
@@ -346,11 +360,11 @@ $('print').onclick = async () => {
   if (c.type === 'flashforge') {
     if (!(await slicerAvailable().catch(() => false))) {
       download(blob, 'model.stl');
-      return toast('STL downloaded. Slice it (Orca-Flashforge/FlashPrint), then use "Send sliced G-code". Or set J3D_SLICER_CMD to slice here.', 9000);
+      return toast('STL downloaded. Slice it (Orca-Flashforge/FlashPrint), then use "Send sliced G-code". Or install OrcaSlicer to slice here.', 9000);
     }
     try {
       toast('Slicing…', 60000);
-      const gcode = await sliceStl(blob);
+      const gcode = await sliceStl(blob, { process: $('sl-process').value, filament: $('sl-filament').value });
       await sendFlashforge(gcode, 'j3d-model.gcode', c, { print: confirm('Uploaded. Start printing now?') });
       toast('Sent to Flashforge ✓');
     } catch (e) { toast('Print error: ' + e.message, 8000); }
