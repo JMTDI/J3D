@@ -1,11 +1,10 @@
 import { freecadPath, openInFreecad, removeDir, runScript } from './server/freecad.js';
 import { read3mf } from './server/threemf.js';
-import { LAST_3MF, SCHEMA, allSettings, listProfiles, orcaConfig, plateTo3mf, slice } from './server/orca.js';
-import { importProfiles, removeUser } from './server/profiles.js';
+import { plateTo3mf } from './server/orca.js';
+import * as orcagui from './server/orcagui.js';
 import * as library from './server/library.js';
 import { provider, search } from './server/search.js';
 import { join } from 'node:path';
-import { readFile as readLast } from 'node:fs/promises';
 
 // Dev/preview-server bridge: browsers can't talk to Flashforge's HTTP API (no CORS), run a slicer or run
 // FreeCAD, so these endpoints do it server-side. Only this machine may call them.
@@ -61,36 +60,19 @@ function bridge() {
         return json(res, 200, { ok: true });
       }
 
-      if (url.pathname === '/api/slicer') {
-        const { profiles } = orcaConfig();
-        if (!profiles) return json(res, 200, { available: !!process.env.J3D_SLICER_CMD, processes: [], filaments: [] });
-        const [p, f] = [await listProfiles(profiles, 'process'), await listProfiles(profiles, 'filament')];
-        return json(res, 200, { available: true, processes: [...p.system, ...p.user], filaments: [...f.system, ...f.user], userProcesses: p.user, userFilaments: f.user });
+      if (url.pathname === '/api/orca/status') return json(res, 200, await orcagui.status());
+      if (url.pathname === '/api/orca/start' && req.method === 'POST') return json(res, 200, await orcagui.start());
+      if (url.pathname === '/api/orca/stop' && req.method === 'POST') return json(res, 200, await orcagui.stop());
+      if (url.pathname === '/api/orca/open' && req.method === 'POST') return json(res, 200, await orcagui.openPlate(plateTo3mf(JSON.parse((await body(req)).toString()), { onBed: true })));
+      if (url.pathname === '/api/orca/exports') return json(res, 200, await orcagui.exported());
+      if (url.pathname === '/api/orca/export') {
+        res.setHeader('Content-Type', 'application/octet-stream');
+        return res.end(await orcagui.readExport(url.searchParams.get('path') || '', url.searchParams.get('gcode') === '1'));
       }
-      if (url.pathname === '/api/profiles/import' && req.method === 'POST') return json(res, 200, await importProfiles(await body(req)));
-      if (url.pathname === '/api/profiles/remove' && req.method === 'POST') {
-        await removeUser(url.searchParams.get('kind'), url.searchParams.get('name') || '');
-        return json(res, 200, { ok: true });
-      }
-
-      if (url.pathname === '/api/slicer/schema') return json(res, 200, SCHEMA);
-      if (url.pathname === '/api/slicer/settings') return json(res, 200, await allSettings(url.searchParams));
       if (url.pathname === '/api/read3mf' && req.method === 'POST') return json(res, 200, read3mf(await body(req)));
       if (url.pathname === '/api/plate3mf' && req.method === 'POST') {
         res.setHeader('Content-Type', 'model/3mf');
         return res.end(plateTo3mf(JSON.parse((await body(req)).toString())));
-      }
-      if (url.pathname === '/api/slice/last3mf') {
-        const f = await readLast(LAST_3MF).catch(() => null);
-        if (!f) return json(res, 404, { error: 'no sliced 3MF available; slice again' });
-        res.setHeader('Content-Type', 'model/3mf');
-        return res.end(f);
-      }
-      if (url.pathname === '/api/slice' && req.method === 'POST') {
-        const raw = await body(req);
-        const g = await slice(url.searchParams.get('plate') ? JSON.parse(raw.toString()) : raw, url.searchParams);
-        res.setHeader('Content-Type', 'text/plain');
-        return res.end(g);
       }
 
       if (url.pathname.startsWith('/api/flashforge/')) {
