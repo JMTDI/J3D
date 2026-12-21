@@ -3,12 +3,12 @@ import * as THREE from 'three';
 import * as slicefix from './slicefix.js';
 import { autoName, download, sendFlashforge, sendToPrinter, slicePlate, slicerInfo, sliceStl, toSTL } from './print.js';
 import * as orca from './orca.js';
-import { init as initAllSettings } from './settings.js';
+import * as cfg from './slicecfg.js';
+import * as cfgedit from './cfgedit.js';
 import { TYPE_COLORS, gcodeStats, parseGcode } from './gcode.js';
 
 const $ = id => document.getElementById(id);
 let sliceSlots = [1], ctx, gcode = null, name = 'j3d-model.gcode', preview = null, layerEnd = [], layerZ = [], used = new Set();
-const PP = ['pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-brim', 'pp-layer', 'pp-speed', 'pp-seam', 'pp-ironing', 'pp-fuzzy', 'pp-supporttype', 'pp-raft', 'pp-nozzle', 'pp-bed', 'pp-extra', 'pp-fextra'];
 
 export const hasSlice = () => !!gcode;
 
@@ -53,6 +53,7 @@ function importProfilesDialog() {
     $('slice-msg').textContent = added.length ? `Imported ${added.length} profile${added.length === 1 ? '' : 's'}: ${added.map(a => a.name).join(', ')}.` : 'Nothing imported.';
     if (skipped.length) $('slice-msg').textContent += ' Skipped: ' + skipped.join('; ');
     saveAfterPick();
+    await reloadCfg();
   };
   inp.click();
 }
@@ -98,15 +99,20 @@ function filamentNames() {
   return Array.from({ length: top }, (_, i) => slotSel(i + 1).value || $('sl-filament').value).join('|');
 }
 
-function params() {
-  return {
-    process: $('sl-process').value, filament: $('sl-filament').value, filaments: filamentNames(),
-    infill: $('pp-infill').value, walls: $('pp-walls').value, top: $('pp-top').value, bottom: $('pp-bottom').value,
-    pattern: $('pp-pattern').value, support: $('pp-support').checked ? 1 : 0, brim: $('pp-brim').value,
-    layer: $('pp-layer').value, speed: $('pp-speed').value, seam: $('pp-seam').value, ironing: $('pp-ironing').value, fuzzy: $('pp-fuzzy').value,
-    supporttype: $('pp-supporttype').value, raft: $('pp-raft').value, spiral: $('pp-spiral').checked ? 1 : 0,
-    nozzle: $('pp-nozzle').value, bed: $('pp-bed').value, extra: $('pp-extra').value, fextra: $('pp-fextra').value,
-  };
+const params = () => ({
+  process: $('sl-process').value, filament: $('sl-filament').value, filaments: filamentNames(),
+  extra: cfg.text('process'), fextra: cfg.text('filament'), mextra: cfg.text('machine'),
+});
+
+// Profile values are the base of every settings control; reload them whenever a profile changes.
+async function reloadCfg() {
+  try { await cfg.load($('sl-process').value, $('sl-filament').value); cfgedit.renderQuick(); }
+  catch (e) { $('quick').textContent = 'Could not read the profile: ' + e.message; }
+}
+function profileChanged(kind) {
+  const n = cfg.clearKind(kind);
+  if (n) ctx.toast(`Profile changed — ${n} edited ${kind} setting${n === 1 ? '' : 's'} reset`, 4000);
+  return reloadCfg();
 }
 
 export async function slice() {
@@ -267,21 +273,20 @@ export async function init(c) {
   $('vp-model').onclick = () => showPreview(false);
   $('vp-preview').onclick = () => (gcode ? showPreview(true) : ctx.toast('Slice the plate first'));
   $('layer-slider').oninput = e => setLayer(+e.target.value);
-  $('pp-infill').oninput = () => { $('pp-infill-v').textContent = $('pp-infill').value + '%'; };
-  $('pp-infill-v').textContent = $('pp-infill').value + '%';
   $('slice').onclick = slice;
   $('imp-profiles').onclick = importProfilesDialog;
   for (const kind of ['process', 'filament']) {
     const sel = $(kind === 'process' ? 'sl-process' : 'sl-filament');
-    sel.addEventListener('change', () => refreshProfiles().catch(() => {}));
+    sel.addEventListener('change', () => { refreshProfiles().catch(() => {}); profileChanged(kind); });
     $('rm-' + kind).onclick = async () => {
       if (!confirm(`Remove imported profile "${sel.value}"?`)) return;
       await fetch(`/api/profiles/remove?kind=${kind}&name=${encodeURIComponent(sel.value)}`, { method: 'POST' });
       await refreshProfiles();
+      await profileChanged(kind);
     };
   }
   $('arrange').onclick = arrange;
-  initAllSettings();
+  cfgedit.init();
   $('prep-print').onclick = () => confirm('Start printing on your printer now?') && deliver(true);
   $('prep-send').onclick = () => deliver(false);
   $('prep-export').onclick = () => download(new Blob([gcode]), name, 'text/plain');
@@ -313,8 +318,10 @@ export async function init(c) {
     }
     $('rm-process').hidden = !info.userProcesses.includes($('sl-process').value);
     $('rm-filament').hidden = !info.userFilaments.includes($('sl-filament').value);
-    for (const id of PP) if (saved[id] !== undefined) $(id).value = saved[id];
-    for (const id of ['pp-support', 'pp-spiral']) if (saved[id]) $(id).checked = saved[id] === 'true';
-    $('pp-infill-v').textContent = $('pp-infill').value + '%';
+    const more = $('slots-more'), multi = orca.usedSlots().length > 1;
+    more.hidden = !multi;
+    $('slots-toggle').textContent = multi ? '− Hide extra filaments' : '+ More filaments (multi-colour)';
+    $('slots-toggle').onclick = () => { more.hidden = !more.hidden; $('slots-toggle').textContent = more.hidden ? '+ More filaments (multi-colour)' : '− Hide extra filaments'; };
+    await reloadCfg();
   } catch { $('slice-msg').textContent = 'Slicer bridge unavailable'; }
 }

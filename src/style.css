@@ -116,7 +116,7 @@ li.sel { background: var(--accent-soft); }
 .seg button.active { background: var(--accent); color: #fff; }
 .slot { display: flex; gap: 4px; margin: 4px 0; align-items: center; } .slot select { flex: 1; min-width: 0; } .slot input[type=color] { flex: none; }
 aside input, aside select, aside textarea { min-width: 0; max-width: 100%; }
-#ob-settings, #pp-extra, #pp-fextra { font: 11px/1.45 ui-monospace, monospace; }
+#ob-settings { font: 11px/1.45 ui-monospace, monospace; }
 
 /* viewport: docked toolbar on top, prompt bar on the bottom */
 #viewport { position: relative; overflow: hidden; }
@@ -201,12 +201,6 @@ menu { padding: 0; margin: 14px 0 0; text-align: right; }
 .dlg-head { display: flex; gap: 10px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .dlg-head input[type=search] { flex: 1; }
 .dlg-head .spacer { flex: 1; }
-#as-list { flex: 1; overflow: auto; padding: 6px 12px; }
-.as-row { display: grid; grid-template-columns: 1fr 260px 32px; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 4px; }
-.as-row:hover { background: var(--panel2); }
-.as-row.mod { border-left: 3px solid var(--accent); background: var(--accent-soft); }
-.as-row b { display: block; text-transform: capitalize; font-weight: 600; }
-.as-row small { color: var(--muted); font-family: monospace; }
 #as-foot { padding: 8px 16px; border-top: 1px solid var(--line); }
 #dr-sheet { padding: 10px; background: #ddd; overflow: auto; max-height: 75vh; }
 #dr-sheet svg { width: 100%; height: auto; box-shadow: 0 2px 10px rgba(0,0,0,.3); }
@@ -303,3 +297,67 @@ canvas { touch-action: none; }
 #slice-err { margin: 8px 0; padding: 8px; border: 1px solid #e5534b; border-radius: 3px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 #slice-err[hidden] { display: none; }
 #slice-err .err-text { color: #e5534b; word-break: break-word; }
+
+/* Prepare sidebar: stacked cards */
+.side-stack { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+.pcard { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+.pcard > header { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.pcard h3 { margin: 0; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; flex: 1; }
+.pcard > header .muted { font-size: 11px; }
+button.sm { padding: 1px 8px; font-size: 11px; }
+.pc-main { display: flex; flex-direction: column; }
+.pcard .slot { margin: 0 0 6px; }
+.pcard .wide { margin-top: 8px; }
+#quick { display: flex; flex-direction: column; }
+
+/* settings rows (quick panel + editor) */
+.cfg-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 44%) 22px; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 4px; border-left: 3px solid transparent; }
+.cfg-row[hidden] { display: none; }
+.cfg-row:hover { background: rgba(255,255,255,.03); }
+.cfg-row.mod { border-left-color: var(--accent); background: var(--accent-soft); }
+.cfg-name { min-width: 0; display: flex; flex-direction: column; }
+.cfg-label { font-weight: 500; }
+.cfg-tip { color: var(--muted); font-size: 11px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cfg-key { color: var(--line2); font-size: 10px; }
+.cfg-ctl { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cfg-ctl input[type=text], .cfg-ctl select, .cfg-ctl textarea { flex: 1; min-width: 0; width: 100%; }
+.cfg-ctl input[type=range] { flex: 1; min-width: 0; padding: 0; }
+.cfg-ctl input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
+.cfg-ctl .unit { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.cfg-ctl .val { min-width: 34px; text-align: right; }
+.cfg-ctl .bad { border-color: var(--danger); }
+.cfg-ctl textarea.mono, .mono { font: 11px/1.45 ui-monospace, monospace; }
+.cfg-reset { visibility: hidden; color: var(--muted); }
+.cfg-row.compact { grid-template-columns: minmax(0, 1fr) minmax(90px, 52%) 20px; padding: 3px 2px; }
+.cfg-row.compact .cfg-label { font-weight: 400; color: var(--muted); }
+.cfg-row.compact .cfg-ctl textarea { display: none; }
+
+/* settings editor */
+.oe { width: min(1240px, 97vw); height: 92vh; padding: 0; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel); color: var(--text); flex-direction: column; }
+.oe[open] { display: flex; }
+.oe::backdrop { background: rgba(0,0,0,.55); }
+.oe-head { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.oe-head .spacer { flex: 1; }
+.oe-head input[type=search] { width: 240px; }
+.oe-tabs button { padding: 5px 16px; position: relative; }
+.oe-tabs button[data-n]:not([data-n=""])::after { content: attr(data-n); margin-left: 6px; background: var(--accent); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 10px; }
+.oe-main { flex: 1; display: grid; grid-template-columns: 190px minmax(0, 1fr); min-height: 0; }
+#oe-nav { border-right: 1px solid var(--line); overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 2px; background: var(--bg); }
+#oe-nav.dim { opacity: .35; pointer-events: none; }
+.oe-page { justify-content: flex-start; border: 0; background: transparent; padding: 7px 10px; text-align: left; }
+.oe-page.active { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.oe-n { margin-left: auto; font-style: normal; background: var(--accent); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 10px; }
+#oe-body { overflow: auto; padding: 14px 20px 40px; }
+.oe-title { margin: 0 0 10px; font-size: 16px; }
+.oe-group { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px 6px; margin-bottom: 14px; }
+.oe-group h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.oe-crumb { color: var(--line2); }
+.oe-group .cfg-row { grid-template-columns: minmax(0, 1fr) minmax(220px, 40%) 24px; }
+@media (max-width: 760px) {
+  .oe-main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  #oe-nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .oe-page { white-space: nowrap; }
+  .oe-group .cfg-row { grid-template-columns: 1fr; }
+  .oe-head input[type=search] { width: 100%; order: 9; }
+}
+.pcard > header { grid-column: auto; background: none; border: 0; padding: 0; height: auto; }

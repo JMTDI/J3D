@@ -6,6 +6,10 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { listUser, userDir } from './profiles.js';
 
+export const SCHEMA = JSON.parse(await readFile(new URL('./orca-schema.json', import.meta.url), 'utf8'));
+const KIND_OF = {};
+for (const [kind, pages] of Object.entries(SCHEMA.tabs)) for (const p of pages) for (const g of p.groups) for (const k of g.keys) KIND_OF[k] ??= kind;
+
 // OrcaSlicer (flatpak or native) with the Flashforge AD5X profiles from Orca-Flashforge / OrcaSlicer.
 // Override with J3D_ORCA ("cmd args") and J3D_ORCA_PROFILES (the .../system/Flashforge folder).
 // The flatpak can only read under $HOME, so work files live in ~/.cache/j3d.
@@ -53,7 +57,7 @@ async function loadChain(dirs, name, depth = 0, optional = false) {
 }
 
 const PATTERNS = ['gyroid', 'grid', 'cubic', 'honeycomb', 'lightning', 'rectilinear', 'triangles', 'zig-zag'];
-const int = (v, lo, hi) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= lo && n <= hi ? String(n) : null; };
+const int = (v, lo, hi) => { if (v === null || v === undefined || v === '') return null; const n = Math.round(Number(v)); return Number.isFinite(n) && n >= lo && n <= hi ? String(n) : null; };
 
 const ENUMS = {
   seam: ['seam_position', ['nearest', 'aligned', 'back', 'random']],
@@ -62,14 +66,16 @@ const ENUMS = {
   supporttype: ['support_type', ['normal(auto)', 'tree(auto)', 'normal(manual)', 'tree(manual)']],
 };
 const num = (v, lo, hi) => { const n = Number(v); return v !== null && v !== '' && Number.isFinite(n) && n >= lo && n <= hi ? String(n) : null; };
-const BLOCKED = /^(inherits|name|from|version|instantiation)$|gcode/;
+const BLOCKED = /^(inherits|name|from|version|instantiation)$/;
+// G-code and notes keep their line breaks as a literal \n in one "key = value" line
+const unescape = (k, v) => (/gcode|notes$/.test(k) ? v.replace(/\\n/g, '\n') : v);
 
 // "key = value" lines for any Orca setting; keys are restricted to plain setting names and G-code templates are refused.
 function parseExtra(text) {
   const o = {};
   for (const line of String(text || '').split('\n')) {
-    const m = /^\s*([a-z][a-z0-9_]*)\s*[=:]\s*(.{0,200}?)\s*$/.exec(line);
-    if (m && !BLOCKED.test(m[1])) o[m[1]] = m[2];
+    const m = /^\s*([a-z][a-z0-9_]*)\s*[=:]\s*(.{0,20000}?)\s*$/.exec(line);
+    if (m && !BLOCKED.test(m[1])) o[m[1]] = unescape(m[1], m[2]);
   }
   return o;
 }
@@ -91,6 +97,8 @@ export function overridesFrom(q) {
   for (const [k, [key, vals]] of Object.entries(ENUMS)) if (vals.includes(q.get(k))) set(key, q.get(k));
   return { ...parseExtra(q.get('extra')), ...o };
 }
+
+export const machineOverridesFrom = q => parseExtra(q.get('mextra'));
 
 export function filamentOverridesFrom(q) {
   const o = {};
@@ -131,9 +139,12 @@ export async function allSettings(q) {
       const m = /^; ([a-z][a-z0-9_]*) = (.*)$/.exec(l);
       if (m && !BLOCKED.test(m[1])) all[m[1]] = m[2];
     }
-    const process = {}, filament = {};
-    for (const [k, v] of Object.entries(all)) (FILAMENT_KEY.test(k) ? filament : MACHINE_KEY.test(k) ? {} : process)[k] = v;
-    settingsCache.set(key, { process, filament });
+    const process = {}, filament = {}, machine = {};
+    for (const [k, v] of Object.entries(all)) {
+      const kind = KIND_OF[k] || (FILAMENT_KEY.test(k) ? 'filament' : MACHINE_KEY.test(k) ? 'machine' : 'process');
+      ({ process, filament, machine })[kind][k] = v;
+    }
+    settingsCache.set(key, { process, filament, machine });
   }
   return settingsCache.get(key);
 }
@@ -165,8 +176,12 @@ export async function slice(input, q) {
       await writeFile(f, JSON.stringify(fil));
       filFiles.push(f);
     }
+    const mach = await loadChain(await chainDirs(profiles, 'machine'), 'Flashforge AD5X 0.4 nozzle');
+    Object.assign(mach, typed(mach, machineOverridesFrom(q)), { inherits: '', name: 'j3d machine', from: 'User' });
+    delete mach.instantiation;
+    await writeFile(join(dir, 'machine.json'), JSON.stringify(mach));
     const args = [...cmd, '--slice', '0', '--outputdir', dir, '--export-3mf', 'plate.gcode.3mf',
-      '--load-settings', [join(profiles, 'machine', 'Flashforge AD5X 0.4 nozzle.json'), join(dir, 'process.json')].join(';'),
+      '--load-settings', [join(dir, 'machine.json'), join(dir, 'process.json')].join(';'),
       '--load-filaments', filFiles.join(';'), modelFile];
     await new Promise((ok, no) => execFile(args[0], args.slice(1), { timeout: 600000 }, (e, so, se) => (e ? no(new Error((se || so || e.message).slice(-400))) : ok())));
     // the same package Orca-Flashforge sends to the printer (G-code + thumbnails + metadata)

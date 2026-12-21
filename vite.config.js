@@ -1,6 +1,6 @@
 import { freecadPath, openInFreecad, removeDir, runScript } from './server/freecad.js';
 import { read3mf } from './server/threemf.js';
-import { LAST_3MF, allSettings, listProfiles, orcaConfig, plateTo3mf, slice } from './server/orca.js';
+import { LAST_3MF, SCHEMA, allSettings, listProfiles, orcaConfig, plateTo3mf, slice } from './server/orca.js';
 import { importProfiles, removeUser } from './server/profiles.js';
 import * as library from './server/library.js';
 import { provider, search } from './server/search.js';
@@ -73,6 +73,7 @@ function bridge() {
         return json(res, 200, { ok: true });
       }
 
+      if (url.pathname === '/api/slicer/schema') return json(res, 200, SCHEMA);
       if (url.pathname === '/api/slicer/settings') return json(res, 200, await allSettings(url.searchParams));
       if (url.pathname === '/api/read3mf' && req.method === 'POST') return json(res, 200, read3mf(await body(req)));
       if (url.pathname === '/api/plate3mf' && req.method === 'POST') {

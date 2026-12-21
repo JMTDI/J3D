@@ -82,65 +82,28 @@
       <div id="cad-status" class="muted"></div>
       </div>
     </div></details>
-    <details class="ws-prepare" open><summary><span>Printer &amp; filament</span></summary><div class="body">
-      <div class="card"><b>Flashforge AD5X</b><br /><span class="muted" id="printer-line">0.4 mm nozzle</span></div>
-      <div class="slot"><input type="color" id="slot-c1" title="Colour of filament 1" /><select id="sl-filament"></select><button id="rm-filament" class="icon" hidden title="Remove this imported profile">×</button></div>
-      <div id="slots-more"></div>
-      <div class="muted hint">Assign objects to filament slots in Design → Slicer settings. Slots 2–4 enable multi-colour.</div>
-    </div></details>
-    <details class="ws-prepare" open><summary><span>Quality</span></summary><div class="body">
-      <label>Profile <span class="slot"><select id="sl-process"></select><button id="rm-process" class="icon" hidden title="Remove this imported profile">×</button></span></label>
-      <button id="imp-profiles" class="wide">Import filament / print profiles…</button>
-      <div class="muted hint">OrcaSlicer: export a preset as JSON, or a bundle (.orca_filament). Imported profiles show up in the lists.</div>
-      <div class="two">
-        <label>Layer height <input id="pp-layer" type="number" step="0.02" min="0.04" max="0.6" placeholder="profile" /></label>
-        <label>Wall speed <input id="pp-speed" type="number" min="5" max="600" placeholder="profile" /></label>
-      </div>
-      <label>Seam
-        <select id="pp-seam"><option value="">profile</option><option>nearest</option><option>aligned</option><option>back</option><option>random</option></select></label>
-      <label>Ironing
-        <select id="pp-ironing"><option value="">profile</option><option value="no ironing">off</option><option value="top">top surfaces</option><option value="topmost">topmost</option><option value="solid">all solid</option></select></label>
-      <label>Fuzzy skin
-        <select id="pp-fuzzy"><option value="">profile</option><option value="none">off</option><option value="external">outer walls</option><option value="all">all walls</option></select></label>
-    </div></details>
-    <details class="ws-prepare" open><summary><span>Strength</span></summary><div class="body">
-      <label>Walls <input id="pp-walls" type="number" min="1" max="10" value="2" /></label>
-      <label>Sparse infill <b class="val" id="pp-infill-v">15%</b>
-        <input id="pp-infill" type="range" min="0" max="100" step="5" value="15" /></label>
-      <label>Infill pattern
-        <select id="pp-pattern">
-          <option>gyroid</option><option>grid</option><option>cubic</option><option>honeycomb</option>
-          <option>lightning</option><option>rectilinear</option><option>triangles</option>
-        </select></label>
-      <div class="two">
-        <label>Top layers <input id="pp-top" type="number" min="0" max="30" value="5" /></label>
-        <label>Bottom layers <input id="pp-bottom" type="number" min="0" max="30" value="3" /></label>
-      </div>
-    </div></details>
-    <details class="ws-prepare"><summary><span>Support &amp; adhesion</span></summary><div class="body">
-      <label class="switch"><input type="checkbox" id="pp-support" /><span>Generate supports</span></label>
-      <label>Support type
-        <select id="pp-supporttype"><option value="">profile</option><option>normal(auto)</option><option>tree(auto)</option><option>normal(manual)</option><option>tree(manual)</option></select></label>
-      <label>Adhesion
-        <select id="pp-brim"><option value="no_brim">None / skirt</option><option value="outer_only">Brim</option><option value="auto_brim">Auto brim</option></select></label>
-      <div class="two">
-        <label>Raft layers <input id="pp-raft" type="number" min="0" max="10" placeholder="0" /></label>
-        <label class="switch"><input type="checkbox" id="pp-spiral" /><span>Spiral vase</span></label>
-      </div>
-    </div></details>
-    <details class="ws-prepare"><summary><span>Temperatures</span></summary><div class="body">
-      <div class="two">
-        <label>Nozzle °C <input id="pp-nozzle" type="number" min="150" max="350" placeholder="filament" /></label>
-        <label>Bed °C <input id="pp-bed" type="number" min="0" max="120" placeholder="filament" /></label>
-      </div>
-    </div></details>
-    <details class="ws-prepare"><summary><span>Advanced</span></summary><div class="body">
-      <button id="all-settings" class="wide">Browse all settings…</button>
-      <label>Process overrides <span class="muted">key = value per line</span>
-        <textarea id="pp-extra" rows="4" spellcheck="false" placeholder="wall_generator = arachne&#10;detect_thin_wall = 1"></textarea></label>
-      <label>Filament overrides <span class="muted">key = value</span>
-        <textarea id="pp-fextra" rows="3" spellcheck="false" placeholder="filament_flow_ratio = 0.98"></textarea></label>
-    </div></details>
+    <div class="ws-prepare side-stack">
+    <section class="pcard">
+      <header><h3>Printer</h3><button id="open-printer-settings" class="icon sm" title="Printer settings (machine, G-code, motion)">⚙</button></header>
+      <div class="pc-main"><b>Flashforge AD5X</b><span class="muted" id="printer-line">0.4 mm nozzle</span></div>
+    </section>
+    <section class="pcard">
+      <header><h3>Filament</h3><button id="open-fil-settings" class="icon sm" title="Filament settings (temperatures, cooling, flow)">⚙</button></header>
+      <div class="slot"><input type="color" id="slot-c1" title="Colour of filament 1" /><select id="sl-filament"></select><button id="rm-filament" class="icon sm" hidden title="Remove this imported profile">×</button></div>
+      <div id="slots-more" hidden></div>
+      <button id="slots-toggle" class="ghost sm wide" title="Slots 2–4 enable multi-colour printing; assign objects in Design → Slicer settings">+ More filaments (multi-colour)</button>
+    </section>
+    <section class="pcard">
+      <header><h3>Process</h3><button id="open-process-settings" class="icon sm" title="Process settings (quality, strength, speed, support…)">⚙</button></header>
+      <div class="slot"><select id="sl-process"></select><button id="rm-process" class="icon sm" hidden title="Remove this imported profile">×</button></div>
+      <button id="imp-profiles" class="wide ghost">Import profiles (Orca JSON / bundle)…</button>
+    </section>
+    <section class="pcard">
+      <header><h3>Quick settings</h3><span id="quick-mod" class="muted"></span><button id="quick-reset" class="ghost sm" hidden>Reset</button></header>
+      <div id="quick"></div>
+      <button id="open-all" class="wide">All settings…</button>
+    </section>
+    </div>
     <section class="ws-device pad"><h3>Device</h3><div class="muted">Printer status appears in the main panel.</div></section>
   </aside>
 
@@ -292,16 +255,18 @@
   <div id="fem-status" class="muted"></div>
   <div class="row"><button id="fem-run" class="primary">Run analysis</button><button id="fem-clear">Clear colours</button><button id="fem-close">Close</button></div>
 </dialog>
-  <dialog id="allset-dlg" class="big-dlg">
-  <div class="dlg-head">
-    <b>All slicer settings</b>
-    <div class="seg"><button id="as-proc" class="active">Process</button><button id="as-fil">Filament</button></div>
-    <input id="as-search" type="search" placeholder="Search settings (e.g. seam, retraction, speed)…" />
-    <label class="row"><input type="checkbox" id="as-mod" /> Modified only</label>
-    <button id="as-close">Done</button>
-  </div>
-  <div id="as-list"></div>
-  <div class="muted" id="as-foot"></div>
+<dialog id="oe-dlg" class="oe">
+  <header class="oe-head">
+    <div class="seg oe-tabs"><button id="oe-t-machine">Printer</button><button id="oe-t-filament">Filament</button><button id="oe-t-process" class="active">Process</button></div>
+    <span id="oe-profile" class="muted"></span>
+    <span class="spacer"></span>
+    <input id="oe-search" type="search" placeholder="Search every setting…" />
+    <div class="seg" id="oe-mode" title="How many settings to show"><button data-m="0">Simple</button><button data-m="1" class="active">Advanced</button><button data-m="2">Expert</button></div>
+    <label class="row"><input type="checkbox" id="oe-mod" /> Edited only</label>
+    <button id="oe-reset" title="Reset every edit on this tab">Reset tab</button>
+    <button id="oe-close" class="primary">Done</button>
+  </header>
+  <div class="oe-main"><nav id="oe-nav"></nav><div id="oe-body"></div></div>
 </dialog>
 <dialog id="lib-dlg">
   <h2>Model library</h2>
