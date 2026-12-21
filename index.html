@@ -30,11 +30,11 @@
 <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M9 9h6v6H9z"/></symbol>
 </defs></svg>
   <header>
-    <div class="logo"><span class="mark"><svg class="i"><use href="#i-cube"/></svg></span>J<span>3D</span></div>
+    <div class="logo">J3D</div>
     <nav id="tabs">
-      <button data-ws="design" class="active"><b>1</b>Design</button>
-      <button data-ws="prepare"><b>2</b>Prepare</button>
-      <button data-ws="device"><b>3</b>Device</button>
+      <button data-ws="design" class="active">Design</button>
+      <button data-ws="prepare">Prepare</button>
+      <button data-ws="device">Device</button>
     </nav>
     <div class="spacer"></div>
     <div class="hgroup">
@@ -155,8 +155,7 @@
     <div id="ai-dock" class="ws-design float">
       <div id="aistatus" class="muted"></div>
       <div class="dock-row">
-        <span class="spark"><svg class="i"><use href="#i-spark"/></svg></span>
-        <textarea id="prompt" rows="1" placeholder="Describe what you want to make… e.g. a toy robot, or a 80×50×30 enclosure"></textarea>
+        <textarea id="prompt" rows="1" placeholder="Describe a part to generate, e.g. enclosure 80×50×30 with 2 mm walls"></textarea>
         <button id="generate" class="primary">Generate</button>
       </div>
       <div class="dock-opts">
@@ -170,11 +169,7 @@
       </div>
     </div>
 
-    <div id="empty-hint" class="ws-design">
-      <div class="ico"><svg class="i"><use href="#i-cube"/></svg></div>
-      <h2>Start your design</h2>
-      <p>Describe a model in the box below, add a quick shape from the left, or open a 3MF.</p>
-    </div>
+    <div id="empty-hint" class="ws-design">Empty scene. Add a shape, generate a part, or open a 3MF.</div>
 
     <div id="navcube-wrap" class="float">
       <div id="navcube"></div>
@@ -288,7 +283,7 @@
       <h2>Settings</h2>
       <h4>AI (any OpenAI-compatible endpoint)</h4>
       <div class="grid">
-        <button type="button" id="ai-detect">🔍 Detect local AI</button>
+        <button type="button" id="ai-detect">Detect local AI</button>
         <button type="button" id="ai-models">List models</button>
       </div>
       <label>Base URL <input id="ai-url" list="ai-urls" placeholder="http://localhost:11434/v1" /></label>

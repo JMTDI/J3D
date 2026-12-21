@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const PRINTERS = { download: 'Download only', octoprint: 'OctoPrint', moonraker: 'Moonraker', flashforge: 'Flashforge AD5X' };
 const HINTS = {
-  design: 'Mouse: orbit/pan/zoom (style in the corner) · 0-6 views · F fit · W move · E rotate · R scale · G drop to bed · Ctrl+D duplicate · Del delete',
+  design: '0-6 views · F fit · W/E/R move/rotate/scale · G drop to bed · Ctrl+D duplicate · Del delete',
   prepare: 'Adjust settings on the left, then Slice plate. Keys 0-6 change view, F fits.',
   device: 'Live printer status and controls',
 };

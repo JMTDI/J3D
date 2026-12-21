@@ -304,7 +304,7 @@ function setState(text, err = '') {
 
 async function rebuild() {
   let code;
-  try { code = compile(); } catch (e) { return setState('✗ error', e.message); }
+  try { code = compile(); } catch (e) { return setState('error', e.message); }
   const mine = ++seq;
   if (!code) {
     const m = cadMesh();
@@ -315,12 +315,12 @@ async function rebuild() {
   try {
     const r = await runCad(code);
     if (mine !== seq) return;
-    if (!r.ok) return setState('✗ error', r.error);
+    if (!r.ok) return setState('error', r.error);
     applyCad(r);
     lastStep = r.step || null;
-    setState(`✓ ${r.bbox.map(v => v.toFixed(1)).join(' × ')} mm`);
+    setState(`${r.bbox.map(v => v.toFixed(1)).join(' × ')} mm`);
     ctx.pushHistory();
-  } catch (e) { if (mine === seq) setState('✗ error', e.message); }
+  } catch (e) { if (mine === seq) setState('error', e.message); }
 }
 const schedule = () => { clearTimeout(timer); timer = setTimeout(rebuild, 350); };
 
@@ -342,7 +342,7 @@ function render() {
   tree.innerHTML = '';
   const root = document.createElement('li');
   root.className = 'root' + (state.sel === -1 ? ' sel' : '');
-  root.textContent = '▾ ' + state.bodies[state.active].name;
+  root.textContent = state.bodies[state.active].name;
   root.onclick = () => { state.sel = -1; render(); };
   tree.appendChild(root);
   renderBodies();
@@ -351,7 +351,7 @@ function render() {
     const li = document.createElement('li');
     li.className = (i === state.sel ? 'sel ' : '') + (f.enabled === false ? 'off' : '');
     const op = k.op ? `<span class="op-${f.op === 'cut' ? 'cut' : 'add'}">${f.op === 'cut' ? '⊖' : '⊕'}</span>` : '<span></span>';
-    li.innerHTML = `<span>${k.icon}</span><span>${k.label} ${i + 1}</span>${op}`;
+    li.innerHTML = `<span>${k.label} ${i + 1}</span>${op}`;
     li.onclick = () => { state.sel = i; render(); };
     tree.appendChild(li);
   });
@@ -526,7 +526,7 @@ export async function generate(prompt, c, replaceAll, onStatus) {
   const m = applyCad(out.result, out.name);
   lastStep = out.result.step || null;
   render();
-  setState(`✓ ${out.result.bbox.map(v => v.toFixed(1)).join(' × ')} mm`);
+  setState(`${out.result.bbox.map(v => v.toFixed(1)).join(' × ')} mm`);
   ctx.select(m);
   ctx.pushHistory();
   return out;
@@ -555,7 +555,7 @@ export function init(c) {
   const bar = $('feature-bar');
   for (const [type, k] of Object.entries(KINDS)) {
     const b = document.createElement('button');
-    b.textContent = `${k.icon} ${k.label}`;
+    b.textContent = k.label;
     b.title = `Add ${k.label}`;
     b.onclick = () => addFeature(type);
     bar.appendChild(b);

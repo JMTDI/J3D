@@ -58,7 +58,7 @@ async function makeDrawing() {
     drawSvg = sheet(r, $('dr-title').value || 'J3D part');
     $('dr-sheet').innerHTML = drawSvg;
     $('dr-status').textContent = '';
-  } catch (e) { $('dr-status').textContent = '✗ ' + e.message; }
+  } catch (e) { $('dr-status').textContent = 'Error: ' + e.message; }
 }
 
 function downloadDrawing() {
@@ -142,7 +142,7 @@ async function runFem() {
     legend(r);
     $('fem-dlg').close();
     ctx.toast(`Stress test done — max ${r.max_vm.toPrecision(3)} MPa, deflection ${r.max_disp.toPrecision(3)} mm`, 6000);
-  } catch (e) { $('fem-status').textContent = '✗ ' + e.message; } finally { $('fem-run').disabled = false; }
+  } catch (e) { $('fem-status').textContent = 'Error: ' + e.message; } finally { $('fem-run').disabled = false; }
 }
 
 export function init(c, getCode, getMesh) {

@@ -12,7 +12,7 @@ const PP = ['pp-walls', 'pp-infill', 'pp-pattern', 'pp-top', 'pp-bottom', 'pp-br
 export const hasSlice = () => !!gcode;
 
 function setStale(stale) {
-  $('vp-stale').textContent = gcode && stale ? '⚠ model changed — re-slice' : '';
+  $('vp-stale').textContent = gcode && stale ? 'Warning: model changed — re-slice' : '';
 }
 export const markStale = () => setStale(true);
 
@@ -118,10 +118,10 @@ async function deliver(start) {
     if (c.type === 'flashforge') {
       const tools = sliceSlots.length > 1 ? sliceSlots.map(n => ({ tool: n - 1, color: orca.slots[n - 1].color.toUpperCase(), material: (slotSel(n).value.match(/PLA|PETG|ABS|ASA|TPU|PA|PC/)?.[0] || 'PLA') })) : [];
       await sendFlashforge(new Blob([gcode]), name, c, { print: start, tools });
-      ctx.toast(start ? 'Print started ✓' : 'G-code sent to printer ✓');
+      ctx.toast(start ? 'Print started' : 'G-code sent to printer');
     } else if (c.url && c.type !== 'download') {
       await sendToPrinter(new Blob([gcode]), name, c);
-      ctx.toast('Sent to printer ✓');
+      ctx.toast('Sent to printer');
     } else { download(new Blob([gcode]), name, 'text/plain'); ctx.toast('G-code downloaded'); }
   } catch (e) { ctx.toast('Printer error: ' + e.message, 7000); }
 }

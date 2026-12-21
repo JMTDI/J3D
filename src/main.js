@@ -32,7 +32,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(devicePixelRatio);
 viewport.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x14161b);
+scene.background = new THREE.Color(0x24262b);
 const camera = new THREE.PerspectiveCamera(45, 1, 1, 5000);
 camera.position.set(220, 200, 280);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8a93aa, 1.3));
@@ -60,7 +60,7 @@ function rebuildBed() {
   if (bedGroup) { scene.remove(bedGroup); bedGroup.traverse(o => { o.geometry?.dispose(); }); }
   const [bx, by, bz] = cfg().bed;
   bedGroup = new THREE.Group();
-  const plate = new THREE.Mesh(new THREE.PlaneGeometry(bx, by), new THREE.MeshBasicMaterial({ color: 0x20242e, side: THREE.DoubleSide, ...(localStorage.getItem('j3d-bed') === 'solid' ? {} : { transparent: true, opacity: 0.32, depthWrite: false }) }));
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(bx, by), new THREE.MeshBasicMaterial({ color: 0x2b2e34, side: THREE.DoubleSide, ...(localStorage.getItem('j3d-bed') === 'solid' ? {} : { transparent: true, opacity: 0.32, depthWrite: false }) }));
   plate.rotation.x = -Math.PI / 2; plate.position.y = -0.2;
   const grid = new THREE.GridHelper(Math.max(bx, by), Math.round(Math.max(bx, by) / 10), 0x4a5164, 0x2c3140);
   grid.scale.set(bx / Math.max(bx, by), 1, by / Math.max(bx, by));
@@ -172,7 +172,7 @@ function updateInfo() {
   $('info').textContent =
     `Size: ${s.x.toFixed(1)} × ${s.z.toFixed(1)} × ${s.y.toFixed(1)} mm\n` +
     `Objects: ${solids().length}\n` +
-    (s.x > bx || s.z > by || s.y > bz ? '⚠ Larger than build volume' : b.min.y < -0.01 ? '⚠ Below the bed (use Drop to bed)' : b.min.y > 0.5 ? '⚠ Floating above bed' : fits ? '✓ Fits build volume' : '');
+    (s.x > bx || s.z > by || s.y > bz ? 'Larger than build volume' : b.min.y < -0.01 ? 'Warning: Below the bed (use Drop to bed)' : b.min.y > 0.5 ? 'Warning: Floating above bed' : fits ? 'Fits build volume' : '');
 }
 
 // ---- undo/redo ----
@@ -275,7 +275,7 @@ $('send-gcode').onclick = () => {
     if (!f) return;
     try {
       await sendFlashforge(f, f.name, c, { print: confirm(`Start printing ${f.name} now?`) });
-      toast('G-code sent to printer ✓');
+      toast('G-code sent to printer');
     } catch (e) { toast('Printer error: ' + e.message, 6000); }
   };
   inp.click();

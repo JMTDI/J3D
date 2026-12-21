@@ -23,13 +23,13 @@ function draw(d) {
     <div class="dev-card"><h4>Job</h4><div>${esc(d.printFileName) || '—'}</div><div class="bar"><i style="width:${pct}%"></i></div>
       <div class="muted">${pct}% · layer ${d.printLayer || 0}/${d.targetPrintLayer || 0} · ${fmt(d.estimatedTime)} left · ${fmt(d.printDuration)} elapsed</div>
       <div class="toolbar"><button data-c="pause" ${busy ? '' : 'disabled'}>Pause</button><button data-c="continue" ${busy ? '' : 'disabled'}>Resume</button><button data-c="cancel" class="danger" ${busy ? '' : 'disabled'}>Cancel</button>
-      <button data-c="light" data-v="${d.lightStatus === 'open' ? 'close' : 'open'}">💡 Light</button></div></div>
+      <button data-c="light" data-v="${d.lightStatus === 'open' ? 'close' : 'open'}">Light</button></div></div>
     ${d.cameraStreamUrl ? `<div class="dev-card"><h4>Camera</h4><img class="cam" src="${esc(d.cameraStreamUrl)}" alt="camera" /></div>` : ''}
   </div>`;
   $('device-panel').querySelectorAll('button[data-c]').forEach(b => {
     b.onclick = async () => {
       if (b.dataset.c === 'cancel' && !confirm('Cancel the current print?')) return;
-      try { await control(b.dataset.c, b.dataset.v); ctx.toast('Command sent ✓'); poll(); } catch (e) { ctx.toast('Printer: ' + e.message, 6000); }
+      try { await control(b.dataset.c, b.dataset.v); ctx.toast('Command sent'); poll(); } catch (e) { ctx.toast('Printer: ' + e.message, 6000); }
     };
   });
 }
@@ -37,7 +37,7 @@ function draw(d) {
 async function poll() {
   const c = ctx.cfg();
   if (c.type !== 'flashforge' || !c.url || !c.serial) {
-    $('device-panel').innerHTML = '<div class="dev-card empty">Set printer type to Flashforge with its IP, serial number and check code in <b>⚙ Settings</b>.</div>';
+    $('device-panel').innerHTML = '<div class="dev-card empty">Set printer type to Flashforge with its IP, serial number and check code in <b>Settings</b>.</div>';
     return;
   }
   try { draw(await flashforgeDetail(c)); }
