@@ -107,20 +107,26 @@ function contextMenu(ctx) {
     menu.style.top = Math.min(y, innerHeight - menu.offsetHeight - 6) + 'px';
   }
 
+  // Capture at window level so the browser's own menu never appears (text fields keep it for copy/paste).
   let down = null;
-  canvas.addEventListener('pointerdown', e => { hide(); down = e.button === 2 ? [e.clientX, e.clientY] : null; });
-  canvas.addEventListener('contextmenu', e => {
+  addEventListener('pointerdown', e => { if (e.button === 2) down = [e.clientX, e.clientY]; else down = null; }, true);
+  addEventListener('contextmenu', e => {
+    if (menu.contains(e.target)) return e.preventDefault();
+    if (e.target.closest && e.target.closest('input:not([type=range]):not([type=checkbox]):not([type=color]), textarea')) return;
     e.preventDefault();
+    e.stopPropagation();
+    hide();
     const ws = document.body.dataset.ws;
-    if (ws === 'device' || (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4)) return;
+    const inView = e.target === canvas || (e.target.closest && e.target.closest('#viewport') && !e.target.closest('#tool-bar, #ai-dock, #navcube-wrap, #layer-ctl'));
+    if (!inView || ws === 'device' || (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4)) return;
     if (ws === 'prepare') return show(e.clientX, e.clientY, [['Auto-arrange objects', click('arrange')], ['Reset view', resetView], ['Slice plate', click('slice')]]);
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), ctx.camera);
     const hit = ray.intersectObjects(ctx.meshes, false)[0];
     if (hit) { ctx.select(hit.object); show(e.clientX, e.clientY, objectItems(hit.object)); }
     else show(e.clientX, e.clientY, sceneItems());
-  });
-  addEventListener('pointerdown', e => { if (!menu.contains(e.target) && e.target !== canvas) hide(); });
+  }, true);
+  addEventListener('pointerdown', e => { if (!menu.contains(e.target) && e.button !== 2) hide(); });
   addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
   addEventListener('blur', hide);
   addEventListener('wheel', hide, { passive: true });
