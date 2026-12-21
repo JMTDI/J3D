@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import * as design from './design.js';
 import * as orca from './orca.js';
+import * as ui from './ui.js';
 import * as prepare from './prepare.js';
 import * as device from './device.js';
 import { detectLocal, generate, listModels } from './ai.js';
@@ -151,7 +152,12 @@ function renderList() {
   meshes.forEach((m, i) => {
     const li = document.createElement('li');
     li.className = m === selected ? 'sel' : '';
-    li.textContent = `${m.userData.name} ${i + 1}`;
+    const role = m.userData.role, slot = orca.slotOf(m);
+    const sw = document.createElement('span'), nm = document.createElement('span');
+    sw.className = 'sw'; sw.style.background = role ? '#' + m.material.color.getHexString() : orca.slots[slot - 1].color;
+    nm.textContent = `${m.userData.name} ${i + 1}`;
+    li.append(sw, nm);
+    if (role || slot > 1) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = role || `F${slot}`; li.appendChild(t); }
     li.onclick = () => select(m);
     ul.appendChild(li);
   });
@@ -399,6 +405,7 @@ const ctx = {
 };
 design.init(ctx);
 orca.init(ctx);
+ui.init(ctx);
 device.init(ctx);
 prepare.init(ctx);
 document.querySelectorAll('#tabs button').forEach(b => { b.onclick = () => prepare.setWorkspace(b.dataset.ws); });

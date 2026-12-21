@@ -561,8 +561,8 @@ export function init(c) {
     bar.appendChild(b);
   }
   $('cad-open').onclick = () => openInFreecad().catch(e => ctx.toast('FreeCAD: ' + e.message, 6000));
-  fetch('/api/freecad/status').then(r => r.json()).then(j => { if (!j.available) $('cad-section').style.display = 'none'; })
-    .catch(() => { $('cad-section').style.display = 'none'; });
+  fetch('/api/freecad/status').then(r => r.json()).then(j => { if (!j.available) $('cad-details').style.display = 'none'; })
+    .catch(() => { $('cad-details').style.display = 'none'; });
   analyze.init(c, () => compile(), cadMesh);
   render();
 }

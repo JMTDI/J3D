@@ -33,3 +33,9 @@ TechDraw-style drawing sheets (SVG), and CalculiX FEM stress tests (pressure loa
 
 Limits: the sketcher is a constraint DSL rather than a full interactive sketcher; TechDraw has bbox dimensions only;
 FEM is pressure-only on a coarse mesh.
+
+## Interface
+
+Three guided steps (Design → Prepare → Device) with collapsible side panels, a floating transform toolbar,
+an AI prompt dock at the bottom of the viewport, and a status bar showing printer/AI connection.
+Shortcuts: W/E/R move/rotate/scale, G drop to bed, Ctrl+D duplicate, Del delete, Enter in the prompt to generate.
