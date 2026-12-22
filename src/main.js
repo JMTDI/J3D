@@ -26,7 +26,7 @@ const cfg = () => ({
 });
 for (const [k, v] of Object.entries(store)) if ($(k)) $(k).value = v;
 function saveSettings() {
-  const ids = ['sl-process', 'sl-filament', 'ai-url', 'ai-key', 'ai-model', 'search-key', 'lib-token', 'lib-mwtoken', 'pr-type', 'pr-format', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
+  const ids = ['sl-process', 'sl-filament', 'ai-url', 'ai-key', 'ai-model', 'search-key', 'lib-token', 'lib-mwtoken', 'lib-mmfkey', 'pr-type', 'pr-format', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
   localStorage.setItem('j3d-settings', JSON.stringify({ ...Object.fromEntries(ids.map(i => [i, $(i).value])) }));
   rebuildBed();
   updateInfo();

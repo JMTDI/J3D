@@ -279,7 +279,8 @@
       <h4>Model library</h4>
       <label>Thingiverse app token <input id="lib-token" type="password" autocomplete="off" placeholder="from thingiverse.com/developers" /></label>
       <label>MakerWorld token (optional) <input id="lib-mwtoken" type="password" autocomplete="off" placeholder="the 'token' cookie from makerworld.com" /></label>
-      <p class="muted">Needed for Thingiverse search only. MakerWorld and Printables search work without one; the MakerWorld token only enables direct 3MF downloads. Link/file import always works.</p>
+      <label>MyMiniFactory API key <input id="lib-mmfkey" type="password" autocomplete="off" placeholder="from myminifactory.com/settings/developer" /></label>
+      <p class="muted">Printables and MakerWorld search work without any key, and Printables files download directly. Thingiverse and MyMiniFactory need a free key and are skipped in "All" until you add one. The MakerWorld token only enables direct 3MF downloads. Link/file import always works.</p>
       <h4>Printer</h4>
       <label>Type
         <select id="pr-type">

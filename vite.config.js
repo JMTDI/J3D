@@ -81,11 +81,14 @@ function bridge() {
       if (url.pathname === '/api/library/search') {
         const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
         if (!q) return json(res, 400, { error: 'missing q' });
-        return json(res, 200, await library.search(url.searchParams.get('provider'), q, Math.max(1, +url.searchParams.get('page') || 1), req.headers['x-thingiverse-token'] || ''));
+        const page = Math.max(1, +url.searchParams.get('page') || 1), prov = url.searchParams.get('provider') || 'all';
+        const tokens = libTokens(req);
+        if (prov === 'all') return json(res, 200, await library.searchAll(q, page, tokens));
+        return json(res, 200, { items: await library.search(prov, q, page, tokens), errors: [], skipped: [] });
       }
-      if (url.pathname === '/api/library/files') return json(res, 200, await library.files(url.searchParams.get('provider'), url.searchParams.get('id') || '', req.headers['x-thingiverse-token'] || '', req.headers['x-makerworld-token'] || ''));
+      if (url.pathname === '/api/library/files') return json(res, 200, await library.files(url.searchParams.get('provider'), url.searchParams.get('id') || '', libTokens(req)));
       if (url.pathname === '/api/library/download') {
-        const { buf, name } = await library.download(url.searchParams.get('url') || '', req.headers['x-thingiverse-token'] || '');
+        const { buf, name } = await library.download(url.searchParams.get('url') || '', libTokens(req));
         res.setHeader('Content-Type', 'application/octet-stream'); res.setHeader('X-File-Name', encodeURIComponent(name));
         return res.end(buf);
       }
@@ -177,6 +180,8 @@ function bridge() {
 
 // J3D_LAN=1 serves the app on the network (iPad, phone); those devices must enter the PIN printed at start.
 const lan = !!process.env.J3D_LAN;
+const libTokens = req => ({ thingiverse: req.headers['x-thingiverse-token'] || '', makerworld: req.headers['x-makerworld-token'] || '', myminifactory: req.headers['x-myminifactory-key'] || '' });
+
 export default {
   plugins: [bridge()],
   server: { host: lan ? true : 'localhost', allowedHosts: lan ? true : undefined },

@@ -9,12 +9,13 @@ import { call, upload } from './fc/rpc.js';
 import { ic } from './fc/icons.js';
 
 const $ = id => document.getElementById(id);
+const NAMES = { printables: 'Printables', makerworld: 'MakerWorld', thingiverse: 'Thingiverse', myminifactory: 'MyMiniFactory' };
 let ctx, seq = 0, page = 1, query = '', tab = 'discover', busy = false;
 let root;
 
 const tokenHeader = () => {
-  const t = $('lib-token').value.trim(), m = $('lib-mwtoken').value.trim();
-  return { ...(t && { 'X-Thingiverse-Token': t }), ...(m && { 'X-Makerworld-Token': m }) };
+  const t = $('lib-token').value.trim(), m = $('lib-mwtoken').value.trim(), k = $('lib-mmfkey').value.trim();
+  return { ...(t && { 'X-Thingiverse-Token': t }), ...(m && { 'X-Makerworld-Token': m }), ...(k && { 'X-Myminifactory-Key': k }) };
 };
 async function api(path) {
   const r = await fetch(path, { headers: tokenHeader() });
@@ -78,7 +79,7 @@ function card(it) {
   const c = document.createElement('button');
   c.type = 'button'; c.className = 'lib-card';
   c.innerHTML = `<div class="lib-thumb"${it.thumb ? ` style="background-image:url('${esc(it.thumb)}')"` : ''}>${it.thumb ? '' : ic('box')}</div>
-    <b>${esc(it.name)}</b><span>${esc([it.author, it.likes != null && '♥ ' + it.likes].filter(Boolean).join(' · '))}</span>`;
+    <b>${esc(it.name)}</b><span>${esc([it.author, it.likes != null && '♥ ' + it.likes].filter(Boolean).join(' · '))}</span><i class="lib-src">${esc(NAMES[it.provider] || it.provider)}</i>`;
   c.onclick = () => openModel(it);
   return c;
 }
@@ -105,7 +106,7 @@ async function openModel(it) {
       <a href="${esc(it.url)}" target="_blank" rel="noopener">View on ${esc(it.provider)}</a><p class="lib-hint">Check the licence before printing or sharing.</p></div>
       <button type="button" class="lib-x" title="Close">${ic('x')}</button></div>`;
     inner.querySelector('.lib-x').onclick = close;
-    if (list.some(f => f.manual)) inner.append(Object.assign(document.createElement('p'), { className: 'lib-note', textContent: 'This site only allows downloads from its own pages (login or bot check). Download the file there, then drop it here or use "Import file".' }));
+    if (list.some(f => f.manual)) inner.append(Object.assign(document.createElement('p'), { className: 'lib-note', textContent: 'This site only allows downloads when you are logged in (MakerWorld: add your token in Settings → Model library). Download the file there, then drop it here or use "Import file".' }));
     if (!list.length) inner.append(Object.assign(document.createElement('p'), { className: 'lib-note', textContent: 'No STL, 3MF or OBJ files were found for this model.' }));
     for (const f of list) {
       const row = document.createElement('div');
@@ -144,9 +145,13 @@ async function run(more) {
   if (!more) grid.replaceChildren();
   msg('Searching…');
   try {
-    const items = await api(`/api/library/search?provider=${root.querySelector('.lib-prov .on').dataset.p}&q=${encodeURIComponent(q)}&page=${page}`);
+    const { items, errors, skipped } = await api(`/api/library/search?provider=${root.querySelector('.lib-prov .on').dataset.p}&q=${encodeURIComponent(q)}&page=${page}`);
     for (const it of items) grid.append(card(it));
-    msg(items.length ? '' : more ? 'No more results.' : 'No results. Try different words.');
+    const notes = [];
+    if (!items.length) notes.push(more ? 'No more results.' : 'No results. Try different words.');
+    for (const e of errors) notes.push(`${NAMES[e.provider] || e.provider}: ${e.error}`);
+    if (skipped.length && !more) notes.push(`Skipped ${skipped.map(p => NAMES[p] || p).join(' and ')} (add a key in Settings → Model library to include ${skipped.length > 1 ? 'them' : 'it'}).`);
+    msg(notes.join(' · '), errors.length && !items.length);
     root.querySelector('.lib-more').hidden = !items.length;
   } catch (e) { msg(e.message, true); } finally { busy = false; }
 }
@@ -178,7 +183,7 @@ function build() {
     <div class="lib-body">
       <div class="lib-discover">
         <form class="lib-search">
-          <div class="lib-prov"><button type="button" data-p="thingiverse" class="on">Thingiverse</button><button type="button" data-p="makerworld">MakerWorld</button><button type="button" data-p="printables">Printables</button></div>
+          <div class="lib-prov"><button type="button" data-p="all" class="on">All sites</button><button type="button" data-p="printables">Printables</button><button type="button" data-p="makerworld">MakerWorld</button><button type="button" data-p="thingiverse">Thingiverse</button><button type="button" data-p="myminifactory">MyMiniFactory</button></div>
           <div class="lib-qrow"><span>${ic('search')}</span><input class="lib-q" type="search" enterkeyhint="search" placeholder="Search models: phone stand, gear, hinge…" autocomplete="off" /><button class="primary">Search</button></div>
           <div class="lib-qrow"><span>${ic('link')}</span><input class="lib-url" type="url" placeholder="…or paste a link to an STL / 3MF / OBJ file" autocomplete="off" /><button type="button" class="lib-url-go">Import link</button></div>
         </form>
@@ -186,7 +191,7 @@ function build() {
         <div class="lib-empty">${ic('box')}<b>Find something to print</b><span>Search a model site, paste a file link, or drop an STL / OBJ / 3MF anywhere on this page.</span></div>
         <div class="lib-grid"></div>
         <div class="lib-morerow"><button type="button" class="lib-more" hidden>Load more</button></div>
-        <p class="lib-hint lib-foot">Models belong to their authors. Check each model's licence before printing or sharing it. Thingiverse needs an app token and MakerWorld downloads need a login token (Settings → Model library).</p>
+        <p class="lib-hint lib-foot">Models belong to their authors. Check each model's licence before printing or sharing it. Thingiverse and MyMiniFactory need a free key and MakerWorld downloads need a login token (Settings → Model library).</p>
       </div>
       <div class="lib-projects" hidden></div>
     </div>
@@ -200,7 +205,7 @@ function build() {
     if (q.value.trim()) root.querySelector('.lib-search').requestSubmit();
   };
   const saved = localStorage.getItem('j3d-lib-prov');
-  if (saved) root.querySelectorAll('.lib-prov button').forEach(x => x.classList.toggle('on', x.dataset.p === saved));
+  if (saved && root.querySelector(`.lib-prov [data-p="${saved}"]`)) root.querySelectorAll('.lib-prov button').forEach(x => x.classList.toggle('on', x.dataset.p === saved));
   root.querySelector('.lib-more').onclick = () => run(true);
   root.querySelector('.lib-tabs').onclick = e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.t); };
   root.querySelector('.lib-url-go').onclick = async () => {

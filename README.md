@@ -81,9 +81,11 @@ so you can orbit below it; toggle with the grid button under the cube.
 
 The **Library** tab.
 
+- **All sites** (default) searches every available provider at once and interleaves the results; the chips above the search box filter to a single site. Each card is tagged with its source.
+- **Printables**: search and download work without an account. Older models download directly from Printables' file CDN; Printables refuses anonymous downloads of newer models, which are listed with *download in browser* (use the *View on Printables* link, then drop the file onto J3D).
 - **Thingiverse**: search and download straight into the scene. Needs a free app token (thingiverse.com/developers) in Settings → Model library.
 - **MakerWorld**: search and file lists work without an account. MakerWorld only serves downloads to logged-in users, so download the 3MF on the site and drop it on J3D. Optionally paste your makerworld.com `token` cookie in Settings to try direct download (untested).
-- **Printables**: search and preview work without an account. Printables protects downloads with a Turnstile check, so download the file in your browser and drop it on J3D.
+- **MyMiniFactory**: search and download with a free API key (myminifactory.com/settings/developer) in Settings → Model library. Not tested with a real key yet.
 - **Link**: paste a direct https link to an STL/3MF/OBJ. Local and private addresses are refused, and files are capped at 120 MB.
 - **File / drag and drop**: STL, OBJ and 3MF.
 
