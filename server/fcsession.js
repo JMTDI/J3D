@@ -1,0 +1,161 @@
+// One long-lived real FreeCAD (headless) per server, driven through forge/freecad/j3d_service.py (JSON lines on stdio).
+// The live document survives server restarts and FreeCAD crashes through an autosave file.
+import { execFile, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { copyFile, mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+const here = new URL('.', import.meta.url).pathname;
+const SERVICE = join(here, '..', 'forge', 'freecad', 'j3d_service.py');
+const CACHE = join(homedir(), '.cache', 'j3d', 'freecad');
+export const PROJECTS = process.env.J3D_PROJECTS || join(homedir(), 'J3D-projects');
+const AUTOSAVE = join(CACHE, 'autosave.FCStd');
+const APPIMAGE = () => [process.env.J3D_FREECAD, join(homedir(), 'AppImages/freecad.appimage')].filter(Boolean).find(p => existsSync(p) && /appimage$/i.test(p));
+const MUTATING = new Set(['add', 'boolean', 'fillet', 'sketch', 'extrude', 'set', 'label', 'visible', 'color', 'delete', 'exec', 'undo', 'redo', 'import', 'new']);
+const METHODS = new Set([...MUTATING, 'ping', 'state', 'tree', 'mesh', 'recompute', 'params']);
+const TIMEOUT = 120000;
+
+let proc = null, starting = null, queue = Promise.resolve(), seq = 0, pending = new Map(), buf = '', stderrTail = '', autosaveTimer = null;
+let status = { state: 'idle', freecad: null, error: null };
+
+const sh = (cmd, args, opts = {}) => new Promise((ok, no) => execFile(cmd, args, { maxBuffer: 1 << 24, ...opts }, (e, out, err) => e ? no(new Error(String(err || e.message).slice(-400))) : ok(out)));
+
+// Where FreeCAD lives: an unpacked AppImage (fast to start; extracted once), or a custom build via J3D_FREECAD_ROOT / J3D_FREECADCMD.
+async function binary() {
+  if (process.env.J3D_FREECADCMD) return { cmd: process.env.J3D_FREECADCMD, args: [], env: {} };
+  const root = process.env.J3D_FREECAD_ROOT || join(CACHE, 'squashfs-root');
+  if (!existsSync(join(root, 'AppRun'))) {
+    const app = APPIMAGE();
+    if (!app) throw new Error('FreeCAD not found. Put the AppImage at ~/AppImages/freecad.appimage or set J3D_FREECAD / J3D_FREECAD_ROOT / J3D_FREECADCMD');
+    status = { ...status, state: 'extracting' };
+    await mkdir(CACHE, { recursive: true });
+    const tmp = join(CACHE, 'fc.AppImage');
+    await copyFile(app, tmp);
+    try { await sh(tmp, ['--appimage-extract'], { cwd: CACHE, env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1' }, timeout: 300000 }); } finally { await rm(tmp, { force: true }); }
+  }
+  return { cmd: join(root, 'AppRun'), args: ['freecadcmd'], env: { APPDIR: root } };
+}
+
+function onData(d) {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf('\n')) >= 0) {
+    const line = buf.slice(0, i); buf = buf.slice(i + 1);
+    if (!line.trim()) continue;
+    let msg; try { msg = JSON.parse(line); } catch { continue; }
+    const p = pending.get(msg.id);
+    if (!p) continue;
+    pending.delete(msg.id); clearTimeout(p.timer);
+    msg.ok ? p.ok(msg.result) : p.no(new Error(msg.error || 'FreeCAD error'));
+  }
+}
+
+function die(reason) {
+  proc = null; buf = '';
+  status = { ...status, state: 'idle', error: reason };
+  for (const [, p] of pending) { clearTimeout(p.timer); p.no(new Error(reason)); }
+  pending.clear();
+}
+
+const send = (method, params, timeout = TIMEOUT) => new Promise((ok, no) => {
+  if (!proc) return no(new Error('FreeCAD is not running'));
+  const id = ++seq;
+  const timer = setTimeout(() => { pending.delete(id); no(new Error(`FreeCAD timed out on "${method}"`)); const p = proc; die('timed out'); p?.kill('SIGKILL'); }, timeout);
+  pending.set(id, { ok, no, timer });
+  proc.stdin.write(JSON.stringify({ id, method, params }) + '\n');
+});
+
+async function start() {
+  if (proc) return;
+  if (starting) return starting;
+  starting = (async () => {
+    status = { state: 'starting', freecad: null, error: null };
+    const b = await binary();
+    status.state = 'starting';
+    const child = spawn(b.cmd, [...b.args, '-c', `exec(open(${JSON.stringify(SERVICE)}).read())`], {
+      env: { ...process.env, QT_QPA_PLATFORM: 'offscreen', ...b.env }, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    proc = child;
+    child.stdout.setEncoding('utf8').on('data', onData);
+    child.stderr.setEncoding('utf8').on('data', d => { stderrTail = (stderrTail + d).slice(-4000); });
+    child.on('exit', c => { if (proc === child) die(`FreeCAD exited (${c}). ${stderrTail.split('\n').filter(Boolean).slice(-2).join(' ')}`); });
+    child.on('error', e => { if (proc === child) die(e.message); });
+    const ping = await send('ping', {}, 180000);
+    status = { state: 'ready', freecad: ping.freecad, error: null };
+    if (existsSync(AUTOSAVE)) await send('open', { path: AUTOSAVE }).catch(() => {});
+  })().finally(() => { starting = null; });
+  return starting;
+}
+
+function scheduleAutosave() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => { if (proc) send('save', { path: AUTOSAVE }).catch(() => {}); }, 2500);
+}
+
+const safeName = n => String(n || '').replace(/[^\w\- .]/g, '_').replace(/^\.+/, '').slice(0, 80);
+
+// Serialised: the FreeCAD document is single-threaded state.
+export function rpc(method, params = {}) {
+  const job = queue.then(async () => {
+    if (!METHODS.has(method) && !['save', 'open', 'projects', 'export', 'import', 'status'].includes(method)) throw new Error(`unknown method "${method}"`);
+    if (method === 'status') return status;
+    await mkdir(PROJECTS, { recursive: true });
+    if (method === 'projects') {
+      const out = [];
+      for (const f of await readdir(PROJECTS)) if (/\.fcstd$/i.test(f)) out.push({ name: f.replace(/\.fcstd$/i, ''), mtime: (await stat(join(PROJECTS, f))).mtimeMs });
+      return { projects: out.sort((a, b) => b.mtime - a.mtime), dir: PROJECTS };
+    }
+    await start();
+    if (method === 'save' || method === 'open') {
+      const name = safeName(params.name);
+      if (!name) throw new Error('missing project name');
+      const path = join(PROJECTS, name + '.FCStd');
+      if (method === 'open' && !existsSync(path)) throw new Error('no such project');
+      const r = await send(method, { path });
+      if (method === 'open') { scheduleAutosave(); return { ...r, state: await send('state', { have: params.have }) }; }
+      return { ...r, name };
+    }
+    if (method === 'export' || method === 'import') throw new Error(`use the ${method} endpoint`);
+    const r = await send(method, params, method === 'mesh' || method === 'state' ? 180000 : TIMEOUT);
+    if (MUTATING.has(method)) scheduleAutosave();
+    return r;
+  });
+  queue = job.catch(() => {});
+  return job;
+}
+
+// Files in and out: STEP/STL/FCStd exports and uploads of STEP/IGES/STL/FCStd from the browser.
+export async function exportFile(fmt, objs) {
+  const ext = { step: 'step', stl: 'stl', fcstd: 'FCStd' }[fmt];
+  if (!ext) throw new Error('format must be step, stl or fcstd');
+  const dir = join(CACHE, 'out'); await mkdir(dir, { recursive: true });
+  const path = join(dir, `export-${Date.now()}.${ext}`);
+  const job = queue.then(async () => {
+    await start();
+    return fmt === 'fcstd' ? send('save', { path }) : send('export', { path, format: fmt, objs, tol: 0.02 });
+  });
+  queue = job.catch(() => {});
+  await job;
+  return path;
+}
+
+export async function importFile(name, data) {
+  const dir = join(CACHE, 'in'); await mkdir(dir, { recursive: true });
+  const ext = (/\.(step|stp|iges|igs|brep|stl|fcstd)$/i.exec(name) || [])[0];
+  if (!ext) throw new Error('supported: STEP, IGES, BREP, STL, FCStd');
+  const path = join(dir, `up-${Date.now()}${ext.toLowerCase()}`);
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(path, data);
+  const job = queue.then(async () => {
+    await start();
+    if (/fcstd$/i.test(ext)) { const r = await send('open', { path }); return { ...r, state: await send('state', {}) }; }
+    return send('import', { path });
+  });
+  queue = job.catch(() => {});
+  try { const r = await job; scheduleAutosave(); return r; } finally { rm(path, { force: true }); }
+}
+
+export const fcStatus = () => ({ ...status, service: existsSync(SERVICE), installed: existsSync(join(process.env.J3D_FREECAD_ROOT || join(CACHE, 'squashfs-root'), 'AppRun')) || !!process.env.J3D_FREECADCMD || !!APPIMAGE() });
+
+export function stopFreecad() { clearTimeout(autosaveTimer); proc?.kill(); }

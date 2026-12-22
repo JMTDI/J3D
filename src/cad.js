@@ -1,3 +1,4 @@
+import { aiChat } from './aiproxy.js';
 // FreeCAD solid design: an LLM (or an offline template) describes a part as a feature tree built from
 // sketches (constrained outlines padded or pocketed into solids). The tree is the same one you edit in
 // the Model panel; headless FreeCAD builds it and the STL is imported into the scene.
@@ -63,15 +64,8 @@ export function offlineFeatures(prompt) {
   return { name: key, features: T[key]() };
 }
 
-export async function chat({ url, key, model }, messages, asJson = true) {
-  const res = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-    signal: AbortSignal.timeout(300000),
-    body: JSON.stringify({ ...(model ? { model } : {}), temperature: 0.3, messages }),
-  });
-  if (!res.ok) throw new Error(`AI request failed (${res.status})`);
-  const text = (await res.json()).choices?.[0]?.message?.content ?? '';
+export async function chat(ai, messages, asJson = true) {
+  const text = await aiChat(ai, messages);
   if (!asJson) return text;
   const json = text.match(/\{[\s\S]*\}/);
   if (!json) throw new Error('AI returned no JSON');

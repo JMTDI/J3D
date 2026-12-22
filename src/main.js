@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import './auth.js';
 import * as design from './design.js';
 import * as orca from './orca.js';
 import * as ui from './ui.js';
 import * as nav from './nav.js';
 import * as prepare from './prepare.js';
+import * as fc from './fc.js';
 import * as project from './project.js';
 import * as checks from './checks.js';
 import * as quality from './quality.js';
@@ -464,11 +466,13 @@ nav.init(ctx);
 device.init(ctx);
 library.init(ctx);
 prepare.init(ctx);
+fc.init(ctx);
 project.init(ctx);
 checks.init(ctx);
 quality.init(ctx);
-document.querySelectorAll('#tabs button').forEach(b => { b.onclick = () => prepare.setWorkspace(b.dataset.ws); });
+document.querySelectorAll('#tabs button').forEach(b => { b.onclick = () => { prepare.setWorkspace(b.dataset.ws); requestAnimationFrame(resize); }; });
 
 rebuildBed();
 resize();
+prepare.setWorkspace(document.body.dataset.ws);
 pushHistory();

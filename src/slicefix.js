@@ -1,3 +1,4 @@
+import { aiChat } from './aiproxy.js';
 // "Fix with AI" for slice errors: the model reads the slicer's message plus the current settings and proposes setting changes.
 import * as cfg from './slicecfg.js';
 
@@ -48,14 +49,8 @@ export function show(err, { params, solids, ctx, reslice }) {
 }
 
 async function ask({ aiUrl, aiKey, aiModel }, facts) {
-  const res = await fetch(aiUrl.replace(/\/$/, '') + '/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(aiKey ? { Authorization: `Bearer ${aiKey}` } : {}) },
-    signal: AbortSignal.timeout(120000),
-    body: JSON.stringify({ ...(aiModel ? { model: aiModel } : {}), temperature: 0.2, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify(facts) }] }),
-  });
-  if (!res.ok) throw new Error(`AI request failed (${res.status})`);
-  const m = ((await res.json()).choices?.[0]?.message?.content ?? '').match(/\{[\s\S]*\}/);
+  const text = await aiChat({ url: aiUrl, key: aiKey, model: aiModel }, [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify(facts) }], { temperature: 0.2 });
+  const m = text.match(/\{[\s\S]*\}/);
   if (!m) throw new Error('the model returned no JSON');
   return JSON.parse(m[0]);
 }

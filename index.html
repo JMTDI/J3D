@@ -4,9 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>J3D — Design · Prepare · Print</title>
+  <meta name="theme-color" content="#0e0f13" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="J3D" />
   <link rel="stylesheet" href="/src/style.css" />
 </head>
-<body data-ws="design">
+<body data-ws="cad">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <symbol id="i-move" viewBox="0 0 24 24"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></symbol>
 <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></symbol>
@@ -36,7 +41,8 @@
     <button id="m-left" class="icon mobile-only" title="Tools and scene"><svg class="i"><use href="#i-menu"/></svg></button>
     <div class="logo">J3D</div>
     <nav id="tabs">
-      <button data-ws="design" class="active">Design</button>
+      <button data-ws="cad" class="active">CAD</button>
+      <button data-ws="design">Sculpt</button>
       <button data-ws="prepare">Prepare</button>
       <button data-ws="device">Device</button>
     </nav>
@@ -54,6 +60,7 @@
     <button id="print" class="primary"><svg class="i"><use href="#i-layers"/></svg>Slice &amp; Print</button>
   </header>
 
+  <section id="fc" class="ws-cad"></section>
   <div id="m-scrim"></div>
   <aside id="left">
     <div class="mobile-only pad file-row">

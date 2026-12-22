@@ -1,0 +1,56 @@
+// Client for the live FreeCAD document on the server. Every call goes through one queue (the document is
+// single-threaded) and every mutating reply carries the new document state.
+export const state = { doc: null, objects: [], sigs: {}, bodies: new Map(), undo: 0, redo: 0, errors: [], ready: false };
+const listeners = new Set();
+export const onChange = f => { listeners.add(f); return () => listeners.delete(f); };
+const emit = () => listeners.forEach(f => f(state));
+
+export const byName = n => state.objects.find(o => o.name === n);
+
+function apply(s) {
+  state.doc = s.doc; state.objects = s.objects; state.sigs = s.sigs; state.undo = s.undo; state.redo = s.redo; state.errors = s.errors || [];
+  for (const k of [...state.bodies.keys()]) if (!(k in s.sigs)) state.bodies.delete(k);
+  for (const b of s.bodies) state.bodies.set(b.name, b);
+  state.ready = true;
+}
+
+let chain = Promise.resolve();
+export const busy = { n: 0 };
+const busyListeners = new Set();
+export const onBusy = f => busyListeners.add(f);
+
+export function call(method, params = {}) {
+  const run = async () => {
+    busy.n++; busyListeners.forEach(f => f(busy.n));
+    try {
+      const have = Object.fromEntries([...state.bodies].map(([k, b]) => [k, b.sig]));
+      const res = await fetch('/api/fc/rpc', { method: 'POST', body: JSON.stringify({ method, params: { ...params, have } }) });
+      const r = await res.json();
+      if (r.error) throw new Error(r.error);
+      const s = r.state || (r.objects && r.sigs ? r : null);
+      if (s) { apply(s); emit(); }
+      return r;
+    } finally { busy.n--; busyListeners.forEach(f => f(busy.n)); }
+  };
+  const p = chain.then(run, run);
+  chain = p.catch(() => {});
+  return p;
+}
+
+export const refresh = () => call('state', { check: true });
+
+export async function upload(file) {
+  const res = await fetch('/api/fc/import?name=' + encodeURIComponent(file.name), { method: 'POST', body: await file.arrayBuffer() });
+  const r = await res.json();
+  if (r.error) throw new Error(r.error);
+  await refresh();
+  return r;
+}
+
+export async function download(fmt, objs = []) {
+  const res = await fetch(`/api/fc/export?fmt=${fmt}&objs=${objs.join(',')}`);
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'export failed');
+  return res.arrayBuffer();
+}
+
+export const b64 = s => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; };

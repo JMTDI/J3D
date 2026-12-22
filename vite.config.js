@@ -5,7 +5,9 @@ import { LAST_3MF, SCHEMA, allSettings, listProfiles, orcaConfig, plateTo3mf, sl
 import { importProfiles, removeUser } from './server/profiles.js';
 import * as library from './server/library.js';
 import { provider, search } from './server/search.js';
-import { readFile } from 'node:fs/promises';
+import { exportFile, fcStatus, importFile, rpc, stopFreecad } from './server/fcsession.js';
+import { access, announce, login } from './server/access.js';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readFile as readLast } from 'node:fs/promises';
 
@@ -22,9 +24,43 @@ function bridge() {
   const handler = async (req, res, next) => {
     const url = new URL(req.url, 'http://x');
     if (!url.pathname.startsWith('/api/')) return next();
-    // These endpoints run local programs, so only this machine may call them.
-    if (!/^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || '')) return json(res, 403, { error: 'local access only' });
+    // These endpoints run local programs: this machine is trusted; other devices (an iPad) need J3D_LAN=1 and the PIN.
+    if (url.pathname === '/api/auth' && req.method === 'POST') {
+      const r = login(req, JSON.parse((await body(req)).toString() || '{}').pin);
+      if (r.cookie) res.setHeader('Set-Cookie', r.cookie);
+      return json(res, r.cookie ? 200 : r.code, r.cookie ? { ok: true } : { error: r.error, auth: true });
+    }
+    const gate = access(req);
+    if (gate) return json(res, gate.code, gate.body);
     try {
+      if (url.pathname === '/api/fc/status') return json(res, 200, fcStatus());
+      if (url.pathname === '/api/fc/rpc' && req.method === 'POST') {
+        const { method, params } = JSON.parse((await body(req)).toString() || '{}');
+        try { return json(res, 200, await rpc(String(method), params || {})); } catch (e) { return json(res, 200, { error: e.message }); }
+      }
+      if (url.pathname === '/api/fc/export') {
+        const fmt = url.searchParams.get('fmt') || 'step', objs = (url.searchParams.get('objs') || '').split(',').filter(Boolean);
+        const path = await exportFile(fmt, objs.length ? objs : undefined);
+        try {
+          res.setHeader('Content-Type', 'application/octet-stream');
+          return res.end(await readFile(path));
+        } finally { rm(path, { force: true }); }
+      }
+      if (url.pathname === '/api/fc/import' && req.method === 'POST') {
+        try { return json(res, 200, await importFile(url.searchParams.get('name') || '', await body(req))); } catch (e) { return json(res, 200, { error: e.message }); }
+      }
+      if (url.pathname === '/api/ai' && req.method === 'POST') {
+        const a = JSON.parse((await body(req)).toString());
+        if (!/^https?:\/\//i.test(a.url || '')) return json(res, 400, { error: 'AI base URL must be http(s)' });
+        const get = a.method === 'GET';
+        const r = await fetch(a.url.replace(/\/$/, '') + String(a.path || '/chat/completions'), {
+          method: get ? 'GET' : 'POST', signal: AbortSignal.timeout(300000),
+          headers: { ...(get ? {} : { 'Content-Type': 'application/json' }), ...(a.key ? { Authorization: `Bearer ${a.key}` } : {}) },
+          body: get ? undefined : JSON.stringify(a.body ?? {}),
+        });
+        res.statusCode = r.status; res.setHeader('Content-Type', r.headers.get('content-type') || 'application/json');
+        return res.end(Buffer.from(await r.arrayBuffer()));
+      }
       if (url.pathname === '/api/library/providers') return json(res, 200, library.providers);
       if (url.pathname === '/api/library/search') {
         const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
@@ -140,9 +176,15 @@ function bridge() {
   };
   return {
     name: 'j3d-bridge',
-    configureServer(s) { s.middlewares.use(handler); },
-    configurePreviewServer(s) { s.middlewares.use(handler); },
+    configureServer(s) { s.middlewares.use(handler); s.httpServer?.once('listening', () => announce(s.config.server.port)); s.httpServer?.once('close', stopFreecad); },
+    configurePreviewServer(s) { s.middlewares.use(handler); s.httpServer?.once('listening', () => announce(s.config.preview.port)); s.httpServer?.once('close', stopFreecad); },
   };
 }
 
-export default { plugins: [bridge()] };
+// J3D_LAN=1 serves the app on the network (iPad, phone); those devices must enter the PIN printed at start.
+const lan = !!process.env.J3D_LAN;
+export default {
+  plugins: [bridge()],
+  server: { host: lan ? true : 'localhost', allowedHosts: lan ? true : undefined },
+  preview: { host: lan ? true : 'localhost', allowedHosts: lan ? true : undefined },
+};

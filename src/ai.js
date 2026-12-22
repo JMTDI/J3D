@@ -1,3 +1,5 @@
+import { aiChat, aiFetch } from './aiproxy.js';
+
 // Turns a text prompt into a list of parts: {type, position, size, rotation, color}
 // Units are millimetres, Y is up. The AI path uses any OpenAI-compatible chat endpoint.
 
@@ -16,18 +18,7 @@ export async function generate(prompt, cfg, history = []) {
 }
 
 async function aiGenerate(prompt, { url, key, model }, history) {
-  const res = await fetch(url.replace(/\/$/, '') + '/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-    signal: AbortSignal.timeout(300000),
-    body: JSON.stringify({
-      ...(model ? { model } : {}),
-      temperature: 0.7,
-      messages: [{ role: 'system', content: SYSTEM }, ...history, { role: 'user', content: prompt }],
-    }),
-  });
-  if (!res.ok) throw new Error(`AI request failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
-  const text = (await res.json()).choices?.[0]?.message?.content ?? '';
+  const text = await aiChat({ url, key, model }, [{ role: 'system', content: SYSTEM }, ...history, { role: 'user', content: prompt }], { temperature: 0.7 });
   const json = text.match(/\{[\s\S]*\}/);
   if (!json) throw new Error('AI returned no JSON');
   const out = JSON.parse(json[0]);
@@ -43,10 +34,7 @@ export const LOCAL_SERVERS = [
 ];
 
 export async function listModels(url, key) {
-  const res = await fetch(url.replace(/\/$/, '') + '/models', {
-    headers: key ? { Authorization: `Bearer ${key}` } : {},
-    signal: AbortSignal.timeout(3000),
-  });
+  const res = await aiFetch({ url, key }, '/models', undefined, { method: 'GET', timeout: 4000 });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return ((await res.json()).data || []).map(m => m.id);
 }
