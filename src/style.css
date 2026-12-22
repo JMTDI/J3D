@@ -663,3 +663,5 @@ body { box-sizing: border-box; padding-top: var(--sat); padding-left: env(safe-a
 button, summary, header, .fc-toolbar { -webkit-user-select: none; user-select: none; }
 #sync-banner { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--sat) + 52px); z-index: 90; display: flex; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 14px; background: #1b1c26; color: #e7e8ee; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 10px 30px rgba(0,0,0,.5); }
 #sync-banner button { border-radius: 10px; padding: 6px 12px; }
+/* iPadOS softens the top band of an installed app; extra space keeps the tab bar fully below it */
+@media (display-mode: standalone) { :root { --sat: calc(env(safe-area-inset-top, 0px) + 34px); } }
