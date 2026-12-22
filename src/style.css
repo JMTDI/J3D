@@ -665,3 +665,36 @@ button, summary, header, .fc-toolbar { -webkit-user-select: none; user-select: n
 #sync-banner button { border-radius: 10px; padding: 6px 12px; }
 /* iPadOS softens the top band of an installed app; extra space keeps the tab bar fully below it */
 @media (display-mode: standalone) { :root { --sat: calc(env(safe-area-inset-top, 0px) + 34px); } }
+
+/* ===================== Phone layout: bottom tab bar, one clear action ===================== */
+body[data-ws=device] #navcube-wrap, body[data-ws=device] #vp-bar, body[data-ws=device] #layer-ctl { display: none; }
+#tabs .i { display: none; }
+@media (max-width: 800px) {
+  :root { --nav: calc(60px + env(safe-area-inset-bottom, 0px)); }
+  body { padding-bottom: var(--nav); }
+  header { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--panel); gap: 4px; padding: 0 6px; }
+  header .logo { display: block; padding: 0 6px; font-size: 16px; }
+  body[data-ws=prepare] header .logo { display: none; }
+  #tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; height: var(--nav); padding-bottom: env(safe-area-inset-bottom, 0px); display: grid; grid-template-columns: repeat(4, 1fr); background: rgba(21,22,33,.96); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--line); }
+  #tabs button, #tabs button:hover, #tabs button.active { height: 100%; min-height: 0; border-radius: 0; padding: 6px 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; font-weight: 600; background: none; color: var(--muted); border: 0; box-shadow: none; position: relative; }
+  #tabs button.active { color: #9db4ff; }
+  #tabs button.active::before { content: ''; position: absolute; top: 0; left: 28%; right: 28%; height: 3px; border-radius: 0 0 3px 3px; background: var(--grad); }
+  #tabs .i { display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+  .hgroup .ghost, #print { font-size: 13px; gap: 6px; }
+  #print { padding: 0 14px; height: 36px; min-height: 36px; border-radius: 999px; white-space: nowrap; }
+  #undo, #redo, #settings, #m-left, #m-right { width: 40px; height: 40px; }
+  aside { bottom: var(--nav); }
+  #m-scrim { bottom: var(--nav); }
+  #toast { bottom: calc(var(--nav) + 12px); max-width: calc(100vw - 24px); text-align: center; }
+  .fc-views { gap: 6px; top: 66px; right: 8px; } .fc-views button { min-width: 48px; height: 38px; font-size: 12px; border-radius: 12px; }
+  .fc-toolbar, #tool-bar { -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); scrollbar-width: none; overscroll-behavior-x: contain; }
+  .fc-toolbar::-webkit-scrollbar, #tool-bar::-webkit-scrollbar { display: none; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; } .toolbar button { flex: 1 1 40%; min-height: 44px; }
+  #device-panel { padding: 12px 12px 24px; }
+  body[data-ws=prepare] #navcube-wrap { top: 112px; } body[data-ws=prepare] #layer-ctl { top: 250px; }
+  body[data-ws=device] #status { display: none; }
+  .fc-panel, .fc-panel.fc-right { width: auto; max-width: none; }
+  label input[type=range] { display: block; width: 100%; margin-top: 6px; }
+  #lib { padding-bottom: 12px; }
+  dialog { max-height: calc(100dvh - var(--nav) - 24px); }
+}
