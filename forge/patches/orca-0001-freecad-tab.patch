@@ -1,0 +1,718 @@
+diff --git a/resources/j3d/j3d_service.py b/resources/j3d/j3d_service.py
+new file mode 100644
+index 00000000..9ffb890b
+--- /dev/null
++++ b/resources/j3d/j3d_service.py
+@@ -0,0 +1,175 @@
++# J3D service for FreeCAD: newline-delimited JSON requests on stdin, one JSON reply per line on stdout.
++# Run inside the real FreeCAD (modded build or AppImage):
++#   freecadcmd -c "exec(open('j3d_service.py').read())"
++# The merged app keeps one of these alive and drives the live document through it.
++import base64
++import json
++import os
++import struct
++import sys
++import traceback
++
++import FreeCAD
++import Part
++
++# FreeCAD logs to fd 1; keep the real stdout for replies and send everything else to stderr.
++_out = os.fdopen(os.dup(1), 'w', buffering=1)
++os.dup2(2, 1)
++sys.stdout = sys.stderr
++
++doc = None
++EDITABLE = ('App::PropertyLength', 'App::PropertyDistance', 'App::PropertyFloat', 'App::PropertyInteger',
++            'App::PropertyAngle', 'App::PropertyBool', 'App::PropertyString', 'App::PropertyQuantity')
++
++
++def _doc():
++    global doc
++    if doc is None:
++        doc = FreeCAD.newDocument('J3D')
++    return doc
++
++
++def _obj(name):
++    o = _doc().getObject(name)
++    if o is None:
++        raise ValueError('no object named %r' % name)
++    return o
++
++
++def _val(v):
++    return v.Value if hasattr(v, 'Value') else v
++
++
++def m_ping(_):
++    return {'freecad': '.'.join(FreeCAD.Version()[:3]), 'doc': doc.Name if doc else None}
++
++
++def m_new(p):
++    global doc
++    doc = FreeCAD.newDocument(p.get('name', 'J3D'))
++    return {'doc': doc.Name}
++
++
++def m_open(p):
++    global doc
++    doc = FreeCAD.openDocument(p['path'])
++    return {'doc': doc.Name, 'objects': len(doc.Objects)}
++
++
++def m_save(p):
++    _doc().saveAs(p['path'])
++    return {'path': p['path']}
++
++
++def m_exec(p):
++    # trusted: only the parent process (the app) can talk to this pipe
++    env = {'FreeCAD': FreeCAD, 'App': FreeCAD, 'Part': Part, 'doc': _doc(), 'result': None}
++    exec(p['code'], env)
++    _doc().recompute()
++    return {'result': env.get('result')}
++
++
++def m_tree(_):
++    objs = []
++    for o in _doc().Objects:
++        props = {}
++        for n in o.PropertiesList:
++            t = o.getTypeIdOfProperty(n)
++            if t in EDITABLE and 'ReadOnly' not in o.getPropertyStatus(n) and 'Hidden' not in o.getPropertyStatus(n):
++                v = getattr(o, n)
++                props[n] = {'type': t, 'value': _val(v) if not isinstance(v, (str, bool)) else v}
++        objs.append({
++            'name': o.Name, 'label': o.Label, 'type': o.TypeId,
++            'parents': [p.Name for p in o.InList], 'children': [c.Name for c in o.OutList],
++            'shape': hasattr(o, 'Shape') and not o.Shape.isNull(), 'props': props,
++        })
++    return {'objects': objs}
++
++
++def m_set(p):
++    o = _obj(p['obj'])
++    setattr(o, p['prop'], p['value'])
++    return m_recompute({})
++
++
++def m_recompute(_):
++    d = _doc()
++    d.recompute()
++    bad = [{'name': o.Name, 'error': o.getStatusString()} for o in d.Objects if 'Invalid' in o.State or 'Error' in o.getStatusString()]
++    return {'ok': not bad, 'errors': bad}
++
++
++def _tops():
++    # visible leaf bodies: objects with a shape that nothing else consumes
++    d = _doc()
++    out = [o for o in d.Objects if hasattr(o, 'Shape') and not o.Shape.isNull() and not o.InList
++           and o.TypeId not in ('Sketcher::SketchObject',) and getattr(o, 'Visibility', True)]
++    return out or [o for o in d.Objects if hasattr(o, 'Shape') and not o.Shape.isNull() and o.Shape.Solids]
++
++
++def m_mesh(p):
++    tol = float(p.get('tol', 0.05))
++    names = p.get('objs')
++    items = [_obj(n) for n in names] if names else _tops()
++    bodies = []
++    for o in items:
++        shape = o.Shape
++        v, f = shape.tessellate(tol)
++        if not f:
++            continue
++        verts = struct.pack('<%df' % (3 * len(v)), *[c for pt in v for c in (pt.x, pt.y, pt.z)])
++        tris = struct.pack('<%dI' % (3 * len(f)), *[i for t in f for i in t])
++        bodies.append({
++            'name': o.Name, 'label': o.Label, 'volume': shape.Volume if shape.Solids else 0,
++            'bbox': [shape.BoundBox.XMin, shape.BoundBox.YMin, shape.BoundBox.ZMin, shape.BoundBox.XMax, shape.BoundBox.YMax, shape.BoundBox.ZMax],
++            'vertices': base64.b64encode(verts).decode(), 'triangles': base64.b64encode(tris).decode(),
++        })
++    return {'bodies': bodies, 'units': 'mm', 'up': 'Z'}
++
++
++def m_export(p):
++    items = [_obj(n) for n in p['objs']] if p.get('objs') else _tops()
++    import Import
++    import Mesh
++    fmt = p.get('format', 'step').lower()
++    if fmt in ('step', 'stp'):
++        Import.export(items, p['path'])
++    else:
++        Mesh.export(items, p['path'])
++    return {'path': p['path']}
++
++
++def m_params(_):
++    # spreadsheet aliases and Part primitive dimensions are what a user tunes in the merged app
++    out = []
++    for o in _doc().Objects:
++        if o.TypeId == 'Spreadsheet::Sheet':
++            for cell in o.getUsedCells() if hasattr(o, 'getUsedCells') else []:
++                a = o.getAlias(cell)
++                if a:
++                    out.append({'obj': o.Name, 'alias': a, 'cell': cell, 'value': o.get(a)})
++    return {'params': out}
++
++
++METHODS = {k[2:]: v for k, v in globals().items() if k.startswith('m_')}
++
++
++def serve():
++    for line in sys.stdin:
++        line = line.strip()
++        if not line:
++            continue
++        rid = None
++        try:
++            req = json.loads(line)
++            rid = req.get('id')
++            fn = METHODS.get(req.get('method'))
++            if not fn:
++                raise ValueError('unknown method %r' % req.get('method'))
++            res = {'id': rid, 'ok': True, 'result': fn(req.get('params') or {})}
++        except Exception as e:  # report to the caller; keep the service alive
++            res = {'id': rid, 'ok': False, 'error': str(e), 'trace': traceback.format_exc(limit=3)}
++        _out.write(json.dumps(res) + '\n')
++
++
++serve()
+diff --git a/src/slic3r/CMakeLists.txt b/src/slic3r/CMakeLists.txt
+index 9194682b..d1957626 100644
+--- a/src/slic3r/CMakeLists.txt
++++ b/src/slic3r/CMakeLists.txt
+@@ -873,6 +873,8 @@ if (SLIC3R_CAD)
+         GUI/CAD/DesignInteraction.hpp
+         GUI/CAD/SketchInlineEditor.cpp
+         GUI/CAD/SketchInlineEditor.hpp
++        GUI/CAD/FreeCadPanel.cpp
++        GUI/CAD/FreeCadPanel.hpp
+         GUI/CAD/McpControl.cpp
+         GUI/CAD/McpControl.hpp
+     )
+diff --git a/src/slic3r/GUI/CAD/FreeCadPanel.cpp b/src/slic3r/GUI/CAD/FreeCadPanel.cpp
+new file mode 100644
+index 00000000..3d271901
+--- /dev/null
++++ b/src/slic3r/GUI/CAD/FreeCadPanel.cpp
+@@ -0,0 +1,379 @@
++#include "slic3r/GUI/CAD/FreeCadPanel.hpp"
++
++#include "libslic3r/TriangleMesh.hpp"
++#include "libslic3r/Utils.hpp"
++#include "slic3r/GUI/GUI_App.hpp"
++#include "slic3r/GUI/GUI_ObjectList.hpp"
++#include "slic3r/GUI/I18N.hpp"
++#include "slic3r/GUI/MainFrame.hpp"
++
++#include <nlohmann/json.hpp>
++#include <boost/log/trivial.hpp>
++
++#include <wx/base64.h>
++#include <wx/button.h>
++#include <wx/filedlg.h>
++#include <wx/filename.h>
++#include <wx/listbox.h>
++#include <wx/msgdlg.h>
++#include <wx/process.h>
++#include <wx/scrolwin.h>
++#include <wx/sizer.h>
++#include <wx/stattext.h>
++#include <wx/stdpaths.h>
++#include <wx/stopwatch.h>
++#include <wx/textctrl.h>
++#include <wx/tokenzr.h>
++#include <wx/txtstrm.h>
++#include <wx/utils.h>
++
++#include <cstdlib>
++#include <cstring>
++
++namespace Slic3r { namespace GUI {
++
++using json = nlohmann::json;
++
++namespace {
++
++// FreeCAD's command-line binary: J3D_FREECAD, a FreeCAD built by the forge, the AppImage, then PATH.
++wxString find_freecad()
++{
++    std::vector<wxString> cands;
++    if (const char* e = std::getenv("J3D_FREECAD"))
++        cands.emplace_back(wxString::FromUTF8(e));
++    const wxString home = wxFileName::GetHomeDir();
++    cands.push_back(home + "/j3d-forge/freecad/build/release/bin/FreeCADCmd");
++    cands.push_back(home + "/AppImages/freecad.appimage");
++    for (const wxString& c : cands)
++        if (wxFileExists(c))
++            return c;
++    wxString on_path;
++    if (wxGetEnv("PATH", &on_path)) {
++        wxStringTokenizer t(on_path, ":");
++        while (t.HasMoreTokens()) {
++            const wxString p = t.GetNextToken() + "/freecadcmd";
++            if (wxFileExists(p))
++                return p;
++        }
++    }
++    return wxString();
++}
++
++wxString find_service_script()
++{
++    if (const char* e = std::getenv("J3D_FREECAD_SERVICE"))
++        return wxString::FromUTF8(e);
++    const wxString bundled = from_u8(resources_dir()) + "/j3d/j3d_service.py";
++    if (wxFileExists(bundled))
++        return bundled;
++    return wxFileName::GetHomeDir() + "/J3D/forge/freecad/j3d_service.py";
++}
++
++} // namespace
++
++FreeCadPanel::FreeCadPanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
++{
++    auto* root = new wxBoxSizer(wxVERTICAL);
++
++    auto* bar = new wxBoxSizer(wxHORIZONTAL);
++    auto* b_open      = new wxButton(this, wxID_ANY, _L("Open .FCStd / STEP..."));
++    auto* b_recompute = new wxButton(this, wxID_ANY, _L("Recompute"));
++    auto* b_commit    = new wxButton(this, wxID_ANY, _L("Commit to Plate"));
++    bar->Add(b_open, 0, wxALL, 4);
++    bar->Add(b_recompute, 0, wxALL, 4);
++    bar->AddStretchSpacer();
++    bar->Add(b_commit, 0, wxALL, 4);
++    root->Add(bar, 0, wxEXPAND);
++
++    auto* mid = new wxBoxSizer(wxHORIZONTAL);
++    m_tree = new wxListBox(this, wxID_ANY, wxDefaultPosition, wxSize(260, -1));
++    m_props = new wxScrolledWindow(this, wxID_ANY);
++    m_props->SetScrollRate(0, 10);
++    m_props->SetSizer(new wxBoxSizer(wxVERTICAL));
++    mid->Add(m_tree, 0, wxEXPAND | wxALL, 4);
++    mid->Add(m_props, 1, wxEXPAND | wxALL, 4);
++    root->Add(mid, 1, wxEXPAND);
++
++    auto* run = new wxBoxSizer(wxHORIZONTAL);
++    m_script = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(-1, 70), wxTE_MULTILINE);
++    m_script->SetHint(_L("FreeCAD Python: doc, FreeCAD and Part are available, e.g. b = doc.addObject('Part::Box','Box'); b.Length = 30"));
++    auto* b_run = new wxButton(this, wxID_ANY, _L("Run"));
++    run->Add(m_script, 1, wxEXPAND | wxALL, 4);
++    run->Add(b_run, 0, wxALIGN_CENTER_VERTICAL | wxALL, 4);
++    root->Add(run, 0, wxEXPAND);
++
++    m_status = new wxStaticText(this, wxID_ANY, _L("FreeCAD is not started yet."));
++    root->Add(m_status, 0, wxEXPAND | wxALL, 6);
++    SetSizer(root);
++
++    b_open->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_open(); });
++    b_recompute->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_recompute(); });
++    b_commit->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_commit(); });
++    b_run->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_run_script(); });
++    m_tree->Bind(wxEVT_LISTBOX, [this](wxCommandEvent& e) { show_props(e.GetSelection()); });
++}
++
++FreeCadPanel::~FreeCadPanel() { stop_service(); }
++
++void FreeCadPanel::set_status(const wxString& s) { m_status->SetLabel(s); }
++
++void FreeCadPanel::on_tab_shown()
++{
++    if (ensure_service() && m_objs.empty())
++        refresh_tree();
++}
++
++bool FreeCadPanel::ensure_service()
++{
++    if (m_proc != nullptr)
++        return true;
++    const wxString fc = find_freecad();
++    if (fc.empty()) {
++        set_status(_L("FreeCAD not found. Set J3D_FREECAD to freecadcmd (or the FreeCAD AppImage)."));
++        return false;
++    }
++    const wxString script = find_service_script();
++    if (!wxFileExists(script)) {
++        set_status(_L("FreeCAD service script not found: ") + script);
++        return false;
++    }
++    wxString py = script;
++    py.Replace("\\", "\\\\");
++    py.Replace("'", "\\'");
++    const wxString code = "exec(open('" + py + "').read())";
++
++    wxExecuteEnv env;
++    wxGetEnvMap(&env.env);
++    env.env["QT_QPA_PLATFORM"] = "offscreen";
++
++    m_proc = new wxProcess(wxPROCESS_REDIRECT);
++    const wchar_t* argv[] = { fc.wc_str(), L"-c", code.wc_str(), nullptr };
++    const long pid = wxExecute(argv, wxEXEC_ASYNC, m_proc, &env);
++    if (pid == 0) {
++        delete m_proc;
++        m_proc = nullptr;
++        set_status(_L("Could not start FreeCAD."));
++        return false;
++    }
++    set_status(_L("Starting FreeCAD..."));
++    const std::string r = call("ping", "{}", 120000);
++    if (r.empty())
++        return false;
++    set_status(wxString::Format(_L("FreeCAD %s is running."), wxString::FromUTF8(json::parse(r).value("freecad", "?"))));
++    return true;
++}
++
++void FreeCadPanel::stop_service()
++{
++    if (m_proc == nullptr)
++        return;
++    m_proc->CloseOutput(); // end of input makes the service exit
++    m_proc->Detach();      // wx deletes the object when the child is gone
++    m_proc = nullptr;
++}
++
++std::string FreeCadPanel::call(const std::string& method, const std::string& params_json, int timeout_ms)
++{
++    if (m_proc == nullptr || m_proc->GetOutputStream() == nullptr)
++        return {};
++    const long id = m_next_id++;
++    json req = { {"id", id}, {"method", method}, {"params", json::parse(params_json)} };
++    const std::string line = req.dump() + "\n";
++    m_proc->GetOutputStream()->Write(line.data(), line.size());
++
++    wxInputStream* in = m_proc->GetInputStream();
++    wxStopWatch sw;
++    for (;;) {
++        size_t nl;
++        while ((nl = m_rx.find('\n')) != std::string::npos) {
++            const std::string msg = m_rx.substr(0, nl);
++            m_rx.erase(0, nl + 1);
++            json rep = json::parse(msg, nullptr, false);
++            if (rep.is_discarded() || rep.value("id", 0L) != id)
++                continue; // stray output; keep waiting for our reply
++            if (!rep.value("ok", false)) {
++                set_status(wxString::FromUTF8(rep.value("error", std::string("FreeCAD error"))));
++                return {};
++            }
++            return rep["result"].dump();
++        }
++        if (in->CanRead()) {
++            char buf[65536];
++            in->Read(buf, sizeof buf);
++            m_rx.append(buf, in->LastRead());
++        } else if (!wxProcess::Exists(static_cast<int>(m_proc->GetPid()))) {
++            set_status(_L("FreeCAD stopped unexpectedly."));
++            stop_service();
++            return {};
++        } else if (sw.Time() > timeout_ms) {
++            set_status(_L("FreeCAD did not answer in time."));
++            return {};
++        } else {
++            wxMilliSleep(5);
++        }
++    }
++}
++
++void FreeCadPanel::refresh_tree()
++{
++    const std::string r = call("tree", "{}");
++    if (r.empty())
++        return;
++    m_objs.clear();
++    m_tree->Clear();
++    for (const json& o : json::parse(r)["objects"]) {
++        Obj ob;
++        ob.name = o.value("name", "");
++        ob.label = o.value("label", ob.name);
++        ob.type = o.value("type", "");
++        ob.shape = o.value("shape", false);
++        for (auto it = o["props"].begin(); it != o["props"].end(); ++it) {
++            Prop p;
++            p.name = it.key();
++            p.type = it.value().value("type", "");
++            p.value = it.value()["value"].is_string() ? it.value()["value"].get<std::string>() : it.value()["value"].dump();
++            ob.props.push_back(std::move(p));
++        }
++        m_tree->Append(wxString::FromUTF8(ob.label) + " (" + wxString::FromUTF8(ob.type) + ")");
++        m_objs.push_back(std::move(ob));
++    }
++    if (m_sel >= 0 && m_sel < int(m_objs.size())) {
++        m_tree->SetSelection(m_sel);
++        show_props(m_sel);
++    } else {
++        show_props(-1);
++    }
++}
++
++void FreeCadPanel::show_props(int index)
++{
++    m_sel = index;
++    m_props->GetSizer()->Clear(true);
++    if (index >= 0 && index < int(m_objs.size())) {
++        for (const Prop& p : m_objs[index].props) {
++            auto* row = new wxBoxSizer(wxHORIZONTAL);
++            row->Add(new wxStaticText(m_props, wxID_ANY, wxString::FromUTF8(p.name)), 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8);
++            auto* edit = new wxTextCtrl(m_props, wxID_ANY, wxString::FromUTF8(p.value), wxDefaultPosition, wxSize(160, -1), wxTE_PROCESS_ENTER);
++            row->Add(edit, 0);
++            m_props->GetSizer()->Add(row, 0, wxEXPAND | wxALL, 3);
++            const std::string obj = m_objs[index].name, prop = p.name, type = p.type;
++            edit->Bind(wxEVT_TEXT_ENTER, [this, obj, prop, type, edit](wxCommandEvent&) {
++                const std::string text = edit->GetValue().utf8_string();
++                json value;
++                if (type == "App::PropertyBool")
++                    value = (text == "1" || text == "true" || text == "True");
++                else if (type == "App::PropertyString")
++                    value = text;
++                else if (type == "App::PropertyInteger")
++                    value = std::strtol(text.c_str(), nullptr, 10);
++                else
++                    value = std::strtod(text.c_str(), nullptr);
++                json params = { {"obj", obj}, {"prop", prop}, {"value", value} };
++                const std::string r = call("set", params.dump());
++                if (!r.empty()) {
++                    const json rr = json::parse(r);
++                    set_status(rr.value("ok", false) ? _L("Recomputed.") : _L("Recompute reported errors; see the object tree."));
++                    refresh_tree();
++                }
++            });
++        }
++    }
++    m_props->FitInside();
++    m_props->Layout();
++}
++
++void FreeCadPanel::on_open()
++{
++    if (!ensure_service())
++        return;
++    wxFileDialog dlg(this, _L("Open in FreeCAD"), wxEmptyString, wxEmptyString,
++                     "FreeCAD / STEP (*.FCStd;*.step;*.stp)|*.FCStd;*.step;*.stp", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
++    if (dlg.ShowModal() != wxID_OK)
++        return;
++    const std::string path = dlg.GetPath().utf8_string();
++    std::string code;
++    if (wxFileName(dlg.GetPath()).GetExt().Lower() == "fcstd") {
++        json params = { {"path", path} };
++        if (call("open", params.dump()).empty())
++            return;
++    } else {
++        json p = { {"code", "import Import\nImport.insert(" + json(path).dump() + ", doc.Name)"} };
++        if (call("exec", p.dump()).empty())
++            return;
++    }
++    m_sel = -1;
++    refresh_tree();
++    set_status(_L("Opened ") + dlg.GetFilename());
++}
++
++void FreeCadPanel::on_run_script()
++{
++    if (!ensure_service())
++        return;
++    json params = { {"code", m_script->GetValue().utf8_string()} };
++    if (call("exec", params.dump()).empty())
++        return;
++    refresh_tree();
++    set_status(_L("Script ran."));
++}
++
++void FreeCadPanel::on_recompute()
++{
++    if (!ensure_service())
++        return;
++    if (!call("recompute", "{}").empty())
++        set_status(_L("Recomputed."));
++    refresh_tree();
++}
++
++void FreeCadPanel::on_commit()
++{
++    if (!ensure_service())
++        return;
++    const std::string r = call("mesh", "{\"tol\":0.05}", 120000);
++    if (r.empty())
++        return;
++    std::vector<TriangleMesh> meshes;
++    std::vector<wxString>     names;
++    for (const json& b : json::parse(r)["bodies"]) {
++        const wxMemoryBuffer vb = wxBase64Decode(wxString::FromUTF8(b.value("vertices", "")));
++        const wxMemoryBuffer tb = wxBase64Decode(wxString::FromUTF8(b.value("triangles", "")));
++        const size_t nv = vb.GetDataLen() / 12, nt = tb.GetDataLen() / 12;
++        if (nv == 0 || nt == 0)
++            continue;
++        std::vector<float>    v(nv * 3);
++        std::vector<uint32_t> t(nt * 3);
++        std::memcpy(v.data(), vb.GetData(), nv * 12);
++        std::memcpy(t.data(), tb.GetData(), nt * 12);
++        indexed_triangle_set its;
++        its.vertices.reserve(nv);
++        for (size_t i = 0; i < nv; ++i)
++            its.vertices.emplace_back(v[3 * i], v[3 * i + 1], v[3 * i + 2]);
++        its.indices.reserve(nt);
++        for (size_t i = 0; i < nt; ++i)
++            its.indices.emplace_back(int(t[3 * i]), int(t[3 * i + 1]), int(t[3 * i + 2]));
++        meshes.emplace_back(its);
++        names.push_back(wxString::FromUTF8(b.value("label", "FreeCAD Body")));
++    }
++    if (meshes.empty()) {
++        set_status(_L("Nothing to commit: the FreeCAD document has no solid shapes."));
++        return;
++    }
++    ObjectList* obj_list = wxGetApp().obj_list();
++    if (obj_list == nullptr)
++        return;
++    if (meshes.size() == 1) {
++        obj_list->load_mesh_object(meshes[0], names[0]);
++    } else {
++        std::vector<std::pair<const TriangleMesh*, wxString>> parts;
++        for (size_t i = 0; i < meshes.size(); ++i)
++            parts.emplace_back(&meshes[i], names[i]);
++        obj_list->load_mesh_object(parts, _L("FreeCAD Assembly"));
++    }
++    set_status(wxString::Format(_L("Sent %d body(ies) to the plate."), int(meshes.size())));
++    if (wxGetApp().mainframe != nullptr)
++        wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
++}
++
++}} // namespace Slic3r::GUI
+diff --git a/src/slic3r/GUI/CAD/FreeCadPanel.hpp b/src/slic3r/GUI/CAD/FreeCadPanel.hpp
+new file mode 100644
+index 00000000..c5d747af
+--- /dev/null
++++ b/src/slic3r/GUI/CAD/FreeCadPanel.hpp
+@@ -0,0 +1,62 @@
++#ifndef slic3r_GUI_FreeCadPanel_hpp_
++#define slic3r_GUI_FreeCadPanel_hpp_
++
++// FreeCAD tab: the real FreeCAD runs as a child process (forge/freecad/j3d_service.py) and its live
++// document is edited from here. Dimensions are edited in place, FreeCAD recomputes, and "Commit to
++// Plate" sends the tessellated bodies to Prepare as ordinary model objects.
++
++#include <wx/panel.h>
++#include <wx/string.h>
++#include <string>
++#include <vector>
++
++class wxButton;
++class wxListBox;
++class wxProcess;
++class wxScrolledWindow;
++class wxStaticText;
++class wxTextCtrl;
++
++namespace Slic3r { namespace GUI {
++
++class FreeCadPanel : public wxPanel
++{
++public:
++    explicit FreeCadPanel(wxWindow* parent);
++    ~FreeCadPanel() override;
++
++    // Called when the tab becomes visible: starts FreeCAD on first use.
++    void on_tab_shown();
++
++private:
++    struct Prop { std::string name; std::string type; std::string value; };
++    struct Obj  { std::string name, label, type; bool shape{false}; std::vector<Prop> props; };
++
++    bool       ensure_service();
++    void       stop_service();
++    // One request/reply round trip; returns the reply's "result" as JSON text or empty (status shows why).
++    std::string call(const std::string& method, const std::string& params_json, int timeout_ms = 60000);
++
++    void refresh_tree();
++    void show_props(int index);
++    void on_open();
++    void on_run_script();
++    void on_recompute();
++    void on_commit();
++    void set_status(const wxString& s);
++
++    wxProcess*        m_proc{nullptr};
++    std::string       m_rx;       // bytes read but not yet split into lines
++    long              m_next_id{1};
++    std::vector<Obj>  m_objs;
++    int               m_sel{-1};
++
++    wxListBox*        m_tree{nullptr};
++    wxScrolledWindow* m_props{nullptr};
++    wxTextCtrl*       m_script{nullptr};
++    wxStaticText*     m_status{nullptr};
++};
++
++}} // namespace Slic3r::GUI
++
++#endif
+diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
+index 1e1cdbb7..3f2087a7 100644
+--- a/src/slic3r/GUI/MainFrame.cpp
++++ b/src/slic3r/GUI/MainFrame.cpp
+@@ -96,6 +96,7 @@
+ #include "Plater.hpp"
+ #ifdef SLIC3R_CAD
+ #include "slic3r/GUI/CAD/DesignPanel.hpp"
++#include "slic3r/GUI/CAD/FreeCadPanel.hpp"
+ #include "slic3r/GUI/CAD/McpControl.hpp"
+ #endif
+ #include "WebViewDialog.hpp"
+@@ -1251,6 +1252,10 @@ void MainFrame::update_layout()
+             m_design_page->Reparent(m_tabpanel);
+             m_tabpanel->InsertPage(prepare_pos++, TAB_ID_DESIGN, m_design_page, _L("Design"), "tab_design_active");
+         }
++        if (m_freecad_page != nullptr) {
++            m_freecad_page->Reparent(m_tabpanel);
++            m_tabpanel->InsertPage(prepare_pos++, TAB_ID_FREECAD, m_freecad_page, _L("FreeCAD"), "tab_design_active");
++        }
+ #endif
+         m_tabpanel->InsertPage(prepare_pos, TAB_ID_PREPARE, m_plater, _L("Prepare"), "tab_3d_active");
+         m_tabpanel->InsertPage(prepare_pos + 1, TAB_ID_PREVIEW, m_plater, _L("Preview"), "tab_preview_active");
+@@ -1549,6 +1554,9 @@ void MainFrame::init_tabpanel() {
+             DesignPanel::ensure()->on_tab_shown();
+         }
+ #endif
++        else if (m_freecad_page != nullptr && panel == m_freecad_page) {
++            m_freecad_page->on_tab_shown();
++        }
+         else if (panel == m_monitor_page) {
+             //monitor
+         }
+@@ -1605,6 +1613,9 @@ void MainFrame::init_tabpanel() {
+         m_lazy_pages.push_back(m_design_page);
+         start_mcp_control_if_enabled();   // opens the MCP socket iff ORCA_CAD_MCP is set
+     }
++    // The FreeCAD tab is cheap to build: the FreeCAD process only starts when the tab is first shown.
++    if (wxGetApp().is_editor())
++        m_freecad_page = new FreeCadPanel(this);
+ #endif
+ 
+     create_preset_tabs();
+diff --git a/src/slic3r/GUI/MainFrame.hpp b/src/slic3r/GUI/MainFrame.hpp
+index d4ca99a5..9c34e371 100644
+--- a/src/slic3r/GUI/MainFrame.hpp
++++ b/src/slic3r/GUI/MainFrame.hpp
+@@ -41,6 +41,7 @@
+ #define TAB_ID_HOME          "home"
+ #ifdef SLIC3R_CAD
+ #define TAB_ID_DESIGN        "design"
++#define TAB_ID_FREECAD       "freecad"
+ #endif
+ #define TAB_ID_PREPARE       "prepare"
+ #define TAB_ID_PREVIEW       "preview"
+@@ -94,6 +95,7 @@ template <class Panel> class LazyPage;
+ class Plater;
+ #ifdef SLIC3R_CAD
+ class DesignPanel;
++class FreeCadPanel;
+ #endif
+ class MainFrame;
+ class WebViewPanel;
+@@ -517,6 +519,7 @@ public:
+     // through LazyInstance's statics, and show_device() only moves pages in and out of the book.
+ #ifdef SLIC3R_CAD
+     LazyPage<DesignPanel>* m_design_page { nullptr };
++    FreeCadPanel*          m_freecad_page { nullptr };   // J3D: the real FreeCAD, driven as a child process
+     // The Design panel when its tab is the one on screen, else null. Edit > Undo/Redo act on
+     // the tab that is shown: its own history when that is Design, the plater's otherwise.
+     DesignPanel*           shown_design_panel() const;
