@@ -1,5 +1,3 @@
-import { cadqueryStatus, installCadquery } from './server/cadquery.js';
-import { freecadPath, openInFreecad, removeDir, runScript } from './server/freecad.js';
 import { read3mf } from './server/threemf.js';
 import { LAST_3MF, SCHEMA, allSettings, listProfiles, orcaConfig, plateTo3mf, slice } from './server/orca.js';
 import { importProfiles, removeUser } from './server/profiles.js';
@@ -97,28 +95,6 @@ function bridge() {
         if (!q) return json(res, 400, { error: 'missing q' });
         return json(res, 200, await search(q, Math.min(+url.searchParams.get('n') || 5, 10), req.headers['x-serper-key']));
       }
-      if (url.pathname === '/api/cadquery/status') return json(res, 200, await cadqueryStatus());
-      if (url.pathname === '/api/cadquery/install' && req.method === 'POST') { installCadquery(); return json(res, 200, await cadqueryStatus()); }
-      if (url.pathname === '/api/freecad/status') return json(res, 200, { available: !!freecadPath() });
-      if (url.pathname === '/api/freecad/run' && req.method === 'POST') {
-        const { dir, result } = await runScript((await body(req)).toString());
-        try {
-          if (!result.ok) return json(res, 200, result);
-          return json(res, 200, { ...result, stl: (await readFile(join(dir, 'out.stl'))).toString('base64'), step: (await readFile(join(dir, 'out.step'))).toString('base64') });
-        } finally { await removeDir(dir); }
-      }
-      if ((url.pathname === '/api/freecad/drawing' || url.pathname === '/api/freecad/fem') && req.method === 'POST') {
-        const { script, params } = JSON.parse((await body(req)).toString());
-        const { dir, result } = await runScript(String(script), false, { mode: url.pathname.endsWith('fem') ? 'fem' : 'drawing', params: params || {} });
-        await removeDir(dir);
-        return json(res, 200, result);
-      }
-      if (url.pathname === '/api/freecad/open' && req.method === 'POST') {
-        const data = await body(req);
-        await openInFreecad(url.searchParams.get('kind') === 'script' ? { script: data.toString() } : { stl: data });
-        return json(res, 200, { ok: true });
-      }
-
       if (url.pathname === '/api/slicer') {
         const { profiles } = orcaConfig();
         if (!profiles) return json(res, 200, { available: !!process.env.J3D_SLICER_CMD, processes: [], filaments: [] });

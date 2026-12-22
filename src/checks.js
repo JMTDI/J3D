@@ -1,8 +1,6 @@
 // Pre-print checks: bed fit, overhangs, thin walls, hole tolerances and (when a stress test has run) strength.
 // Everything runs in the browser on the scene meshes; hole sizes come from the Model tree.
 import { box, worldTris } from './geom.js';
-import * as design from './design.js';
-import * as analyze from './analyze.js';
 
 const $ = id => document.getElementById(id);
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -10,9 +8,7 @@ let ctx;
 
 const RANK = { pass: 0, info: 0, warn: 1, fail: 2 };
 const worst = list => list.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'pass');
-const SCREWS = [2, 2.5, 3, 4, 5, 6, 8, 10, 12];
 // Typical FDM yield strengths (MPa) along the layers; printed parts are weaker across layers, so they are derated.
-const YIELD = { pla: [50, 0.5], petg: [45, 0.5], abs: [40, 0.5], aluminium: [270, 1], steel: [250, 1] };
 
 const normals = tris => {
   const n = new Float32Array(tris.length / 3);
@@ -88,43 +84,6 @@ async function thickness(tris, nrm, onProgress) {
   return out.sort((a, b) => a - b);
 }
 
-// Hole diameters declared in the Model tree: Hole features, sketch circles, cut cylinders, CadQuery hole parameters.
-export function holeDiameters() {
-  const out = [];
-  const snap = design.snapshot();
-  snap.bodies.forEach(b => b.features.forEach(f => {
-    if (f.enabled === false) return;
-    const where = `${b.name}`;
-    if (f.type === 'hole') out.push({ d: 2 * f.r, where });
-    else if (f.type === 'cylinder' && f.op === 'cut') out.push({ d: 2 * f.r, where });
-    else if (f.type === 'csketch' || f.type === 'sketch') {
-      for (const c of String(f.circles || '').split(/[;\n]/)) { const r = +c.split(',')[2]; if (r > 0) out.push({ d: 2 * r, where }); }
-    } else if (f.type === 'cadquery') {
-      for (const p of design.cqParams(f.code)) if (/hole|bore/i.test(p.name) && p.value > 0) out.push({ d: p.value, where: `${where} (${p.name})` });
-    }
-  }));
-  return out;
-}
-
-function holeCheck() {
-  const holes = holeDiameters();
-  if (!holes.length) return { id: 'holes', label: 'Hole tolerances', status: 'info', detail: 'No holes found in the Model tree to check.' };
-  const issues = [], seen = new Set();
-  for (const h of holes) {
-    const key = `${h.d.toFixed(2)}|${h.where}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const n = SCREWS.reduce((a, b) => (Math.abs(b - h.d) < Math.abs(a - h.d) ? b : a));
-    if (h.d < 1) issues.push({ s: 'fail', t: `Ø${h.d.toFixed(1)} mm hole (${h.where}) is too small to print reliably` });
-    else if (h.d >= n - 0.3 && h.d < n + 0.25) issues.push({ s: 'warn', t: `Ø${h.d.toFixed(2)} mm hole (${h.where}) is a tight fit for a ${n} mm screw or pin: FDM holes print about 0.2 mm small. Use Ø${(n + 0.4).toFixed(1)} mm for clearance.` });
-  }
-  const mates = design.snapshot();
-  if (!mates.fuse) for (const b of mates.bodies) if (b.mate.mode !== 'none' && b.mate.ref >= 0 && (+b.mate.gap || 0) < 0.2 && b.features.length)
-    issues.push({ s: 'info', t: `${b.name} mates with a ${+b.mate.gap || 0} mm gap. Sliding or snap fits need 0.2–0.4 mm (FDM accuracy is about ±0.5 mm); fine if you will glue it.` });
-  const status = worst(issues.map(i => i.s));
-  return { id: 'holes', label: 'Hole tolerances', status, detail: issues.length ? issues.map(i => i.t).join('\n') : `${holes.length} hole(s) have printable clearance.` };
-}
-
 function bedChecks(items, bed) {
   const rows = [];
   const fit = [];
@@ -171,16 +130,6 @@ async function perObject(it, onProgress) {
   return rows;
 }
 
-function stressCheck() {
-  const r = analyze.femSummary();
-  if (!r) return { id: 'stress', label: 'Strength (stress test)', status: 'info', detail: 'No stress test has run on this model yet.', action: 'fem' };
-  const [yieldMpa, knock] = YIELD[r.material] || YIELD.pla;
-  const allow = yieldMpa * knock, sf = allow / Math.max(r.max_vm, 1e-9);
-  return { id: 'stress', label: 'Strength (stress test)', status: sf >= 2 ? 'pass' : sf >= 1 ? 'warn' : 'fail',
-    detail: `Peak von Mises stress ${r.max_vm.toPrecision(3)} MPa against ${allow.toFixed(0)} MPa usable strength (${r.material.toUpperCase()}${knock < 1 ? `, derated ${knock * 100}% for layer lines` : ''}): safety factor ${sf.toFixed(1)}. ${sf >= 2 ? 'Good margin.' : sf >= 1 ? 'Marginal: thicken the stressed area, add fillets, or use a stronger material.' : 'Expected to break under this load: reinforce it or print it stronger.'}  Deflection ${r.max_disp.toPrecision(3)} mm.`,
-    action: 'fem' };
-}
-
 export async function runChecks(onProgress = () => {}) {
   const bed = ctx.cfg().bed;
   const THREE = ctx.THREE;
@@ -188,7 +137,6 @@ export async function runChecks(onProgress = () => {}) {
   if (!items.length) return null;
   const rows = [...bedChecks(items, bed)];
   for (let i = 0; i < items.length; i++) rows.push(...await perObject(items[i], p => onProgress((i + p) / items.length)));
-  rows.push(holeCheck(), stressCheck());
   return rows;
 }
 
@@ -207,12 +155,6 @@ function render(rows) {
     const li = document.createElement('li');
     li.className = 'chk ' + r.status;
     li.innerHTML = `<span class="badge">${label[r.status]}</span><div><b>${esc(r.label)}</b><div class="muted">${esc(r.detail).replace(/\n/g, '<br>')}</div></div>`;
-    if (r.action === 'fem') {
-      const b = document.createElement('button');
-      b.textContent = r.status === 'info' ? 'Run stress test' : 'Re-run'; b.className = 'sm';
-      b.onclick = () => { $('chk-dlg').close(); $('an-fem').click(); };
-      li.appendChild(b);
-    }
     list.appendChild(li);
   }
   const w = worst(rows.map(r => r.status));

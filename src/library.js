@@ -1,12 +1,16 @@
-// Model library: search Thingiverse / Printables, import a link or a local file, and drop the result into the scene.
+// Library workspace: search Thingiverse / MakerWorld / Printables, import a link or a file, and reopen saved FreeCAD projects.
+// Models can go to the Prepare plate or into the CAD workspace as a mesh to edit.
 import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { import3mf } from './orca.js';
 import { setWorkspace } from './prepare.js';
+import { call, upload } from './fc/rpc.js';
+import { ic } from './fc/icons.js';
 
 const $ = id => document.getElementById(id);
-let ctx, seq = 0, page = 1, last = null;
+let ctx, seq = 0, page = 1, query = '', tab = 'discover', busy = false;
+let root;
 
 const tokenHeader = () => {
   const t = $('lib-token').value.trim(), m = $('lib-mwtoken').value.trim();
@@ -61,90 +65,164 @@ export async function importBuffer(buf, filename) {
   else ctx.toast(`Added ${filename}`, 3000);
 }
 
-async function fetchAndImport(url, name) {
+async function fetchFile(url, name) {
   const r = await fetch('/api/library/download?url=' + encodeURIComponent(url), { headers: tokenHeader() });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `download failed (${r.status})`);
-  const fname = name || decodeURIComponent(r.headers.get('X-File-Name') || 'model.stl');
-  await importBuffer(await r.arrayBuffer(), fname);
-  return fname;
+  return { name: name || decodeURIComponent(r.headers.get('X-File-Name') || 'model.stl'), buf: await r.arrayBuffer() };
 }
 
-const msg = t => { $('lib-msg').textContent = t || ''; };
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const msg = (t, bad) => { const m = root.querySelector('.lib-msg'); m.textContent = t || ''; m.classList.toggle('bad', !!bad); m.hidden = !t; };
 
 function card(it) {
-  const c = el('div', 'lib-card');
-  const img = el('div', 'lib-thumb');
-  if (it.thumb) img.style.backgroundImage = `url("${it.thumb}")`;
-  c.append(img, el('b', '', it.name), el('span', 'muted', [it.author, it.likes != null && it.likes + ' likes'].filter(Boolean).join(' · ')));
+  const c = document.createElement('button');
+  c.type = 'button'; c.className = 'lib-card';
+  c.innerHTML = `<div class="lib-thumb"${it.thumb ? ` style="background-image:url('${esc(it.thumb)}')"` : ''}>${it.thumb ? '' : ic('box')}</div>
+    <b>${esc(it.name)}</b><span>${esc([it.author, it.likes != null && '♥ ' + it.likes].filter(Boolean).join(' · '))}</span>`;
   c.onclick = () => openModel(it);
   return c;
 }
 
+// Edit in CAD: an STL goes into the live FreeCAD document as an editable mesh object
+async function toCad(buf, name) {
+  if (!/\.stl$/i.test(name)) throw new Error('only STL files can be opened in CAD. Use "Add to plate" for this one.');
+  await upload(new File([buf], name));
+  setWorkspace('cad');
+}
+
 async function openModel(it) {
-  const box = $('lib-detail'); box.hidden = false; box.replaceChildren(el('p', 'muted', 'Loading files…'));
+  const sheet = root.querySelector('.lib-sheet');
+  sheet.hidden = false;
+  sheet.innerHTML = '<div class="lib-sheet-in"><p class="lib-hint">Loading files…</p></div>';
+  const close = () => { sheet.hidden = true; };
+  sheet.onclick = e => { if (e.target === sheet) close(); };
   try {
     const list = await api(`/api/library/files?provider=${it.provider}&id=${encodeURIComponent(it.id)}`);
-    box.replaceChildren();
-    const head = el('div', 'lib-head'); head.append(el('b', '', it.name));
-    const back = el('button', '', 'Back'); back.onclick = () => { box.hidden = true; }; head.append(back);
-    box.append(head);
-    const a = el('a', 'muted', 'View on ' + it.provider + ' (check the license before printing or sharing)'); a.href = it.url; a.target = '_blank'; a.rel = 'noopener';
-    box.append(a);
-    if (list.some(f => f.manual)) box.append(el('p', 'muted', 'This site only allows downloads from its own pages (login or bot check). Download the file there, then drop it onto this page or use "Import file from this device".'));
-    if (!list.length) box.append(el('p', 'muted', 'No STL, 3MF or OBJ files were found for this model.'));
+    const inner = document.createElement('div');
+    inner.className = 'lib-sheet-in';
+    inner.innerHTML = `<div class="lib-sheet-head"><div class="lib-thumb big"${it.thumb ? ` style="background-image:url('${esc(it.thumb)}')"` : ''}></div>
+      <div><h3>${esc(it.name)}</h3><p class="lib-hint">${esc(it.author || '')} · ${esc(it.provider)}</p>
+      <a href="${esc(it.url)}" target="_blank" rel="noopener">View on ${esc(it.provider)}</a><p class="lib-hint">Check the licence before printing or sharing.</p></div>
+      <button type="button" class="lib-x" title="Close">${ic('x')}</button></div>`;
+    inner.querySelector('.lib-x').onclick = close;
+    if (list.some(f => f.manual)) inner.append(Object.assign(document.createElement('p'), { className: 'lib-note', textContent: 'This site only allows downloads from its own pages (login or bot check). Download the file there, then drop it here or use "Import file".' }));
+    if (!list.length) inner.append(Object.assign(document.createElement('p'), { className: 'lib-note', textContent: 'No STL, 3MF or OBJ files were found for this model.' }));
     for (const f of list) {
-      const row = el('div', 'lib-file');
-      row.append(el('span', '', f.name + (f.size ? ` · ${(f.size / 1048576).toFixed(1)} MB` : '')));
-      if (f.manual) { row.append(el('span', 'muted', 'download in browser')); box.append(row); continue; }
-      for (const [label, prep] of [['Add', false], ['Add & Prepare', true]]) {
-        const b = el('button', prep ? 'primary' : '', label);
+      const row = document.createElement('div');
+      row.className = 'lib-file';
+      row.innerHTML = `<span>${esc(f.name)}${f.size ? ` <em>${(f.size / 1048576).toFixed(1)} MB</em>` : ''}</span>`;
+      if (f.manual) { row.insertAdjacentHTML('beforeend', '<em>download in browser</em>'); inner.append(row); continue; }
+      for (const [label, kind] of [['Edit in CAD', 'cad'], ['Add to plate', 'plate'], ['Add & slice', 'prep']]) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = label; b.className = kind === 'prep' ? 'primary' : '';
         b.onclick = async () => {
-          b.disabled = true; msg('Downloading…');
-          try { await fetchAndImport(f.url, f.name); msg(''); if (prep) { $('lib-dlg').close(); setWorkspace('prepare'); } }
-          catch (e) { msg(e.message); } finally { b.disabled = false; }
+          b.disabled = true; b.textContent = 'Downloading…';
+          try {
+            const { name, buf } = await fetchFile(f.url, f.name);
+            if (kind === 'cad') await toCad(buf, name);
+            else { await importBuffer(buf, name); if (kind === 'prep') setWorkspace('prepare'); }
+            close();
+          } catch (e) { ctx.toast(e.message, 6000); } finally { b.disabled = false; b.textContent = label; }
         };
         row.append(b);
       }
-      box.append(row);
+      inner.append(row);
     }
-  } catch (e) { box.replaceChildren(el('p', 'err', e.message)); }
+    sheet.replaceChildren(inner);
+  } catch (e) {
+    sheet.innerHTML = `<div class="lib-sheet-in"><p class="lib-note bad">${esc(e.message)}</p><button type="button" class="lib-x2">Close</button></div>`;
+    sheet.querySelector('.lib-x2').onclick = close;
+  }
 }
 
 async function run(more) {
-  const q = $('lib-q').value.trim();
-  if (!q) return;
-  page = more ? page + 1 : 1;
-  $('lib-detail').hidden = true;
+  const q = more ? query : root.querySelector('.lib-q').value.trim();
+  if (!q || busy) return;
+  busy = true;
+  query = q; page = more ? page + 1 : 1;
+  const grid = root.querySelector('.lib-grid');
+  if (!more) grid.replaceChildren();
   msg('Searching…');
   try {
-    const items = await api(`/api/library/search?provider=${$('lib-provider').value}&q=${encodeURIComponent(q)}&page=${page}`);
-    if (!more) $('lib-results').replaceChildren();
-    for (const it of items) $('lib-results').append(card(it));
-    msg(items.length ? '' : more ? 'No more results.' : 'No results.');
-    $('lib-more').hidden = !items.length;
-  } catch (e) { msg(e.message); }
+    const items = await api(`/api/library/search?provider=${root.querySelector('.lib-prov .on').dataset.p}&q=${encodeURIComponent(q)}&page=${page}`);
+    for (const it of items) grid.append(card(it));
+    msg(items.length ? '' : more ? 'No more results.' : 'No results. Try different words.');
+    root.querySelector('.lib-more').hidden = !items.length;
+  } catch (e) { msg(e.message, true); } finally { busy = false; }
+}
+
+async function showProjects() {
+  const box = root.querySelector('.lib-projects');
+  box.innerHTML = '<p class="lib-hint">Loading…</p>';
+  try {
+    const r = await call('projects');
+    box.innerHTML = r.projects.length
+      ? r.projects.map(p => `<button type="button" class="lib-proj" data-open="${esc(p.name)}">${ic('folder')}<b>${esc(p.name)}</b><span>${new Date(p.mtime).toLocaleString()}</span></button>`).join('')
+      : `<p class="lib-hint">No saved projects yet. Save one from the CAD tab and it will show up here. They live in <code>${esc(r.dir)}</code> on the computer running J3D.</p>`;
+  } catch (e) { box.innerHTML = `<p class="lib-note bad">${esc(e.message)}</p>`; }
+}
+
+function setTab(t) {
+  tab = t;
+  root.querySelectorAll('.lib-tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  root.querySelector('.lib-discover').hidden = t !== 'discover';
+  root.querySelector('.lib-projects').hidden = t !== 'projects';
+  if (t === 'projects') showProjects();
+}
+
+function build() {
+  root.innerHTML = `<div class="lib-top">
+      <div class="lib-tabs"><button type="button" data-t="discover" class="on">${ic('search')}Discover</button><button type="button" data-t="projects">${ic('folder')}My projects</button></div>
+      <div class="lib-actions"><button type="button" class="lib-file-btn">${ic('upload')}Import file</button></div>
+    </div>
+    <div class="lib-body">
+      <div class="lib-discover">
+        <form class="lib-search">
+          <div class="lib-prov"><button type="button" data-p="thingiverse" class="on">Thingiverse</button><button type="button" data-p="makerworld">MakerWorld</button><button type="button" data-p="printables">Printables</button></div>
+          <div class="lib-qrow"><span>${ic('search')}</span><input class="lib-q" type="search" enterkeyhint="search" placeholder="Search models: phone stand, gear, hinge…" autocomplete="off" /><button class="primary">Search</button></div>
+          <div class="lib-qrow"><span>${ic('link')}</span><input class="lib-url" type="url" placeholder="…or paste a link to an STL / 3MF / OBJ file" autocomplete="off" /><button type="button" class="lib-url-go">Import link</button></div>
+        </form>
+        <p class="lib-msg" hidden></p>
+        <div class="lib-empty">${ic('box')}<b>Find something to print</b><span>Search a model site, paste a file link, or drop an STL / OBJ / 3MF anywhere on this page.</span></div>
+        <div class="lib-grid"></div>
+        <div class="lib-morerow"><button type="button" class="lib-more" hidden>Load more</button></div>
+        <p class="lib-hint lib-foot">Models belong to their authors. Check each model's licence before printing or sharing it. Thingiverse needs an app token and MakerWorld downloads need a login token (Settings → Model library).</p>
+      </div>
+      <div class="lib-projects" hidden></div>
+    </div>
+    <div class="lib-sheet" hidden></div>`;
+  const q = root.querySelector('.lib-q');
+  root.querySelector('.lib-search').onsubmit = e => { e.preventDefault(); root.querySelector('.lib-empty').hidden = true; run(false); };
+  root.querySelector('.lib-prov').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    root.querySelectorAll('.lib-prov button').forEach(x => x.classList.toggle('on', x === b));
+    localStorage.setItem('j3d-lib-prov', b.dataset.p);
+    if (q.value.trim()) root.querySelector('.lib-search').requestSubmit();
+  };
+  const saved = localStorage.getItem('j3d-lib-prov');
+  if (saved) root.querySelectorAll('.lib-prov button').forEach(x => x.classList.toggle('on', x.dataset.p === saved));
+  root.querySelector('.lib-more').onclick = () => run(true);
+  root.querySelector('.lib-tabs').onclick = e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.t); };
+  root.querySelector('.lib-url-go').onclick = async () => {
+    const u = root.querySelector('.lib-url').value.trim(); if (!u) return;
+    msg('Downloading…');
+    try { const { name, buf } = await fetchFile(u); await importBuffer(buf, name); msg(''); root.querySelector('.lib-url').value = ''; } catch (e) { msg(e.message, true); }
+  };
+  root.querySelector('.lib-file-btn').onclick = () => {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.stl,.obj,.3mf';
+    inp.onchange = async () => { try { await importBuffer(await inp.files[0].arrayBuffer(), inp.files[0].name); } catch (e) { ctx.toast('Import: ' + e.message, 6000); } };
+    inp.click();
+  };
+  root.querySelector('.lib-projects').onclick = async e => {
+    const b = e.target.closest('[data-open]'); if (!b) return;
+    try { await call('open', { name: b.dataset.open }); setWorkspace('cad'); ctx.toast('Opened ' + b.dataset.open); } catch (er) { ctx.toast(er.message, 6000); }
+  };
 }
 
 export function init(c) {
   ctx = c;
-  $('lib-open').onclick = () => $('lib-dlg').showModal();
-  $('lib-close').onclick = () => $('lib-dlg').close();
-  $('lib-go').onclick = () => run(false);
-  $('lib-more').onclick = () => run(true);
-  $('lib-q').onkeydown = e => { if (e.key === 'Enter') run(false); };
-  $('lib-url-go').onclick = async () => {
-    const u = $('lib-url').value.trim(); if (!u) return;
-    msg('Downloading…');
-    try { await fetchAndImport(u); msg(''); $('lib-dlg').close(); } catch (e) { msg(e.message); }
-  };
-  $('lib-file').onclick = () => {
-    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.stl,.obj,.3mf';
-    inp.onchange = async () => {
-      try { await importBuffer(await inp.files[0].arrayBuffer(), inp.files[0].name); $('lib-dlg').close(); } catch (e) { ctx.toast('Import: ' + e.message, 6000); }
-    };
-    inp.click();
-  };
+  root = $('lib');
+  build();
   // dropping a model file anywhere on the page imports it
   addEventListener('dragover', e => e.preventDefault());
   addEventListener('drop', async e => {
@@ -153,4 +231,6 @@ export function init(c) {
     e.preventDefault();
     try { await importBuffer(await f.arrayBuffer(), f.name); } catch (err) { ctx.toast('Import: ' + err.message, 6000); }
   });
+  const prev = c.onWorkspace;
+  c.onWorkspace = ws => { prev?.(ws); if (ws === 'lib' && tab === 'projects') showProjects(); };
 }

@@ -2,8 +2,9 @@
 const $ = id => document.getElementById(id);
 const PRINTERS = { download: 'Download only', octoprint: 'OctoPrint', moonraker: 'Moonraker', flashforge: 'Flashforge AD5X' };
 const HINTS = {
-  design: '0-6 views · F fit · W/E/R move/rotate/scale · G drop to bed · Ctrl+D duplicate · Del delete',
-  prepare: 'Adjust settings on the left, then Slice plate. Keys 0-6 change view, F fits.',
+  cad: 'Tap a shape to edit it. Slice & Print sends the model to Prepare.',
+  lib: 'Search Thingiverse, MakerWorld and Printables, or import a file from this device.',
+  prepare: 'Arrange the plate and adjust settings, then Slice plate. W/E/R move/rotate/scale · G drop · F fit · Ctrl+D duplicate.',
   device: 'Live printer status and controls',
 };
 
@@ -33,16 +34,9 @@ export function init(ctx) {
   // viewport follows panel/layout changes, not just window resizes
   new ResizeObserver(() => dispatchEvent(new Event('resize'))).observe($('viewport'));
 
-  // prompt box grows with its text; Ctrl+Enter generates
-  const p = $('prompt');
-  const grow = () => { p.style.height = 'auto'; p.style.height = Math.min(p.scrollHeight, 140) + 'px'; };
-  p.addEventListener('input', grow);
-  p.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('generate').click(); } });
-  $('generate').addEventListener('click', () => setTimeout(grow, 0));
-
   // keyboard shortcuts (ignored while typing)
   addEventListener('keydown', e => {
-    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || document.body.dataset.ws !== 'design') return;
+    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || document.body.dataset.ws !== 'prepare') return;
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === 'd') { e.preventDefault(); $('duplicate').click(); }
     else if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -73,7 +67,6 @@ function mobile(ctx) {
   $('m-scrim').onclick = close;
   $('m-open').onclick = () => { close(); $('load').click(); };
   $('m-save').onclick = () => { close(); $('save').click(); };
-  if (matchMedia('(max-width: 800px)').matches) $('ai-dock').classList.add('collapsed');
   new MutationObserver(close).observe(body, { attributes: true, attributeFilter: ['data-ws'] });
   addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 

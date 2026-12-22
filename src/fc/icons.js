@@ -37,6 +37,8 @@ const P = {
   upload: 'M12 15V3M7 8l5-5 5 5M4 21h16',
   panel: 'M4 4h16v16H4zM9 4v16',
   sliders: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M14 4v4M8 10v4M16 16v4',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
   mirror: 'M12 3v18M8 7L3 12l5 5zM16 7l5 5-5 5z',
 };
 export const ic = (n, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24"><path d="${P[n] || P.box}"/></svg>`;

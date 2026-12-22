@@ -188,10 +188,21 @@ export function init(o) {
         <button type="button" class="fc-ico" data-a="close" title="Close">${ic('x')}</button></div>
       <div class="fc-ai-log"></div>
       <div class="fc-ai-chips"></div>
-      <label class="fc-ai-web" title="Look the request up on the web first (dimensions, standards, reference parts)"><input type="checkbox" id="fc-web"> Search the web first</label>
+      <div class="fc-ai-opts">
+        <div class="fc-ai-model"></div>
+        <label class="fc-ai-web" title="Look the request up on the web first (dimensions, standards, reference parts)"><input type="checkbox" id="fc-web"> Search the web</label>
+        <label class="fc-ai-web" title="On an empty document the AI first asks a few questions that change the design, and says if it is better to buy the part"></label>
+      </div>
       <form class="fc-ai-bar"><input autocomplete="off" enterkeyhint="send" placeholder="Build or edit… e.g. “add four M3 holes”" />
         <button class="fc-ai-send" title="Send">${ic('send')}</button></form>
     </div>`;
+  // The model picker, its refresh button and the ask-first switch are shared with Settings, so the same elements move into the chat.
+  const opts = document.getElementById('ai-opts');
+  if (opts) {
+    el.querySelector('.fc-ai-model').append(document.getElementById('model-pick'), document.getElementById('model-refresh'));
+    el.querySelectorAll('.fc-ai-web')[1].append(document.getElementById('ask-first'), ' Ask first');
+    opts.remove();
+  }
   const panel = el.querySelector('.fc-ai-panel');
   const setOpen = on => { panel.hidden = !on; el.classList.toggle('open', on); localStorage.setItem('j3d-ai-open', on ? '1' : ''); if (on) { log.scrollTop = log.scrollHeight; if (matchMedia('(pointer:fine)').matches) input.focus(); } };
   el.querySelector('.fc-ai-fab').onclick = () => setOpen(panel.hidden);

@@ -1,13 +1,13 @@
 # J3D — AI 3D design & print
 
-Browser-based 3D design tool: generate models from text, edit them, and print.
+Browser-based 3D design and print tool: real FreeCAD for CAD with an AI co-designer, a model Library, OrcaSlicer-based slicing and printing. Works from an iPad.
 
-- **AI generate**: any OpenAI-compatible endpoint, including local ones (Ollama, llama.cpp `llama-server`, LM Studio, vLLM). Open Settings → *Detect local AI*; no API key needed. Ollama needs `OLLAMA_ORIGINS=*` for browser access. Without a key, a built-in offline generator (robot, vase, house, table, mug, tree, …) is used.
-- **Edit**: primitives, move/rotate/scale gizmo, colour, snap, duplicate, drop-to-bed, undo/redo, save/load.
+- **AI**: any OpenAI-compatible endpoint, including local ones (Ollama, llama.cpp `llama-server`, LM Studio, vLLM). Open Settings → *Detect local AI*; no API key needed. Ollama needs `OLLAMA_ORIGINS=*` for browser access. The AI chat lives in the CAD tab (open and close it with the AI button).
 - **Print**: STL export with build-volume checks; one-click upload to OctoPrint or Moonraker. Slice to G-code in your slicer (or printer-side plugin).
 - **Flashforge AD5X + OrcaSlicer**: Settings → printer type *Flashforge*, enter the printer IP, serial number and LAN check code (LAN mode on). **Print** slices the model with your installed OrcaSlicer (flatpak or `orca-slicer`) using the AD5X 0.4 nozzle profiles, then uploads the G-code and optionally starts the print. Pick the print profile and filament in Settings. Profiles are read from `~/.config/Orca-Flashforge/system/Flashforge` (override with `J3D_ORCA_PROFILES`; override the command with `J3D_ORCA`). *Send sliced G-code…* uploads a file you sliced yourself. Slicing and uploads go through the dev server, so use `npm run dev`.
-- **Three workspaces** (FreeCAD/Orca-inspired, one J3D look):
-  - **Sculpt** (the earlier *Design* tab) — FreeCAD-style parametric *Model* tree: Box/Cylinder/Sphere/Cone/Torus/Ellipsoid/Prism/Tube (add or cut), Sketch pad and Revolve from point profiles, Hole, Fillet, Chamfer, Shell, Linear/Polar array, Mirror, Placement, raw Script and **CadQuery** features (STEP export too) with a property grid. Every edit is rebuilt by headless FreeCAD. *CAD solid (FreeCAD)* generation makes the AI write the first Script feature (offline templates: enclosure, bracket, gear, washer; errors are fed back for up to two repairs). *Open in FreeCAD* opens the model in the GUI (start the server from a desktop terminal). FreeCAD is found at `~/AppImages/freecad.appimage` or via `J3D_FREECAD`.
+- **Four workspaces**, one modern look:
+  - **CAD** — real FreeCAD with an AI co-designer (see below).
+  - **Library** — search Thingiverse, MakerWorld and Printables, paste a file link, import STL / OBJ / 3MF (or drop one anywhere), reopen saved FreeCAD projects. Send models to the Prepare plate or into CAD.
   - **Prepare** — Orca-style: printer / filament / process profiles from your Orca-Flashforge install, a *Quick settings* card (layer height, walls, top/bottom, infill, supports, brim, speeds, temperatures) and **All settings…**, a full editor with Orca's own Printer / Filament / Process tabs, pages and groups, Simple / Advanced / Expert levels, search across every tab, edited-value markers and per-setting reset. Option names, tooltips, ranges and choices come from the OrcaSlicer source (`scripts/gen-orca-schema.py` regenerates `server/orca-schema.json`); values come from the selected profiles; machine G-code is editable too. Edits are validated, reset when you switch profile, and sent to OrcaSlicer as overrides. Auto-arrange packs objects on the plate. *Slice plate* runs OrcaSlicer headless, shows a colour-coded layer preview with a layer slider, time and filament estimates, then Print / Send / Export G-code.
   - **Device** — live Flashforge status (temperatures, progress, layer, time, camera) with Pause / Resume / Cancel / Light.
   Scripts run in a restricted sandbox and the API only answers requests from localhost.
@@ -18,13 +18,12 @@ npm install
 npm run dev
 ```
 
-**CadQuery (second CAD engine):** the *CadQuery* feature holds a Python script that assigns a solid to `result`. Plain numbers at the top of the script become editable parameters in the property grid. It runs in a restricted interpreter (only `cadquery` and `math` imports) and its STEP output is handed to FreeCAD, so CadQuery bodies work with assemblies, mates, drawings, stress tests and STEP export. The *CAD solid (CadQuery)* generation mode makes the AI write the script (offline templates: enclosure, bracket, plate, spacer; failures are fed back for up to two repairs). If CadQuery is missing, the Model panel shows an *Install* button that creates `~/.cache/j3d/venv` and runs `pip install cadquery` (override the interpreter with `J3D_CADQUERY_PYTHON`).
 
-**Plan, check and document a design** (Design → *Project*, Prepare → *Print quality*):
-- **Ask first:** before generating, the AI asks up to five questions that change the geometry (what it holds, how it is fixed, size, environment) and says when an off-the-shelf part is the better choice (*Make it anyway* continues). Without an AI model it uses built-in questions. Answers are added to the prompt; follow-up edits don't ask again. Untick *Ask first* to turn it off. The CAD prompts also carry a condensed FDM playbook (minimum walls, hole clearances, overhangs).
+**Plan, check and document a design** (Prepare → *Project* and *Print quality*):
+- **Ask first:** before building on an empty CAD document, the AI asks up to five questions that change the geometry (what it holds, how it is fixed, size, environment) and says when an off-the-shelf part is the better choice (*Make it anyway* continues). Without an AI model it uses built-in questions. Answers are added to the prompt; follow-up edits don't ask again. Untick *Ask first* to turn it off. The CAD prompts also carry a condensed FDM playbook (minimum walls, hole clearances, overhangs).
 - **Parts list:** printed parts (grouped, with weight and filament cost from your material, infill and $/kg) plus editable hardware rows with supplier, link, unit price and quantity, spares %, and Amazon / AliExpress / Google Shopping search links per row. *Suggest hardware* asks the AI (or, offline, derives screws and nuts from your Hole features). Export CSV, Markdown or print. It is saved in the project file.
-- **Assembly guide:** a step list from your bodies, mates and parts list (built in), or written by the AI; edit it, save as Markdown or print it with a picture of the scene.
-- **Print check:** bed fit (and whether turning 90° helps), overhang share with the best of six orientations, bed contact, thin walls (rays through the mesh), hole sizes against FDM tolerances (a 3 mm hole for an M3 screw is flagged), mate gaps, and a strength safety factor from the last stress test (derated 50% for layer lines). Sending a plate to Orca also warns when something does not fit the bed.
+- **Assembly guide:** a step list from your parts list (built in), or written by the AI from the CAD model; edit it, save as Markdown or print it with a picture of the plate.
+- **Print check:** bed fit (and whether turning 90° helps), overhang share with the best of six orientations, bed contact and thin walls (rays through the mesh). Sending a plate to Orca also warns when something does not fit the bed.
 - **Print quality:** *Detail* (layer height 0.28–0.08 mm) and *Strength* (walls, infill, shell layers) sliders set the process settings (the same ones as Quick settings and the full editor, so you can still fine-tune them). A flow warning compares layer height × speed with your hotend's max volumetric flow, with a rough time and weight estimate.
 
 ## CAD workspace (live FreeCAD) and iPad access
@@ -78,13 +77,9 @@ Shortcuts: W/E/R move/rotate/scale, G drop to bed, Ctrl+D duplicate, Del delete,
 F to fit, zoom-to-cursor, and three mouse styles (Orbit, FreeCAD gesture, middle-button orbit). The build plate is see-through
 so you can orbit below it; toggle with the grid button under the cube.
 
-## AI builds sketches, not scripts
-
-In **CAD solid (FreeCAD)** mode the model returns an editable feature tree (constrained sketches, pads, revolves, holes, fillets, patterns). Nothing is run as code. You can open any sketch in the Model tree and change it, or ask the assistant to modify it ("Edit last result"). Invalid trees are sent back to the model for up to two repairs. The manual Script feature still exists.
-
 ## Model library
 
-Toolbar-free: **Model library…** at the top of the left panel.
+The **Library** tab.
 
 - **Thingiverse**: search and download straight into the scene. Needs a free app token (thingiverse.com/developers) in Settings → Model library.
 - **MakerWorld**: search and file lists work without an account. MakerWorld only serves downloads to logged-in users, so download the 3MF on the site and drop it on J3D. Optionally paste your makerworld.com `token` cookie in Settings to try direct download (untested).

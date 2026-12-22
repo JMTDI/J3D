@@ -194,7 +194,7 @@ export function setWorkspace(ws) {
   if (ws === 'prepare') { ctx.gizmo.detach(); showPreview(!!gcode && !$('vp-model').classList.contains('active')); }
   else {
     showPreview(false);
-    if (ws === 'design' && ctx.selected()) ctx.gizmo.attach(ctx.selected()); else if (ws === 'device') ctx.gizmo.detach();
+    if (ws !== 'prepare') ctx.gizmo.detach();
   }
   ctx.onWorkspace?.(ws);
 }

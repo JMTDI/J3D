@@ -1,8 +1,8 @@
-// Project tools for the Design workspace: parts list (BOM with costs) and a written assembly guide.
+// Project tools (opened from Prepare): parts list (BOM with costs) and a written assembly guide.
 import { box, volume, worldTris } from './geom.js';
 import { chat } from './cad.js';
 import { download } from './print.js';
-import * as design from './design.js';
+import { state as fcState } from './fc/rpc.js';
 
 const $ = id => document.getElementById(id);
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -58,41 +58,20 @@ const shop = q => ({
 });
 const query = r => [r.name, r.part].filter(Boolean).join(' ');
 
-// ---- hardware suggestions ----
-const METRIC = [[2.4, 'M2'], [3.5, 'M3'], [4.6, 'M4'], [5.6, 'M5'], [6.8, 'M6'], [8.8, 'M8']];
 
-// Every Hole feature is a bolt candidate: pick the metric size whose clearance hole fits its diameter.
-function offlineHardware() {
-  const out = {};
-  for (const b of design.snapshot().bodies) for (const f of b.features) {
-    if (f.enabled === false || f.type !== 'hole') continue;
-    const m = METRIC.find(([d]) => 2 * f.r <= d);
-    if (m) out[m[1]] = (out[m[1]] || 0) + 1;
-  }
-  return Object.entries(out).flatMap(([size, n]) => [
-    { name: `${size} socket head screw`, part: `${size}x12 mm, stainless`, qty: n, price: 0.12, note: 'Check length against the part thickness' },
-    { name: `${size} hex nut`, part: `${size}, stainless`, qty: n, price: 0.04, note: '' },
-  ]);
-}
-
+// What the AI sees: the live FreeCAD model tree plus the printed objects on the plate.
 function describe() {
-  const snap = design.snapshot();
-  const bodies = snap.bodies.map((b, i) => ({
-    index: i, name: b.name, place: b.place, mate: b.mate.mode === 'none' ? 'free' : `${b.mate.mode} on body ${b.mate.ref}`,
-    features: b.features.filter(f => f.enabled !== false).map(f => (f.type === 'cadquery' || f.type === 'script' ? { type: f.type, code: f.code } : f)),
-  })).filter(b => b.features.length);
+  const cad = fcState.objects.filter(o => !o.consumed).map(o => ({ name: o.label, type: o.type }));
   const printed = printedParts().map(p => ({ name: p.name, qty: p.qty, size_mm: p.size.toArray().map(v => +v.toFixed(1)) }));
-  return JSON.stringify({ cad_bodies: bodies, scene_objects: printed });
+  return JSON.stringify({ cad_objects: cad, scene_objects: printed });
 }
 
 async function suggest() {
   const c = ctx.cfg(), status = $('bom-status');
   if (!ctx.solids().length) return ctx.toast('Add or generate a model first');
   let items;
-  if (!c.aiUrl) {
-    items = offlineHardware();
-    status.textContent = items.length ? 'Built-in suggestions from your Hole features (connect an AI model for a smarter list).' : 'No Hole features found. Connect an AI model for a hardware list, or add rows by hand.';
-  } else {
+  if (!c.aiUrl) return void (status.textContent = 'Connect an AI model in Settings to get a hardware list, or add rows by hand.');
+  else {
     status.textContent = 'Asking the model…';
     try {
       const raw = await chat({ url: c.aiUrl, key: c.aiKey, model: c.aiModel }, [
@@ -196,14 +175,8 @@ function bomHtml() {
 }
 
 // ---- assembly guide ----
-const MATE_TEXT = {
-  stack: 'on top of {ref}, centred', top: 'on top of {ref}, keeping its X/Y position', center: 'centred on {ref} (keeping its height)',
-  side: 'beside {ref} (on its +X side)', front: 'beside {ref} (on its +Y side)',
-};
-
 function offlineGuide(title) {
-  const t = totals(), snap = design.snapshot();
-  const bodies = snap.bodies.filter(b => b.features.some(f => f.enabled !== false));
+  const t = totals();
   const md = [`# ${title} — assembly guide`, '', '## What you need', ''];
   md.push('**Printed parts**', '', ...t.parts.map(p => `- ${p.qty} × ${p.name} (${p.size.toArray().map(v => v.toFixed(0)).join(' × ')} mm, ~${p.grams.toFixed(0)} g ${bom.material})`), '');
   if (bom.rows.length) md.push('**Hardware**', '', ...bom.rows.map(r => `- ${r.qty} × ${r.name}${r.part ? ` (${r.part})` : ''}`), '');
@@ -211,17 +184,6 @@ function offlineGuide(title) {
   let n = 1;
   md.push(`${n++}. **Print** every part in the list above (${bom.material}). Lay each part on its flattest face; check the Print check dialog for overhangs and thin walls first.`);
   md.push(`${n++}. **Clean up**: remove brims and supports, trim stringing, and test-fit each hole with the matching screw (ream gently if it is tight).`);
-  if (bodies.length > 1) {
-    const order = [], seen = new Set();
-    const visit = i => { if (seen.has(i)) return; seen.add(i); const r = snap.bodies[i].mate.ref; if (snap.bodies[i].mate.mode !== 'none' && r >= 0 && r < i) visit(r); order.push(i); };
-    snap.bodies.forEach((_, i) => bodies.includes(snap.bodies[i]) && visit(i));
-    for (const i of order) {
-      const b = snap.bodies[i], m = b.mate, ref = snap.bodies[m.ref]?.name;
-      md.push(m.mode === 'none' || !ref || !MATE_TEXT[m.mode]
-        ? `${n++}. Set **${b.name}** in place${i === order[0] ? ' as the base' : ''}.`
-        : `${n++}. Fit **${b.name}** ${MATE_TEXT[m.mode].replace('{ref}', `**${ref}**`)}${m.gap ? ` with a ${m.gap} mm gap` : ''}.`);
-    }
-  }
   for (const r of bom.rows) if (/screw|bolt|nut|insert|magnet|bearing|spring|rod/i.test(r.name)) md.push(`${n++}. Install the ${r.name} (${r.qty} total${r.part ? `, ${r.part}` : ''}). ${/screw|bolt/i.test(r.name) ? 'Snug them down without cracking the plastic.' : ''}`.trim());
   md.push(`${n++}. **Check** that moving parts turn freely and nothing is loose. Done.`, '');
   return md.join('\n');

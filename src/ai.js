@@ -1,31 +1,6 @@
-import { aiChat, aiFetch } from './aiproxy.js';
+import { aiFetch } from './aiproxy.js';
 
-// Turns a text prompt into a list of parts: {type, position, size, rotation, color}
-// Units are millimetres, Y is up. The AI path uses any OpenAI-compatible chat endpoint.
-
-const SYSTEM = `You are a 3D modelling engine for 3D printing. Reply with ONLY a JSON object:
-{"name": string, "parts": [Part, ...]}
-Part = {"type": "box"|"sphere"|"cylinder"|"cone"|"torus"|"capsule"|"lathe",
- "position":[x,y,z], "size":[w,h,d], "rotation":[rx,ry,rz] (degrees), "color":"#rrggbb",
- "profile":[[radius,y],...] (lathe only, radius>0, y ascending)}
-Rules: units are millimetres; Y is up; the whole model must fit within 150mm; parts should overlap/touch
-so the model is one printable solid; use 3-40 parts; sit the model on y=0 (bottom at 0).
-size = full bounding size of the part (cylinder/cone/sphere: [diameter,height,diameter]; torus: [outer diameter, tube diameter*2, outer diameter]).`;
-
-export async function generate(prompt, cfg, history = []) {
-  if (cfg.url) return aiGenerate(prompt, cfg, history);
-  return { ...localGenerate(prompt), source: 'offline' };
-}
-
-async function aiGenerate(prompt, { url, key, model }, history) {
-  const text = await aiChat({ url, key, model }, [{ role: 'system', content: SYSTEM }, ...history, { role: 'user', content: prompt }], { temperature: 0.7 });
-  const json = text.match(/\{[\s\S]*\}/);
-  if (!json) throw new Error('AI returned no JSON');
-  const out = JSON.parse(json[0]);
-  if (!Array.isArray(out.parts) || !out.parts.length) throw new Error('AI returned no parts');
-  return { name: out.name || prompt.slice(0, 30), parts: out.parts.slice(0, 80), source: 'ai', raw: json[0] };
-}
-
+// Finds an OpenAI-compatible server running on this computer and lists its models.
 export const LOCAL_SERVERS = [
   ['Ollama', 'http://localhost:11434/v1'],
   ['llama.cpp', 'http://localhost:8080/v1'],

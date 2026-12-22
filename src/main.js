@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import './auth.js';
-import * as design from './design.js';
 import * as orca from './orca.js';
 import * as ui from './ui.js';
 import * as nav from './nav.js';
@@ -11,11 +10,10 @@ import * as fc from './fc.js';
 import * as project from './project.js';
 import * as checks from './checks.js';
 import * as quality from './quality.js';
-import * as brief from './brief.js';
 import * as device from './device.js';
-import * as chat from './chat.js';
 import * as library from './library.js';
-import { detectLocal, generate, listModels } from './ai.js';
+import { detectLocal, listModels } from './ai.js';
+import { webSearch } from './websearch.js';
 import { autoName, bounds, download, flashforgeDetail, sendFlashforge, toGLB, toOBJ, toSTL } from './print.js';
 
 const $ = id => document.getElementById(id);
@@ -184,7 +182,7 @@ function updateInfo() {
 }
 
 // ---- undo/redo ----
-const ser = () => JSON.stringify({ features: design.snapshot(), parts: meshes.map(m => ({
+const ser = () => JSON.stringify({ parts: meshes.map(m => ({
   type: m.userData.type, profile: m.userData.profile, name: m.userData.name, cadId: m.userData.cadId, role: m.userData.role, orca: m.userData.orca,
   position: m.position.toArray(), rotation: [m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg),
   scale: m.scale.toArray(), color: '#' + m.material.color.getHexString(),
@@ -200,7 +198,6 @@ function pushHistory() {
 function restore(json) {
   [...meshes].forEach(removeMesh);
   const d = JSON.parse(json);
-  design.load(Array.isArray(d) ? [] : d.features);
   for (const o of Array.isArray(d) ? d : d.parts) {
     const m = addPart({ ...o }, false);
     m.scale.set(...o.scale);
@@ -211,14 +208,6 @@ function undo() { if (hi > 0) restore(history[--hi]); }
 function redo() { if (hi < history.length - 1) restore(history[++hi]); }
 
 // ---- UI wiring ----
-const shapeList = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule'];
-for (const t of shapeList) {
-  const b = document.createElement('button');
-  b.textContent = t;
-  b.onclick = () => addPart({ type: t, position: [0, 15, 0], size: [30, 30, 30], color: '#4f9dff' });
-  $('shapes').appendChild(b);
-}
-
 document.querySelectorAll('.mode').forEach(b => b.onclick = () => {
   gizmo.setMode(b.dataset.mode);
   document.querySelectorAll('.mode').forEach(x => x.classList.toggle('active', x === b));
@@ -347,17 +336,6 @@ function toast(msg, ms = 3500) {
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = 'none'), ms);
 }
 
-// Web search through the local server (Serper / SearXNG / Brave / DuckDuckGo)
-async function webSearch(q, n = 5) {
-  const key = $('search-key').value.trim();
-  let res;
-  try { res = await fetch(`/api/search?q=${encodeURIComponent(q)}&n=${n}`, { headers: key ? { 'X-Serper-Key': key } : {} }); }
-  catch (e) { throw new Error('could not reach the J3D server (' + e.message + ')'); }
-  let out;
-  try { out = await res.json(); } catch { throw new Error(`the J3D server has no search endpoint (HTTP ${res.status}); restart it with "npm run dev"`); }
-  if (out.error) throw new Error(out.error);
-  return out;
-}
 $('search-test').onclick = async () => {
   const msg = $('search-msg');
   msg.textContent = 'Testing…';
@@ -365,66 +343,13 @@ $('search-test').onclick = async () => {
   catch (e) { msg.textContent = 'Failed: ' + e.message; }
 };
 
-// AI chat: each message generates (or edits) a model; history lets follow-ups refine the last result
-let convo = [], lastIds = [];
-const turns = mode => convo.filter(t => t.mode === mode).slice(-3).flatMap(t => [{ role: 'user', content: t.prompt }, { role: 'assistant', content: t.raw }]);
-chat.init(() => $('generate').click(), () => { convo = []; lastIds = []; });
-$('ask-first').checked = localStorage.getItem('j3d-askfirst') !== '0';
-$('ask-first').onchange = () => localStorage.setItem('j3d-askfirst', $('ask-first').checked ? '1' : '0');
-$('generate').onclick = async () => {
-  const prompt = $('prompt').value.trim();
-  if (!prompt) return toast('Describe what you want to make');
-  $('prompt').value = '';
-  const c = cfg(), mode = $('gen-mode').value, refine = $('refine').checked && convo.some(t => t.mode === mode);
-  chat.user(prompt);
-  let ask = prompt, sources = 0;
-  const bot = chat.reply(c.aiUrl ? `Asking ${c.aiModel || 'the model'}…` : 'Working on it (built-in generator)…');
-  $('generate').disabled = true;
-  try {
-    if ($('ask-first').checked && !refine) {
-      bot.set('Checking what I need to know first…');
-      const a = await brief.ask(prompt, { url: c.aiUrl, key: c.aiKey, model: c.aiModel });
-      if (!a) { $('prompt').value = prompt; return bot.fail('Cancelled.'); }
-      ask = a.prompt;
-      bot.set(c.aiUrl ? `Asking ${c.aiModel || 'the model'}…` : 'Working on it (built-in generator)…');
-    }
-    if ($('web-search').checked) {
-      bot.set('Searching the web…');
-      const r = await webSearch(prompt).catch(e => { throw new Error('Web search failed: ' + e.message); });
-      sources = r.results.length;
-      if (sources) ask = `${ask}\n\nWeb search results (use them for dimensions and details; do not copy text):\n` + r.results.map((x, i) => `${i + 1}. ${x.title} (${x.url}): ${x.snippet}`).join('\n');
-      bot.set(c.aiUrl ? `Asking ${c.aiModel || 'the model'}…` : 'Working on it (built-in generator)…');
-    }
-    if (mode === 'cad' || mode === 'cq') {
-      const cq = mode === 'cq';
-      const out = await design.generate(ask, c, $('replace').checked, m => bot.set(m), refine ? turns(mode) : [], cq ? 'cadquery' : 'freecad');
-      dropToBed();
-      convo.push({ mode, prompt: ask, raw: out.raw });
-      bot.done(cq
-        ? `Wrote "${out.name}" in CadQuery (${out.source}). Edit the script or its parameters in the Model tree, or ask me to change it.${sources ? ` Used ${sources} web results.` : ''}`
-        : `Sketched "${out.name}" in FreeCAD (${out.source}): ${out.features.length} features. Edit the sketches in the Model tree, or ask me to change them.${sources ? ` Used ${sources} web results.` : ''}`);
-      return;
-    }
-    const out = await generate(ask, { url: c.aiUrl, key: c.aiKey, model: c.aiModel }, refine ? turns(mode) : []);
-    if ($('replace').checked) [...meshes].forEach(removeMesh);
-    else if (refine) lastIds.forEach(m => meshes.includes(m) && removeMesh(m));
-    lastIds = out.parts.map(p => addPart({ ...p, name: out.name }, false));
-    select(null); dropToBed();
-    orbit.target.set(0, 50, 0);
-    convo.push({ mode, prompt: ask, raw: out.raw || JSON.stringify({ name: out.name, parts: out.parts }) });
-    bot.done(`${refine ? 'Updated' : 'Created'} "${out.name}" with ${out.parts.length} parts (${out.source}).${sources ? ` Used ${sources} web results.` : ''}`);
-  } catch (e) {
-    bot.fail('Error: ' + e.message);
-  } finally { $('generate').disabled = false; }
-};
-
 // save / load (CAD solids are embedded as base64 vertex data)
 const b64 = f32 => { let s = ''; const u = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength); for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
 const unb64 = t => { const s = atob(t), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); };
 $('save').onclick = () => {
-  const { parts, features } = JSON.parse(ser()), cad = {};
+  const { parts } = JSON.parse(ser()), cad = {};
   for (const p of parts) if (p.cadId && !cad[p.cadId]) cad[p.cadId] = b64(cadGeos.get(p.cadId).attributes.position.array);
-  download(JSON.stringify({ v: 3, parts, features, cad, project: project.snapshot() }), 'scene.j3d.json', 'application/json');
+  download(JSON.stringify({ v: 4, parts, cad, project: project.snapshot() }), 'scene.j3d.json', 'application/json');
 };
 $('load').onclick = () => {
   const inp = document.createElement('input');
@@ -439,7 +364,7 @@ $('load').onclick = () => {
         g.computeVertexNormals();
         cadGeos.set(id, g);
       }
-      restore(JSON.stringify({ parts, features: d.features || [] })); pushHistory();
+      restore(JSON.stringify({ parts })); pushHistory();
       project.load(d.project);
     } catch (e) { toast('Invalid file'); }
   };
@@ -450,7 +375,6 @@ $('load').onclick = () => {
 const need = () => (solids().length ? true : (toast('Nothing to export'), false));
 $('exp-stl').onclick = () => need() && download(toSTL(solids()), `${autoName(solids())}.stl`);
 $('exp-obj').onclick = () => need() && download(toOBJ(solids()), `${autoName(solids())}.obj`, 'text/plain');
-$('exp-step').onclick = () => { const b = design.stepBlob(); b ? download(b, `${autoName(solids())}.step`) : toast('Build a CAD solid in the Design tree first — STEP needs a FreeCAD body', 5000); };
 $('exp-glb').onclick = async () => need() && download(await toGLB(solids()), `${autoName(solids())}.glb`);
 $('print').onclick = () => { if (!need()) return; prepare.setWorkspace('prepare'); prepare.slice(); };
 
@@ -459,7 +383,6 @@ const ctx = {
   THREE, scene, camera, renderer, orbit, rebuildBed, gizmo, meshes, solids, cadGeos, restoreLook: orcaLook, cfg, toast, addPart, removeMesh, select, pushHistory, dropToBed,
   selected: () => selected, saveSettings, onWorkspace: device.onWorkspace,
 };
-design.init(ctx);
 orca.init(ctx);
 ui.init(ctx);
 nav.init(ctx);

@@ -9,6 +9,10 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="J3D" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body data-ws="cad">
@@ -42,7 +46,7 @@
     <div class="logo">J3D</div>
     <nav id="tabs">
       <button data-ws="cad" class="active">CAD</button>
-      <button data-ws="design">Sculpt</button>
+      <button data-ws="lib">Library</button>
       <button data-ws="prepare">Prepare</button>
       <button data-ws="device">Device</button>
     </nav>
@@ -61,36 +65,17 @@
   </header>
 
   <section id="fc" class="ws-cad"></section>
+  <section id="lib" class="ws-lib"></section>
   <div id="m-scrim"></div>
   <aside id="left">
     <div class="mobile-only pad file-row">
       <button id="m-open">Open project</button><button id="m-save">Save project</button>
     </div>
-    <div class="pad"><button id="lib-open" class="wide">Model library…</button></div>
-    <!-- ===== Design ===== -->
-    <details class="ws-design" open><summary><span>Quick shapes</span></summary><div class="body">
-      <div class="grid" id="shapes"></div>
-    </div></details>
-    <details class="ws-design" open><summary><span>Scene</span></summary><div class="body">
+    <details class="ws-prepare" open><summary><span>Plate</span></summary><div class="body">
       <ul id="objects"></ul>
-      <div class="empty-note" id="scene-empty">Nothing here yet. Describe a model below or add a shape.</div>
+      <div class="empty-note" id="scene-empty">Nothing on the plate yet. Send a model from CAD, or open one from the Library.</div>
     </div></details>
-    <details class="ws-design" open id="cad-details"><summary><span>Model</span><em id="cad-state" class="muted"></em></summary><div class="body">
-      <div id="cad-section">
-      <div class="seg" id="body-bar"></div>
-      <div class="toolbar" id="feature-bar"></div>
-      <div id="cq-row" class="muted" hidden><span id="cq-text">CadQuery isn't installed.</span> <button id="cq-install" class="sm">Install</button></div>
-      <ul id="tree" class="tree"></ul>
-      <div id="props"></div>
-      <div class="two">
-        <button id="an-draw" title="TechDraw: dimensioned multi-view sheet"><svg class="i"><use href="#i-ruler"/></svg>Drawing</button>
-        <button id="an-fem" title="FEM: CalculiX stress test"><svg class="i"><use href="#i-flask"/></svg>Stress test</button>
-      </div>
-      <button id="cad-open" class="wide">Open in FreeCAD</button>
-      <div id="cad-status" class="muted"></div>
-      </div>
-    </div></details>
-    <details class="ws-design" open id="proj-details"><summary><span>Project</span></summary><div class="body">
+    <details class="ws-prepare" open id="proj-details"><summary><span>Project</span></summary><div class="body">
       <div class="two"><button id="p-bom" title="Printed parts, hardware, suppliers and cost">Parts list</button><button id="p-guide" title="Step-by-step assembly instructions">Assembly guide</button></div>
       <button id="p-check" class="wide" title="Bed fit, overhangs, thin walls, hole tolerances and strength">Print check</button>
     </div></details>
@@ -129,7 +114,7 @@
 
   <main id="viewport">
     <!-- Design: floating toolbar -->
-    <div id="tool-bar" class="ws-design float">
+    <div id="tool-bar" class="ws-prepare float">
       <div class="tgroup">
         <button data-mode="translate" class="mode active" title="Move (W)"><svg class="i"><use href="#i-move"/></svg><span>Move</span></button>
         <button data-mode="rotate" class="mode" title="Rotate (E)"><svg class="i"><use href="#i-rotate"/></svg><span>Rotate</span></button>
@@ -146,38 +131,14 @@
       </div>
     </div>
 
-    <!-- Design: AI chat -->
-    <div id="ai-dock" class="ws-design float">
-      <div id="chat-head">
-        <span class="title">AI assistant</span>
-        <span class="spacer"></span>
-        <button id="chat-clear" class="icon sm" title="New chat"><svg class="i"><use href="#i-trash"/></svg></button>
-        <button id="chat-toggle" class="icon sm" title="Show / hide chat"><svg class="i"><use href="#i-chevron"/></svg></button>
-      </div>
-      <div id="chat-body">
-        <div id="chat-log"></div>
-        <div id="chat-suggest"></div>
-      </div>
-      <div class="dock-row">
-        <textarea id="prompt" rows="1" placeholder="Describe a part or a change"></textarea>
-        <button id="generate" class="primary" title="Send (Enter)">Send</button>
-      </div>
-      <div class="dock-opts">
-        <select id="model-pick" title="AI model"></select>
-        <button id="model-refresh" class="icon sm" title="Refresh models / detect local AI"><svg class="i"><use href="#i-refresh"/></svg></button>
-        <select id="gen-mode" title="What to generate">
-          <option value="parts">Quick shapes</option>
-          <option value="cad">CAD solid (FreeCAD)</option>
-          <option value="cq">CAD solid (CadQuery)</option>
-        </select>
-        <label class="row" title="Look the request up on the web first and give the results to the model"><input type="checkbox" id="web-search" /> Search web</label>
-        <label class="row" title="Before generating, the AI asks a few questions that change the design and says if it's better to buy the part"><input type="checkbox" id="ask-first" checked /> Ask first</label>
-        <label class="row"><input type="checkbox" id="refine" checked /> Edit last result</label>
-        <label class="row"><input type="checkbox" id="replace" /> Replace scene</label>
-      </div>
+    <!-- AI model picker and ask-first live here until the CAD chat panel adopts them -->
+    <div id="ai-opts" hidden>
+      <select id="model-pick" title="AI model"></select>
+      <button id="model-refresh" class="icon sm" title="Refresh models / detect local AI"><svg class="i"><use href="#i-refresh"/></svg></button>
+      <label class="row" title="Before building on an empty document, the AI asks a few questions that change the design and says if it's better to buy the part"><input type="checkbox" id="ask-first" checked /> Ask first</label>
     </div>
 
-    <div id="empty-hint" class="ws-design">Empty scene. Add a shape, generate a part, or open a 3MF.</div>
+    <div id="empty-hint" class="ws-prepare">Nothing on the plate. Design in CAD and tap Slice &amp; Print, or open a model from the Library.</div>
 
     <div id="navcube-wrap" class="float">
       <div id="navcube"></div>
@@ -206,10 +167,10 @@
   </main>
 
   <aside id="right">
-    <details class="ws-design" open><summary><span>Object</span><em id="ob-name" class="muted"></em></summary><div class="body">
+    <details class="ws-prepare" open><summary><span>Object</span><em id="ob-name" class="muted"></em></summary><div class="body">
       <div id="info" class="info"></div>
     </div></details>
-    <details class="ws-design" open><summary><span>Slicer settings</span></summary><div class="body">
+    <details class="ws-prepare" open><summary><span>Slicer settings</span></summary><div class="body">
       <label>Type <select id="ob-role"></select></label>
       <label>Filament slot <select id="ob-slot"></select></label>
       <label>Overrides <span class="muted">for this object or region</span>
@@ -221,7 +182,7 @@
         <button id="ob-add-enforcer" title="Force supports inside this box">+ Enforcer</button>
       </div>
     </div></details>
-    <details class="ws-design"><summary><span>Project &amp; export</span></summary><div class="body">
+    <details class="ws-prepare"><summary><span>Project &amp; export</span></summary><div class="body">
       <div class="two"><button id="ob-open3mf">Open 3MF…</button><button id="ob-save3mf">Save 3MF</button></div>
       <div class="four">
         <button id="exp-stl">STL</button>
@@ -257,11 +218,6 @@
     <span id="st-hint"></span>
   </footer>
 
-  <dialog id="draw-dlg" class="big-dlg">
-  <div class="dlg-head"><b>Technical drawing</b><input id="dr-title" value="J3D part" placeholder="Title" /><span class="spacer"></span>
-    <button id="dr-refresh">Refresh</button><button id="dr-svg">Save SVG</button><button id="dr-print">Print</button><button id="dr-close">Done</button></div>
-  <div id="dr-sheet"></div><div class="muted" id="dr-status"></div>
-</dialog>
   <dialog id="bom-dlg" class="big-dlg">
   <div class="dlg-head"><b>Parts list</b><span class="spacer"></span><button id="bom-add">Add row</button><button id="bom-suggest" title="Suggest the screws, nuts and other hardware this design needs">Suggest hardware</button><button id="bom-csv">CSV</button><button id="bom-md">Markdown</button><button id="bom-print">Print</button><button id="bom-close">Done</button></div>
   <div class="bom-opts"><label>Filament <select id="bom-mat"></select></label><label>Infill % <input id="bom-infill" type="number" min="0" max="100" /></label><label>Spool $/kg <input id="bom-spool" type="number" min="0" step="any" /></label><label>Spares % <input id="bom-spares" type="number" min="0" /></label></div>
@@ -283,21 +239,6 @@
   <div class="dlg-head"><b>Assembly guide</b><input id="guide-title" value="Assembly" placeholder="Title" /><span class="spacer"></span><button id="guide-ai" title="Let the AI model write it from the design and parts list">Write with AI</button><button id="guide-md-save">Save .md</button><button id="guide-print">Print</button><button id="guide-close">Done</button></div>
   <textarea id="guide-md" spellcheck="false"></textarea><div class="muted bom-status" id="guide-status"></div>
 </dialog>
-  <dialog id="fem-dlg">
-  <h2>Stress test (FEM)</h2>
-  <p class="muted">Static linear analysis with FreeCAD FEM, gmsh and CalculiX. Fix one side, push on another, see where it bends or breaks.</p>
-  <div class="pgrid">
-    <div>Material</div><div><select id="fem-mat"><option value="pla">PLA</option><option value="petg">PETG</option><option value="abs">ABS</option><option value="aluminium">Aluminium</option><option value="steel">Steel</option></select></div>
-    <div>Fixed side</div><div><select id="fem-fixed"><option>bottom</option><option>top</option><option>left</option><option>right</option><option>front</option><option>back</option></select></div>
-    <div>Load side</div><div><select id="fem-region"><option>top</option><option>bottom</option><option>left</option><option>right</option><option>front</option><option>back</option></select></div>
-    <div>Pressure (MPa)</div><div><input id="fem-load" type="number" step="any" value="1" /></div>
-    <div>Pull instead of push</div><div><input id="fem-rev" type="checkbox" /></div>
-    <div>Include gravity</div><div><input id="fem-grav" type="checkbox" checked /></div>
-    <div>Mesh detail</div><div><input id="fem-res" type="number" min="4" max="40" value="12" /></div>
-  </div>
-  <div id="fem-status" class="muted"></div>
-  <div class="row"><button id="fem-run" class="primary">Run analysis</button><button id="fem-clear">Clear colours</button><button id="fem-close">Close</button></div>
-</dialog>
 <dialog id="oe-dlg" class="oe">
   <header class="oe-head">
     <div class="seg oe-tabs"><button id="oe-t-machine">Printer</button><button id="oe-t-filament">Filament</button><button id="oe-t-process" class="active">Process</button></div>
@@ -310,21 +251,6 @@
     <button id="oe-close" class="primary">Done</button>
   </header>
   <div class="oe-main"><nav id="oe-nav"></nav><div id="oe-body"></div></div>
-</dialog>
-<dialog id="lib-dlg">
-  <h2>Model library</h2>
-  <div class="lib-bar">
-    <select id="lib-provider"><option value="thingiverse">Thingiverse</option><option value="makerworld">MakerWorld (search; login for download)</option><option value="printables">Printables (search; manual download)</option></select>
-    <input id="lib-q" placeholder="Search models" autocomplete="off" />
-    <button id="lib-go" class="primary">Search</button>
-  </div>
-  <div class="lib-bar"><input id="lib-url" placeholder="…or paste a link to an STL / 3MF / OBJ file" autocomplete="off" /><button id="lib-url-go">Import link</button></div>
-  <div class="lib-bar"><button id="lib-file">Import file from this device…</button><span class="muted">You can also drop files onto the page.</span></div>
-  <p class="muted" id="lib-msg"></p>
-  <div id="lib-detail" hidden></div>
-  <div id="lib-results"></div>
-  <div class="two"><button id="lib-more" hidden>Load more</button><button id="lib-close">Close</button></div>
-  <p class="muted">Models belong to their authors. Check each model's license before printing or sharing it.</p>
 </dialog>
 <dialog id="settings-dlg">
     <form method="dialog">
@@ -381,6 +307,5 @@
   </dialog>
 
   <script type="module" src="/src/main.js"></script>
-<div id="fem-legend"><b>Stress</b><div class="bar"></div><div class="spread"><span>0</span><span class="max"></span></div></div>
 </body>
 </html>
