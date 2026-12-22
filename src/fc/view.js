@@ -35,9 +35,10 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
   function buildPlate() {
     deco.clear();
     const [bx, by, bz] = bed();
-    const grid = new THREE.GridHelper(Math.max(bx, by) * 2, Math.max(bx, by) / 5, 0x56606e, 0x333b46);
+    const gs = Math.ceil(Math.max(bx, by) * 1.4 / 20) * 20;
+    const grid = new THREE.GridHelper(gs, gs / 10, 0x56606e, 0x2a313b);
     grid.rotation.x = Math.PI / 2;
-    grid.position.z = -0.05;
+    grid.position.set(bx / 2, by / 2, -0.05);
     grid.material.transparent = true; grid.material.opacity = 0.55;
     deco.add(grid);
     const plate = new THREE.Mesh(new THREE.PlaneGeometry(bx, by), new THREE.MeshBasicMaterial({ color: 0x37d67a, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false }));
@@ -133,7 +134,7 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
 
   function fit(names) {
     let b = box(names);
-    if (b.isEmpty()) { const [bx, by] = bed(); b = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(bx, by, 40)); }
+    if (b.isEmpty()) { const [bx, by, bz] = bed(); b = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(bx, by, Math.min(bz, 100))); }
     const c = b.getCenter(new THREE.Vector3()), r = Math.max(b.getSize(new THREE.Vector3()).length() / 2, 15);
     const half = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(1, camera.aspect));
     const d = r / Math.sin(half) * 1.2;
@@ -168,11 +169,13 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
     onPick(hit ? hit.object.userData.name : null, e);
   });
 
+  let framed = false;
   function resize() {
     const w = container.clientWidth, h = container.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h, false);
     camera.aspect = w / h; camera.updateProjectionMatrix();
+    if (!framed) { framed = true; if (!items.size) { camera.position.set(1, -1.3, 0.95).multiplyScalar(300); fit(); } }
   }
   new ResizeObserver(resize).observe(container);
 
