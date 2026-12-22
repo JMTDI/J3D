@@ -3,7 +3,7 @@ import { LAST_3MF, SCHEMA, allSettings, listProfiles, orcaConfig, plateTo3mf, sl
 import { importProfiles, removeUser } from './server/profiles.js';
 import * as library from './server/library.js';
 import { provider, search } from './server/search.js';
-import { exportFile, fcStatus, importFile, rpc, stopFreecad } from './server/fcsession.js';
+import { exportFile, fcStatus, importFile, meshFile, rpc, stopFreecad } from './server/fcsession.js';
 import { access, announce } from './server/access.js';
 import { readPrefs, writePrefs } from './server/prefs.js';
 import { readFile, rm } from 'node:fs/promises';
@@ -46,6 +46,11 @@ function bridge() {
       }
       if (url.pathname === '/api/fc/import' && req.method === 'POST') {
         try { return json(res, 200, await importFile(url.searchParams.get('name') || '', await body(req))); } catch (e) { return json(res, 200, { error: e.message }); }
+      }
+      if (url.pathname === '/api/fc/mesh' && req.method === 'POST') {
+        const stl = await meshFile(url.searchParams.get('name') || '', await body(req));
+        res.setHeader('Content-Type', 'model/stl');
+        return res.end(stl);
       }
       if (url.pathname === '/api/ai' && req.method === 'POST') {
         const a = JSON.parse((await body(req)).toString());

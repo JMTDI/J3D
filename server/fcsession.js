@@ -2,7 +2,7 @@
 // The live document survives server restarts and FreeCAD crashes through an autosave file.
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -140,20 +140,37 @@ export async function exportFile(fmt, objs) {
   return path;
 }
 
-export async function importFile(name, data) {
-  const dir = join(CACHE, 'in'); await mkdir(dir, { recursive: true });
+// The upload keeps its own name (in a private folder) because FreeCAD labels imported objects after the file.
+async function stash(name, data) {
   const ext = (/\.(step|stp|iges|igs|brep|stl|fcstd)$/i.exec(name) || [])[0];
   if (!ext) throw new Error('supported: STEP, IGES, BREP, STL, FCStd');
-  const path = join(dir, `up-${Date.now()}${ext.toLowerCase()}`);
-  const { writeFile } = await import('node:fs/promises');
+  const root = join(CACHE, 'in'); await mkdir(root, { recursive: true });
+  const dir = await mkdtemp(join(root, 'up-'));
+  const path = join(dir, (safeName(name.slice(0, -ext.length)) || 'model') + ext.toLowerCase());
   await writeFile(path, data);
+  return { dir, path, ext };
+}
+
+export async function importFile(name, data) {
+  const { dir, path, ext } = await stash(name, data);
   const job = queue.then(async () => {
     await start();
     if (/fcstd$/i.test(ext)) { const r = await send('open', { path }); return { ...r, state: await send('state', {}) }; }
     return send('import', { path });
   });
   queue = job.catch(() => {});
-  try { const r = await job; scheduleAutosave(); return r; } finally { rm(path, { force: true }); }
+  try { const r = await job; scheduleAutosave(); return r; } finally { rm(dir, { recursive: true, force: true }); }
+}
+
+export async function meshFile(name, data) {
+  const { dir, path } = await stash(name, data), out = join(dir, 'mesh-out.stl');
+  const job = queue.then(async () => {
+    await start();
+    await send('tomesh', { path, out }, 180000);
+    return readFile(out);
+  });
+  queue = job.catch(() => {});
+  try { return await job; } finally { rm(dir, { recursive: true, force: true }); }
 }
 
 export const fcStatus = () => ({ ...status, service: existsSync(SERVICE), installed: existsSync(join(process.env.J3D_FREECAD_ROOT || join(CACHE, 'squashfs-root'), 'AppRun')) || !!process.env.J3D_FREECADCMD || !!APPIMAGE() });

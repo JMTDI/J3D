@@ -837,6 +837,29 @@ def m_recompute(_):
     return {'ok': not bad, 'errors': bad}
 
 
+def m_tomesh(p):
+    # Any CAD file -> STL for the print plate, in a throwaway document so the live one is untouched.
+    import Import
+    import MeshPart
+    fcstd = p['path'].lower().endswith('.fcstd')
+    d = FreeCAD.openDocument(p['path'], True) if fcstd else FreeCAD.newDocument('tomesh', hidden=True)
+    try:
+        if not fcstd:
+            Import.insert(p['path'], d.Name)
+        d.recompute()
+        roots = [o for o in d.RootObjects if not o.TypeId.startswith('App::Origin')]
+        roots = [o for o in roots if getattr(o, 'Visibility', True)] or roots
+        shapes = [s for s in (Part.getShape(o) for o in roots) if not s.isNull() and s.Faces]
+        if not shapes:
+            raise ValueError('no solid or surface geometry in that file')
+        MeshPart.meshFromShape(Shape=Part.makeCompound(shapes), LinearDeflection=0.02, AngularDeflection=0.3).write(p['out'])
+    finally:
+        FreeCAD.closeDocument(d.Name)
+        if doc is not None:
+            FreeCAD.setActiveDocument(doc.Name)
+    return {'path': p['out']}
+
+
 def _tops():
     # visible leaf bodies: objects with a shape that nothing else consumes
     d = _doc()

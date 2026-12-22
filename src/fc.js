@@ -9,6 +9,7 @@ import { download as saveFile } from './print.js';
 import { importBuffer } from './library.js';
 import * as prepare from './prepare.js';
 import { addMenu, longPress } from './ctxmenu.js';
+import { pickFile } from './pick.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -398,9 +399,10 @@ async function projectDialog() {
     else if (b.dataset.p === 'new') { if (!state.objects.length || confirm('Start a new empty document? Unsaved work in this one is lost.')) { close(); await act(() => call('new')); await act(refresh); setSel([]); lastProject = ''; } }
     else if (b.dataset.p === 'save') { close(); saveProject(true); }
     else if (b.dataset.p === 'import') {
-      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.step,.stp,.iges,.igs,.brep,.stl,.fcstd';
-      inp.onchange = async () => { if (inp.files[0]) { close(); await act(() => upload(inp.files[0]), 'Imported ' + inp.files[0].name); view.fit(); } };
-      inp.click();
+      pickFile('.step,.stp,.iges,.igs,.brep,.stl,.fcstd', async file => {
+        close();
+        if (await act(() => upload(file))) { toast('Imported ' + file.name); view.fit(); }
+      });
     } else if (b.dataset.x) {
       try { saveFile(new Blob([await download(b.dataset.x)]), `${lastProject || state.doc || 'model'}.${b.dataset.x === 'fcstd' ? 'FCStd' : b.dataset.x}`); } catch (er) { toast(er.message, 6000); }
     }

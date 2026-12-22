@@ -6,12 +6,17 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { import3mf } from './orca.js';
 import { setWorkspace } from './prepare.js';
 import { call, upload } from './fc/rpc.js';
+import { pickFile } from './pick.js';
 import { ic } from './fc/icons.js';
 
 const $ = id => document.getElementById(id);
 const NAMES = { printables: 'Printables', makerworld: 'MakerWorld', thingiverse: 'Thingiverse', myminifactory: 'MyMiniFactory' };
 let ctx, seq = 0, page = 1, query = '', tab = 'discover', busy = false;
 let root;
+
+const CAD_FILE = /\.(step|stp|iges|igs|brep|fcstd)$/i;
+const MODEL_FILE = /\.(stl|obj|3mf|step|stp|iges|igs|brep|fcstd)$/i;
+const ACCEPT = '.stl,.obj,.3mf,.step,.stp,.iges,.igs,.brep,.fcstd';
 
 const tokenHeader = () => {
   const t = $('lib-token').value.trim(), m = $('lib-mwtoken').value.trim(), k = $('lib-mmfkey').value.trim();
@@ -44,6 +49,13 @@ export function addGeometry(geo, name) {
 }
 
 export async function importBuffer(buf, filename) {
+  if (CAD_FILE.test(filename)) {
+    ctx.toast(`Converting ${filename}…`, 4000);
+    const r = await fetch('/api/fc/mesh?name=' + encodeURIComponent(filename), { method: 'POST', body: buf });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'could not convert that file');
+    buf = await r.arrayBuffer();
+    filename = filename.replace(CAD_FILE, '.stl');
+  }
   const ext = (filename.split('.').pop() || '').toLowerCase();
   if (ext === '3mf') return import3mf(buf);
   let geo;
@@ -57,7 +69,7 @@ export async function importBuffer(buf, filename) {
       const pos = parts.flatMap(p => Array.from((p.index ? p.toNonIndexed() : p).attributes.position.array));
       geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
     }
-  } else throw new Error(`.${ext} isn't supported. Use STL, OBJ or 3MF`);
+  } else throw new Error(`.${ext} isn't supported. Use STL, OBJ, 3MF, STEP or FCStd`);
   if (!geo.attributes.position?.count) throw new Error('the file has no triangles');
   const size = addGeometry(geo, filename.replace(/\.[^.]+$/, ''));
   ctx.pushHistory();
@@ -84,11 +96,35 @@ function card(it) {
   return c;
 }
 
-// Edit in CAD: an STL goes into the live FreeCAD document as an editable mesh object
+// Edit in CAD: STEP/FCStd and STL files go into the live FreeCAD document
 async function toCad(buf, name) {
-  if (!/\.stl$/i.test(name)) throw new Error('only STL files can be opened in CAD. Use "Add to plate" for this one.');
-  await upload(new File([buf], name));
-  setWorkspace('cad');
+  if (/\.(obj|3mf)$/i.test(name)) throw new Error('OBJ and 3MF files can\'t be opened in CAD. Use "Add to plate".');
+  if (await upload(new File([buf], name))) setWorkspace('cad');
+}
+
+// CAD files open in FreeCAD, where they stay editable. Meshes go on the plate, unless you're already in CAD.
+function importAny(buf, name) {
+  const inCad = document.body.dataset.ws === 'cad';
+  return CAD_FILE.test(name) || (inCad && /\.stl$/i.test(name)) ? toCad(buf, name) : importBuffer(buf, name);
+}
+
+async function importFiles(files) {
+  for (const f of files) {
+    try { await importAny(await f.arrayBuffer(), f.name); } catch (e) { ctx.toast('Import: ' + e.message, 6000); }
+  }
+}
+
+// A pasted model page link (not a file link) opens that model's file list
+function modelPage(u) {
+  for (const [provider, re, url] of [
+    ['printables', /^https?:\/\/(?:www\.)?printables\.com\/(?:[a-z]{2}\/)?model\/(\d+)(?:-([\w-]+))?/i, 'https://www.printables.com/model/'],
+    ['thingiverse', /^https?:\/\/(?:www\.)?thingiverse\.com\/thing:(\d+)/i, 'https://www.thingiverse.com/thing:'],
+    ['makerworld', /^https?:\/\/(?:www\.)?makerworld\.com\/(?:[a-z]{2}\/)?models\/(\d+)(?:-([\w-]+))?/i, 'https://makerworld.com/en/models/'],
+  ]) {
+    const m = u.match(re);
+    if (m) return { provider, id: m[1], name: m[2]?.replace(/-/g, ' ') || 'Model ' + m[1], url: url + m[1] };
+  }
+  return null;
 }
 
 async function openModel(it) {
@@ -102,18 +138,26 @@ async function openModel(it) {
     const inner = document.createElement('div');
     inner.className = 'lib-sheet-in';
     inner.innerHTML = `<div class="lib-sheet-head"><div class="lib-thumb big"${it.thumb ? ` style="background-image:url('${esc(it.thumb)}')"` : ''}></div>
-      <div><h3>${esc(it.name)}</h3><p class="lib-hint">${esc(it.author || '')} · ${esc(it.provider)}</p>
+      <div><h3>${esc(it.name)}</h3><p class="lib-hint">${esc([it.author, it.provider].filter(Boolean).join(' · '))}</p>
       <a href="${esc(it.url)}" target="_blank" rel="noopener">View on ${esc(it.provider)}</a><p class="lib-hint">Check the licence before printing or sharing.</p></div>
       <button type="button" class="lib-x" title="Close">${ic('x')}</button></div>`;
     inner.querySelector('.lib-x').onclick = close;
-    if (list.some(f => f.manual)) inner.append(Object.assign(document.createElement('p'), { className: 'lib-note', textContent: 'This site only allows downloads when you are logged in (MakerWorld: add your token in Settings → Model library). Download the file there, then drop it here or use "Import file".' }));
-    if (!list.length) inner.append(Object.assign(document.createElement('p'), { className: 'lib-note', textContent: 'No STL, 3MF or OBJ files were found for this model.' }));
+    if (list.some(f => f.manual)) {
+      const why = it.provider === 'printables' ? 'Printables asks for a human check before downloading.' : it.provider === 'makerworld' ? 'MakerWorld needs you to be logged in (add your token in Settings → Model library).' : 'This site needs you to download in your browser.';
+      const note = Object.assign(document.createElement('p'), { className: 'lib-note', textContent: why + ' Download the files from the link above, then ' });
+      const b = Object.assign(document.createElement('button'), { type: 'button', className: 'primary', textContent: 'Import downloaded files' });
+      b.onclick = () => pickFile(ACCEPT, async files => { close(); await importFiles(files); }, true);
+      note.append(b);
+      inner.append(note);
+    }
+    if (!list.length) inner.append(Object.assign(document.createElement('p'), { className: 'lib-note', textContent: 'No STL, 3MF, OBJ, STEP or FCStd files were found for this model.' }));
     for (const f of list) {
       const row = document.createElement('div');
       row.className = 'lib-file';
       row.innerHTML = `<span>${esc(f.name)}${f.size ? ` <em>${(f.size / 1048576).toFixed(1)} MB</em>` : ''}</span>`;
       if (f.manual) { row.insertAdjacentHTML('beforeend', '<em>download in browser</em>'); inner.append(row); continue; }
       for (const [label, kind] of [['Edit in CAD', 'cad'], ['Add to plate', 'plate'], ['Add & slice', 'prep']]) {
+        if (kind === 'cad' && /\.(obj|3mf)$/i.test(f.name)) continue;
         const b = document.createElement('button');
         b.type = 'button'; b.textContent = label; b.className = kind === 'prep' ? 'primary' : '';
         b.onclick = async () => {
@@ -139,6 +183,8 @@ async function openModel(it) {
 async function run(more) {
   const q = more ? query : root.querySelector('.lib-q').value.trim();
   if (!q || busy) return;
+  const linked = !more && modelPage(q);
+  if (linked) return openModel(linked);
   busy = true;
   query = q; page = more ? page + 1 : 1;
   const grid = root.querySelector('.lib-grid');
@@ -185,10 +231,10 @@ function build() {
         <form class="lib-search">
           <div class="lib-prov"><button type="button" data-p="all" class="on">All sites</button><button type="button" data-p="printables">Printables</button><button type="button" data-p="makerworld">MakerWorld</button><button type="button" data-p="thingiverse">Thingiverse</button><button type="button" data-p="myminifactory">MyMiniFactory</button></div>
           <div class="lib-qrow"><span>${ic('search')}</span><input class="lib-q" type="search" enterkeyhint="search" placeholder="Search models: phone stand, gear, hinge…" autocomplete="off" /><button class="primary">Search</button></div>
-          <div class="lib-qrow"><span>${ic('link')}</span><input class="lib-url" type="url" placeholder="…or paste a link to an STL / 3MF / OBJ file" autocomplete="off" /><button type="button" class="lib-url-go">Import link</button></div>
+          <div class="lib-qrow"><span>${ic('link')}</span><input class="lib-url" type="url" placeholder="…or paste a link to an STL / 3MF / STEP / FCStd file" autocomplete="off" /><button type="button" class="lib-url-go">Import link</button></div>
         </form>
         <p class="lib-msg" hidden></p>
-        <div class="lib-empty">${ic('box')}<b>Find something to print</b><span>Search a model site, paste a file link, or drop an STL / OBJ / 3MF anywhere on this page.</span></div>
+        <div class="lib-empty">${ic('box')}<b>Find something to print</b><span>Search a model site, paste a file link, or drop an STL, OBJ, 3MF, STEP or FCStd file anywhere on this page.</span></div>
         <div class="lib-grid"></div>
         <div class="lib-morerow"><button type="button" class="lib-more" hidden>Load more</button></div>
         <p class="lib-hint lib-foot">Models belong to their authors. Check each model's licence before printing or sharing it. Thingiverse and MyMiniFactory need a free key and MakerWorld downloads need a login token (Settings → Model library).</p>
@@ -210,14 +256,12 @@ function build() {
   root.querySelector('.lib-tabs').onclick = e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.t); };
   root.querySelector('.lib-url-go').onclick = async () => {
     const u = root.querySelector('.lib-url').value.trim(); if (!u) return;
+    const linked = modelPage(u);
+    if (linked) return openModel(linked);
     msg('Downloading…');
-    try { const { name, buf } = await fetchFile(u); await importBuffer(buf, name); msg(''); root.querySelector('.lib-url').value = ''; } catch (e) { msg(e.message, true); }
+    try { const { name, buf } = await fetchFile(u); await importAny(buf, name); msg(''); root.querySelector('.lib-url').value = ''; } catch (e) { msg(e.message, true); }
   };
-  root.querySelector('.lib-file-btn').onclick = () => {
-    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.stl,.obj,.3mf';
-    inp.onchange = async () => { try { await importBuffer(await inp.files[0].arrayBuffer(), inp.files[0].name); } catch (e) { ctx.toast('Import: ' + e.message, 6000); } };
-    inp.click();
-  };
+  root.querySelector('.lib-file-btn').onclick = () => pickFile(ACCEPT, importFiles, true);
   root.querySelector('.lib-projects').onclick = async e => {
     const b = e.target.closest('[data-open]'); if (!b) return;
     try { await call('open', { name: b.dataset.open }); setWorkspace('cad'); ctx.toast('Opened ' + b.dataset.open); } catch (er) { ctx.toast(er.message, 6000); }
@@ -231,10 +275,10 @@ export function init(c) {
   // dropping a model file anywhere on the page imports it
   addEventListener('dragover', e => e.preventDefault());
   addEventListener('drop', async e => {
-    const f = e.dataTransfer?.files?.[0];
-    if (!f || !/\.(stl|obj|3mf)$/i.test(f.name)) return;
+    const files = [...(e.dataTransfer?.files || [])].filter(f => MODEL_FILE.test(f.name));
+    if (!files.length) return;
     e.preventDefault();
-    try { await importBuffer(await f.arrayBuffer(), f.name); } catch (err) { ctx.toast('Import: ' + err.message, 6000); }
+    await importFiles(files);
   });
   const prev = c.onWorkspace;
   c.onWorkspace = ws => { prev?.(ws); if (ws === 'lib' && tab === 'projects') showProjects(); };

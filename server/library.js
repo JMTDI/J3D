@@ -6,6 +6,8 @@
 //   url          any direct link to an STL / 3MF / OBJ file
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) J3D/1.0';
 const MAX = 120 * 1024 * 1024;
+const MODEL = /\.(stl|3mf|obj|step|stp|iges|igs|brep|fcstd)$/i;
+const CADFILE = /\.(step|stp|iges|igs|brep|fcstd)$/i;
 const PRIVATE = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1\]?$|.*\.local$)/i;
 
 async function get(url, headers = {}, init = {}) {
@@ -33,7 +35,7 @@ async function thingiverseSearch(q, page, token) {
 
 async function thingiverseFiles(id, token) {
   const j = await (await get(`https://api.thingiverse.com/things/${encodeURIComponent(id)}/files`, { Authorization: `Bearer ${token}` })).json();
-  return (Array.isArray(j) ? j : []).filter(f => /\.(stl|3mf|obj)$/i.test(f.name)).map(f => ({ name: f.name, size: f.size, url: f.direct_url || f.download_url }));
+  return (Array.isArray(j) ? j : []).filter(f => MODEL.test(f.name)).map(f => ({ name: f.name, size: f.size, url: f.direct_url || f.download_url }));
 }
 
 const GQL = 'https://api.printables.com/graphql/';
@@ -56,21 +58,22 @@ const PCDN = 'https://files.printables.com/';
 async function printablesLink(printId, f) {
   const m = f.filePreviewPath?.match(/^(.*\/stls\/[^/]+\/)(.+)_preview\.[a-z]+$/i);
   if (m) {
-    for (const e of [...new Set([f.name.split('.').pop().toLowerCase(), 'stl'])]) {
+    const ext = f.name.split('.').pop().toLowerCase();
+    for (const e of new Set(CADFILE.test(f.name) ? [ext] : [ext, 'stl'])) {
       const u = PCDN + m[1] + m[2] + '.' + e;
       const r = await fetch(u, { method: 'HEAD', headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) }).catch(() => null);
       if (r?.ok) return u;
     }
   }
   try {
-    const d = await gql(`mutation G($id: ID!, $pid: ID!, $ft: DownloadFileTypeEnum!) { getDownloadLink(id: $id, printId: $pid, fileType: $ft, source: model_detail) { ok output { link } } }`, { id: f.id, pid: printId, ft: f.name.toLowerCase().endsWith('.3mf') ? 'pack' : 'stl' });
+    const d = await gql(`mutation G($id: ID!, $pid: ID!, $ft: DownloadFileTypeEnum!) { getDownloadLink(id: $id, printId: $pid, fileType: $ft, source: model_detail) { ok output { link } } }`, { id: f.id, pid: printId, ft: f.other ? 'other' : f.name.toLowerCase().endsWith('.3mf') ? 'pack' : 'stl' });
     if (d.getDownloadLink?.ok && d.getDownloadLink.output?.link) return d.getDownloadLink.output.link;
   } catch { /* manual */ }
   return '';
 }
 async function printablesFiles(id) {
-  const d = await gql(`query M($id: ID!) { print(id: $id) { stls { id name fileSize filePreviewPath } } }`, { id });
-  const list = (d.print?.stls || []).filter(f => /\.(stl|3mf|obj)$/i.test(f.name));
+  const d = await gql(`query M($id: ID!) { print(id: $id) { stls { id name fileSize filePreviewPath } otherFiles { id name fileSize } } }`, { id });
+  const list = [...(d.print?.stls || []), ...(d.print?.otherFiles || []).map(f => ({ ...f, other: true }))].filter(f => MODEL.test(f.name));
   return Promise.all(list.map(async f => {
     const url = await printablesLink(id, f);
     return url ? { name: f.name, size: f.fileSize, url } : { name: f.name, size: f.fileSize, manual: true };
@@ -111,7 +114,7 @@ async function mmfSearch(q, page, key) {
 }
 async function mmfFiles(id, key) {
   const j = await (await get(`${MMF}/objects/${encodeURIComponent(id)}?key=${encodeURIComponent(key)}`)).json();
-  return (j.files?.items || []).filter(f => /\.(stl|3mf|obj)$/i.test(f.filename || '')).map(f => ({ name: f.filename, size: f.size, url: f.download_url }));
+  return (j.files?.items || []).filter(f => MODEL.test(f.filename || '')).map(f => ({ name: f.filename, size: f.size, url: f.download_url }));
 }
 
 export async function search(provider, q, page = 1, tokens = {}) {

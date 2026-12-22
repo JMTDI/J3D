@@ -39,7 +39,12 @@ export function call(method, params = {}) {
 
 export const refresh = () => call('state', { check: true });
 
+// Returns null if the user keeps the open document instead of replacing it with an .FCStd.
 export async function upload(file) {
+  if (/\.fcstd$/i.test(file.name)) {
+    await refresh();
+    if (state.objects.length && !confirm(`Opening ${file.name} replaces the current CAD document. Unsaved changes are lost.`)) return null;
+  }
   const res = await fetch('/api/fc/import?name=' + encodeURIComponent(file.name), { method: 'POST', body: await file.arrayBuffer() });
   const r = await res.json();
   if (r.error) throw new Error(r.error);
