@@ -4,6 +4,7 @@
 # The merged app keeps one of these alive and drives the live document through it.
 import base64
 import json
+import math
 import os
 import struct
 import sys
@@ -11,6 +12,7 @@ import traceback
 
 import FreeCAD
 import Part
+import Sketcher
 
 # FreeCAD logs to fd 1; keep the real stdout for replies and send everything else to stderr.
 _out = os.fdopen(os.dup(1), 'w', buffering=1)
@@ -306,8 +308,7 @@ _PLANES = {
 }
 
 
-@mutating
-def m_sketch(p):
+def _sketch_legacy(p):
     import Sketcher
     d = _doc()
     V = FreeCAD.Vector
@@ -360,6 +361,384 @@ def m_sketch(p):
     return {'created': created}
 
 
+# ---------- Sketcher ----------
+# The web editor keeps a plain-JSON sketch model (geometry, constraints, external references). Every edit is solved by
+# the real FreeCAD Sketcher solver in a scratch SketchObject, and the finished model is written back into the document.
+_UNDEF = -2000
+_DATUM = ('Distance', 'DistanceX', 'DistanceY', 'Angle', 'Radius', 'Diameter', 'Weight')
+_SCRATCH = 'J3DScratch'
+_Z = (0, 0, 1)
+
+
+def _v(x, y):
+    return FreeCAD.Vector(float(x), float(y), 0)
+
+
+def _geo_to_fc(g):
+    t = g['t']
+    if t == 'point':
+        return Part.Point(_v(g['x'], g['y']))
+    if t == 'line':
+        return Part.LineSegment(_v(g['x1'], g['y1']), _v(g['x2'], g['y2']))
+    if t in ('circle', 'arc'):
+        c = Part.Circle(_v(g['cx'], g['cy']), FreeCAD.Vector(*_Z), float(g['r']))
+        return c if t == 'circle' else Part.ArcOfCircle(c, float(g['a0']), float(g['a1']))
+    if t in ('ellipse', 'earc'):
+        a, b = float(g['a']), float(g['b'])
+        e = Part.Ellipse(_v(g['cx'], g['cy']), max(a, b), min(a, b) if abs(a - b) > 1e-6 else a * 0.999999)
+        e.AngleXU = float(g.get('ang', 0)) + (math.pi / 2 if b > a else 0)
+        return e if t == 'ellipse' else Part.ArcOfEllipse(e, float(g['a0']), float(g['a1']))
+    if t == 'bspline':
+        poles = [_v(*q) for q in g['poles']]
+        bs = Part.BSplineCurve()
+        bs.buildFromPolesMultsKnots(poles, [int(m) for m in g['mults']], [float(k) for k in g['knots']], bool(g.get('per')), int(g['deg']),
+                                    [float(w) for w in (g.get('w') or [1.0] * len(poles))])
+        return bs
+    raise ValueError('unknown sketch geometry %r' % t)
+
+
+def _geo_json(g):
+    tid = g.TypeId
+    if tid == 'Part::GeomPoint':
+        return {'t': 'point', 'x': g.X, 'y': g.Y}
+    if tid == 'Part::GeomLineSegment':
+        return {'t': 'line', 'x1': g.StartPoint.x, 'y1': g.StartPoint.y, 'x2': g.EndPoint.x, 'y2': g.EndPoint.y}
+    if tid == 'Part::GeomCircle':
+        return {'t': 'circle', 'cx': g.Center.x, 'cy': g.Center.y, 'r': g.Radius}
+    if tid == 'Part::GeomArcOfCircle':
+        a0, a1 = g.FirstParameter, g.LastParameter
+        if g.Axis.z < 0:
+            a0, a1 = -a1, -a0
+        return {'t': 'arc', 'cx': g.Center.x, 'cy': g.Center.y, 'r': g.Radius, 'a0': a0, 'a1': a1}
+    if tid in ('Part::GeomEllipse', 'Part::GeomArcOfEllipse'):
+        d = {'t': 'ellipse' if tid == 'Part::GeomEllipse' else 'earc', 'cx': g.Center.x, 'cy': g.Center.y,
+             'a': g.MajorRadius, 'b': g.MinorRadius, 'ang': g.AngleXU}
+        if tid == 'Part::GeomArcOfEllipse':
+            d['a0'], d['a1'] = g.FirstParameter, g.LastParameter
+        return d
+    if tid == 'Part::GeomBSplineCurve':
+        pts = g.discretize(Number=max(24, 12 * len(g.getPoles())))
+        return {'t': 'bspline', 'poles': [[q.x, q.y] for q in g.getPoles()], 'w': list(g.getWeights()), 'deg': g.Degree, 'per': bool(g.isPeriodic()),
+                'knots': list(g.getKnots()), 'mults': list(g.getMultiplicities()), 'pts': [[q.x, q.y] for q in pts]}
+    return {'t': 'other', 'type': tid}
+
+
+def _flat(refs):
+    out = []
+    for g, p in refs:
+        out.append(g)
+        if p > 0:
+            out.append(p)
+    return out
+
+
+def _read_constraints(s, geos, upto=None):
+    cons = list(s.Constraints)[:upto]
+    seen = {}
+    out = []
+    for c in cons:
+        t = c.Type
+        refs = [[g, p] for g, p in ((c.First, c.FirstPos), (c.Second, c.SecondPos), (c.Third, c.ThirdPos)) if g != _UNDEF]
+        a = _flat(refs)
+        if t == 'InternalAlignment':
+            i, pos, owner = c.First, c.FirstPos, c.Second
+            if not (0 <= owner < len(geos)):
+                continue
+            ot, ig = geos[owner]['t'], geos[i]
+            geos[i]['int'] = owner
+            if ot in ('ellipse', 'earc'):
+                if pos == 0:
+                    ln = math.hypot(ig['x2'] - ig['x1'], ig['y2'] - ig['y1'])
+                    major = abs(ln - 2 * geos[owner]['a']) < 1e-6 * max(1, ln) and not seen.get((owner, 'maj'))
+                    seen[(owner, 'maj' if major else 'min')] = True
+                    t, a = 'InternalAlignment:Ellipse%sDiameter' % ('Major' if major else 'Minor'), [i, owner]
+                else:
+                    o = geos[owner]
+                    dot = (ig['x'] - o['cx']) * math.cos(o['ang']) + (ig['y'] - o['cy']) * math.sin(o['ang'])
+                    f1 = dot > 0
+                    t, a = 'InternalAlignment:EllipseFocus%d' % (1 if f1 else 2), [i, 1, owner]
+            elif ot == 'bspline':
+                if pos == 3:
+                    idx = min(range(len(geos[owner]['poles'])), key=lambda k: math.hypot(geos[owner]['poles'][k][0] - ig['cx'], geos[owner]['poles'][k][1] - ig['cy']))
+                    t, a = 'InternalAlignment:BSplineControlPoint', [i, 3, owner, idx]
+                else:
+                    idx = seen.get((owner, 'knot'), 0)
+                    seen[(owner, 'knot')] = idx + 1
+                    t, a = 'InternalAlignment:BSplineKnotPoint', [i, 1, owner, idx]
+            refs = [[i, pos], [owner, 0]]
+        item = {'t': t, 'r': refs, 'a': a, 'n': c.Name, 'd': bool(c.Driving)}
+        if t in _DATUM:
+            item['v'] = c.Value
+        out.append(item)
+    return out
+
+
+def _external_json(s):
+    refs = []
+    for o, subs in s.ExternalGeometry:
+        refs += [(o.Name, e) for e in subs]
+    out = []
+    for k, g in enumerate(list(s.ExternalGeo)[2:]):
+        j = _geo_json(g)
+        j['obj'], j['edge'] = refs[k] if k < len(refs) else ('', '')
+        out.append(j)
+    return out
+
+
+def _frame(s):
+    pl = s.Placement
+    r = pl.Rotation
+    return {'o': list(pl.Base), 'x': list(r.multVec(FreeCAD.Vector(1, 0, 0))), 'y': list(r.multVec(FreeCAD.Vector(0, 1, 0))),
+            'n': list(r.multVec(FreeCAD.Vector(0, 0, 1)))}
+
+
+def _attach_info(s):
+    sup = list(s.AttachmentSupport) if hasattr(s, 'AttachmentSupport') else []
+    if sup and s.MapMode != 'Deactivated':
+        o, subs = sup[0]
+        return {'obj': o.Name, 'face': subs[0] if subs else ''}
+    return None
+
+
+def _read(s, upto=None):
+    geos = []
+    for i, g in enumerate(s.Geometry):
+        j = _geo_json(g)
+        j['c'] = bool(s.getConstruction(i))
+        geos.append(j)
+    cons = _read_constraints(s, geos, upto)
+    return {'geometry': geos, 'constraints': cons, 'external': _external_json(s)}
+
+
+def _place(s, model):
+    at = model.get('attach')
+    if at:
+        s.AttachmentSupport = [(_obj(at['obj']), (at['face'],))]
+        s.MapMode = 'FlatFace'
+        s.positionBySupport()
+    elif model.get('place'):
+        pl = model['place']
+        s.Placement = FreeCAD.Placement(FreeCAD.Vector(*pl['pos']), FreeCAD.Rotation(*pl['q']))
+
+
+def _build(s, model):
+    bad = []
+    for e in model.get('external') or []:
+        try:
+            s.addExternal(e['obj'], e['edge'])
+        except Exception:
+            bad.append(('external', e.get('edge')))
+    geos = model.get('geometry') or []
+    for g in geos:
+        s.addGeometry(_geo_to_fc(g), bool(g.get('c')))
+    for k, g in enumerate(geos):
+        if g.get('expose'):
+            s.exposeInternalGeometry(k)
+    C = Sketcher.Constraint
+    for i, c in enumerate(model.get('constraints') or []):
+        try:
+            args = list(c['a'])
+            if c['t'] in _DATUM:
+                args.append(float(c.get('v', 0)))
+            idx = s.addConstraint(C(c['t'], *args))
+            if c.get('d') is False:
+                s.setDriving(idx, False)
+            if c.get('n'):
+                try:
+                    s.renameConstraint(idx, c['n'])
+                except Exception:
+                    pass
+        except Exception as e:
+            bad.append(('constraint', i, str(e)))
+    return bad
+
+
+def _conflicts(s):
+    cons = list(s.Constraints)
+    out = []
+    if len(cons) > 120:
+        return out
+    for i in range(len(cons)):
+        s.Constraints = cons[:i] + cons[i + 1:]
+        if s.solve() == 0:
+            out.append(i)
+    s.Constraints = cons
+    s.solve()
+    return out
+
+
+def _vec(p):
+    return FreeCAD.Vector(float(p[0]), float(p[1]), 0)
+
+
+def _join_corner(s, g, pos):
+    """Fillet needs the two curves coincident with each other. Two ends that both sit on the origin (or any third point) are not,
+    so re-route the second one to the first."""
+    here = s.getPoint(g, pos)
+    other = None
+    for i, geo in enumerate(s.Geometry):
+        if i == g:
+            continue
+        for q in (1, 2):
+            try:
+                if (s.getPoint(i, q) - here).Length < 1e-5:
+                    other = (i, q)
+            except Exception:
+                pass
+    if other is None:
+        return
+    cons = list(s.Constraints)
+    for c in cons:
+        if c.Type == 'Coincident' and {(c.First, c.FirstPos), (c.Second, c.SecondPos)} == {(g, pos), other}:
+            return
+    for idx in range(len(cons) - 1, -1, -1):
+        c = cons[idx]
+        if c.Type == 'Coincident' and other in ((c.First, c.FirstPos), (c.Second, c.SecondPos)):
+            s.delConstraint(idx)
+    s.addConstraint(Sketcher.Constraint('Coincident', g, pos, other[0], other[1]))
+
+
+def _ops(s, op):
+    k = op['op']
+    C = Sketcher.Constraint
+    if k == 'fillet':
+        _join_corner(s, int(op['g']), int(op['pos']))
+        s.fillet(int(op['g']), int(op['pos']), float(op['r']), True, False, bool(op.get('chamfer')))
+    elif k == 'trim':
+        s.trim(int(op['g']), _vec(op['at']))
+    elif k == 'split':
+        s.split(int(op['g']), _vec(op['at']))
+    elif k == 'extend':
+        s.extend(int(op['g']), float(op['inc']), int(op['end']))
+    elif k == 'ext_add':
+        o = _obj(op['obj'])
+        edges = op.get('edges') or ['Edge%d' % (i + 1) for i in range(len(o.Shape.Edges))]
+        if op.get('face'):
+            f = o.Shape.getElement(op['face'])
+            edges = ['Edge%d' % (i + 1) for i, e in enumerate(o.Shape.Edges) if any(e.isSame(fe) for fe in f.Edges)]
+        for e in edges:
+            s.addExternal(o.Name, e)
+    elif k == 'ext_del':
+        s.delExternal(int(op['i']))
+    elif k == 'carbon':
+        s.carbonCopy(op['obj'], True)
+    elif k == 'nurbs':
+        s.convertToNURBS(int(op['g']))
+    elif k == 'degree':
+        (s.increaseBSplineDegree if op.get('by', 1) > 0 else s.decreaseBSplineDegree)(int(op['g']), 1)
+    elif k == 'validate':
+        s.detectMissingPointOnPointConstraints(float(op.get('tol', 0.1)))
+        s.makeMissingPointOnPointCoincident(True)
+        s.detectMissingVerticalHorizontalConstraints(float(op.get('angle', 0.5)))
+        s.makeMissingVerticalHorizontal(True)
+        s.detectMissingEqualityConstraints(float(op.get('tol', 0.1)))
+        s.makeMissingEquality(True)
+    elif k == 'redundants':
+        s.autoRemoveRedundants()
+    elif k == 'delete':
+        ids = {int(i) for i in op['ids']}
+        for c in s.Constraints:
+            if c.Type == 'InternalAlignment' and c.Second in ids:
+                ids.add(c.First)
+        s.delGeometries(sorted(ids, reverse=True))
+    elif k == 'toggle_construction':
+        for i in op['ids']:
+            s.toggleConstruction(int(i))
+    else:
+        raise ValueError('unknown sketch operation %r' % k)
+
+
+def m_sketch_solve(p):
+    d = _doc()
+    model = p['model']
+    s = d.addObject('Sketcher::SketchObject', _SCRATCH)
+    try:
+        _place(s, model)
+        bad = _build(s, model)
+        err = None
+        if p.get('op'):
+            try:
+                _ops(s, p['op'])
+            except Exception as e:
+                err = str(e)
+        n = len(s.Constraints)
+        for pt in p.get('drag') or []:
+            s.addConstraint(Sketcher.Constraint('DistanceX', -1, 1, int(pt['g']), int(pt['p']), float(pt['x'])))
+            s.addConstraint(Sketcher.Constraint('DistanceY', -1, 1, int(pt['g']), int(pt['p']), float(pt['y'])))
+        res = s.solve()
+        out = {'status': 'ok' if res == 0 else 'redundant' if res == -2 else 'failed', 'dof': s.DoF, 'fully': bool(s.FullyConstrained), 'error': err, 'bad': bad}
+        out['redundant'] = [i - 1 for i in s.RedundantConstraints]
+        out['malformed'] = [i - 1 for i in s.MalformedConstraints]
+        out['conflicting'] = _conflicts(s) if res not in (0, -2) and not p.get('drag') else []
+        if p.get('drag'):
+            geos = []
+            for i, g in enumerate(s.Geometry):
+                j = _geo_json(g)
+                j['c'] = bool(s.getConstruction(i))
+                geos.append(j)
+            out['geometry'] = geos
+        else:
+            out.update(_read(s))
+        out['frame'] = _frame(s)
+        return out
+    finally:
+        d.removeObject(_SCRATCH)
+
+
+def m_sketch_load(p):
+    s = _obj(p['sketch'])
+    if s.TypeId != 'Sketcher::SketchObject':
+        raise ValueError('%s is not a sketch' % s.Name)
+    out = _read(s)
+    odd = sorted({g['type'] for g in out['geometry'] if g['t'] == 'other'})
+    if odd:
+        raise ValueError('this sketch uses geometry the web editor cannot edit yet (%s)' % ', '.join(odd))
+    out['attach'] = _attach_info(s)
+    pl = s.Placement
+    out['place'] = {'pos': list(pl.Base), 'q': list(pl.Rotation.Q)}
+    out['frame'] = _frame(s)
+    out['name'] = s.Name
+    return out
+
+
+def m_faces(p):
+    out = []
+    for o in _doc().Objects:
+        if o.TypeId == 'Sketcher::SketchObject' or not hasattr(o, 'Shape') or o.Shape.isNull() or o.InList or not o.Shape.Faces:
+            continue
+        for i, f in enumerate(o.Shape.Faces):
+            if f.Surface.TypeId != 'Part::GeomPlane' or len(out) > 400:
+                continue
+            u, v = f.Surface.parameter(f.CenterOfMass)
+            n = f.normalAt(u, v)
+            out.append({'obj': o.Name, 'label': o.Label, 'face': 'Face%d' % (i + 1), 'n': [n.x, n.y, n.z], 'c': list(f.CenterOfMass), 'area': f.Area})
+    return {'faces': out}
+
+
+@mutating
+def m_sketch(p):
+    if 'model' not in p:
+        return _sketch_legacy(p)
+    model = p['model']
+    if p.get('name') and _doc().getObject(p['name']):
+        s = _obj(p['name'])
+        s.deleteAllGeometry()
+        s.deleteAllConstraints()
+        while len(s.ExternalGeo) > 2:
+            s.delExternal(0)
+    else:
+        s = _doc().addObject('Sketcher::SketchObject', p.get('name') or 'Sketch')
+    _place(s, model)
+    bad = _build(s, model)
+    if bad:
+        raise ValueError('could not apply: %s' % bad[0][-1] if len(bad[0]) > 2 else 'could not apply %s' % (bad[0],))
+    s.solve()
+    created = [s.Name]
+    if p.get('extrude'):
+        created += m_extrude({**p['extrude'], 'sketch': s.Name})['created']
+    return {'created': created, 'sketch': s.Name}
+
+
 @mutating
 def m_extrude(p):
     d = _doc()
@@ -368,21 +747,47 @@ def m_extrude(p):
     if mode == 'revolve':
         o = d.addObject('Part::Revolution', p.get('name') or 'Revolve')
         o.Source = s
-        o.Axis = FreeCAD.Vector(*[float(c) for c in p.get('axis', (0, 1, 0))])
-        o.Base = FreeCAD.Vector(0, 0, 0)
+        pl = s.Placement
+        if p.get('axis_local'):
+            # axis in the sketch's own X/Y, so it follows whatever plane the sketch is on
+            ax = FreeCAD.Vector(*[float(c) for c in p['axis_local']])
+            o.Axis = pl.Rotation.multVec(ax)
+            o.Base = pl.Base
+        else:
+            o.Axis = FreeCAD.Vector(*[float(c) for c in p.get('axis', (0, 1, 0))])
+            o.Base = FreeCAD.Vector(0, 0, 0)
         o.Angle = float(p.get('angle', 360))
         o.Solid = True
     else:
         o = d.addObject('Part::Extrusion', p.get('name') or ('Pocket' if mode == 'pocket' else 'Pad'))
         o.Base = s
         o.DirMode = 'Normal'
-        o.LengthFwd = float(p.get('length', 10))
-        o.LengthRev = float(p.get('reverse', 0))
+        L = float(p.get('length', 10))
+        if p.get('symmetric'):
+            o.LengthFwd = o.LengthRev = L / 2
+        else:
+            o.LengthFwd = L
+            o.LengthRev = float(p.get('reverse', 0))
+        o.Reversed = bool(p.get('flip')) if mode != 'pocket' else False
         o.Solid = True
     s.Visibility = False
     created = [o.Name]
     if mode == 'pocket' or p.get('cut_from'):
         tgt = _obj(p['cut_from'])
+        if mode == 'pocket' and not p.get('symmetric'):
+            # a pocket goes into the material, which can be either side of the sketch plane
+            d.recompute()
+            def overlap():
+                try:
+                    return tgt.Shape.common(o.Shape).Volume
+                except Exception:
+                    return 0.0
+            o.Reversed = False
+            d.recompute()
+            fwd = overlap()
+            o.Reversed = True
+            d.recompute()
+            o.Reversed = (overlap() > fwd) != bool(p.get('flip'))
         c = d.addObject('Part::Cut', 'Cut')
         c.Base, c.Tool = tgt, o
         tgt.Visibility = o.Visibility = False

@@ -1,7 +1,8 @@
 // CAD workspace: the real FreeCAD (running on the J3D server) behind a touch-first web UI.
 import { byName, busy, call, download, onBusy, onChange, refresh, state, upload } from './fc/rpc.js';
 import { createView } from './fc/view.js';
-import { PLANES, createSketcher } from './fc/sketch.js';
+import { createSketcher } from './fc/sketch.js';
+import { createSketchUI } from './fc/sketchui.js';
 import { ic } from './fc/icons.js';
 import * as copilot from './fc/ai.js';
 import { download as saveFile } from './print.js';
@@ -20,7 +21,7 @@ const KINDS = {
 const HIDE = new Set(['FullyConstrained', 'MakeInternals', '_ExternalGeoVersion', 'Refine', 'FirstAngle', 'SecondAngle', 'TaperAngleRev', 'Symmetric', 'Reversed']);
 const ROT = { 'Placement.roll': 'Rotate X', 'Placement.pitch': 'Rotate Y', 'Placement.yaw': 'Rotate Z' };
 
-let ctx, view, sk, sel = [], multi = false, tool = 'rect', sketchPlane = 'XY';
+let ctx, view, sk, skui, sel = [], multi = false;
 const expanded = new Set();
 let sentMeshes = [];
 let lastProject = '';
@@ -59,10 +60,12 @@ function build() {
   <div class="fc-scrim" id="fc-scrim"></div>`;
 
   view = createView($('fc-stage'), { onPick: pick, bed: () => ctx.cfg().bed });
-  sk = createSketcher(view, {
-    onHud: (t, e) => { const h = $('fc-hud'); h.textContent = t; h.hidden = !t; if (e) { const r = $('fc-stage').getBoundingClientRect(); h.style.left = e.clientX - r.left + 16 + 'px'; h.style.top = e.clientY - r.top - 34 + 'px'; } },
-    onChange: () => sketchBar(),
+  skui = createSketchUI({
+    bar: $('fc-sketchbar'), stage: $('fc-stage'), toast, view, call, state, byName, leafSolids, updateToolbar,
+    onCommit: (r, edited) => { if (r?.created?.length) setSel([r.created[r.created.length - 1]]); if (!edited) view.setView('iso'); },
   });
+  sk = createSketcher(view, skui.hooks);
+  skui.bind(sk);
 
   $('fc-views').onclick = e => {
     const v = e.target.closest('button')?.dataset.v;
@@ -108,6 +111,7 @@ function updateToolbar() {
   en('t-union', sel.length >= 2); en('t-cut', sel.length >= 2); en('t-common', sel.length >= 2);
   en('t-fillet', solid); en('t-chamfer', solid); en('t-dup', !!p); en('t-del', !!p); en('t-prep', leafSolids().length);
   $('fc-toolbar').hidden = sk.active;
+  if (sk.active) $('fc').dataset.sk = '1'; else delete $('fc').dataset.sk;
 }
 
 // ---------- document actions ----------
@@ -160,9 +164,9 @@ for o in objs:
 async function extrude(mode) {
   const p = primary();
   if (p?.type !== 'Sketcher::SketchObject') return toast('Select a sketch first');
-  const cut = mode === 'pocket' ? leafSolids().slice(-1)[0]?.name : undefined;
-  if (mode === 'pocket' && !cut) return toast('There is no solid to cut into');
-  const r = await act(() => call('extrude', { sketch: p.name, mode, length: mode === 'pocket' ? 5 : 10, cut_from: cut }));
+  const pick = await skui.extrudeDialog(mode, false);
+  if (!pick) return;
+  const r = await act(() => call('extrude', { sketch: p.name, ...pick.extrude }));
   if (r?.created) setSel([r.created[r.created.length - 1]]);
 }
 
@@ -215,6 +219,10 @@ function bindTree() {
     if (eye) { const o = byName(eye.dataset.eye); return act(() => call('visible', { obj: o.name, visible: !o.visible })); }
     if (row) pick(row.dataset.n, e);
   };
+  $('fc-tree').ondblclick = e => {
+    const row = e.target.closest('.fc-row'), o = row && byName(row.dataset.n);
+    if (o?.type === 'Sketcher::SketchObject') editSketch(o.name);
+  };
 }
 
 // ---------- inspector ----------
@@ -257,7 +265,7 @@ function renderInspector() {
     ${dims.length ? `<section><h4>Dimensions</h4>${dims.map(([k, p]) => field(o, k, p)).join('')}</section>` : ''}
     ${placeSorted.length ? `<section><h4>Position &amp; rotation</h4>${placeSorted.map(([k, p]) => field(o, k, p)).join('')}</section>` : ''}
     ${o.shape ? `<section><h4>Colour</h4><div class="fc-swatches">${swatches}</div></section>` : ''}
-    <section class="fc-actions"><button data-act="dup">${ic('copy')}Copy</button><button data-act="del" class="danger">${ic('trash')}Delete</button></section>`;
+    <section class="fc-actions">${o.type === 'Sketcher::SketchObject' ? `<button data-act="edit" class="primary">${ic('pencil')}Edit sketch</button>` : ''}<button data-act="dup">${ic('copy')}Copy</button><button data-act="del" class="danger">${ic('trash')}Delete</button></section>`;
 }
 
 async function commit(input) {
@@ -288,75 +296,19 @@ function bindInspector() {
       return commit(input);
     }
     if (c) { const h = c.dataset.color, rgb = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255); return act(() => call('color', { obj: primary().name, color: rgb })); }
-    if (a) return a.dataset.act === 'del' ? del() : duplicate();
+    if (a) return a.dataset.act === 'del' ? del() : a.dataset.act === 'edit' ? editSketch(primary().name) : duplicate();
   });
 }
 
 // ---------- sketching ----------
-function startSketch() {
-  const d = document.createElement('dialog');
-  d.className = 'fc-dlg';
-  d.innerHTML = `<form method="dialog"><h3>Sketch on which plane?</h3>
-    <div class="fc-planes">${[['XY', 'Top (XY)', 'Draw the footprint'], ['XZ', 'Front (XZ)', 'Draw the front profile'], ['YZ', 'Right (YZ)', 'Draw the side profile']].map(([p, t, s]) => `<button value="${p}" class="${p === sketchPlane ? 'on' : ''}"><b>${t}</b><span>${s}</span></button>`).join('')}</div>
-    <label class="fc-fld"><span>Offset along the plane normal</span><div class="fc-num"><input id="sk-off" inputmode="decimal" value="0"><i>mm</i></div></label>
-    <div class="fc-dlg-actions"><button value="">Cancel</button></div></form>`;
-  document.body.append(d);
-  d.showModal();
-  d.addEventListener('close', () => {
-    const p = d.returnValue; const off = Number(d.querySelector('#sk-off').value) || 0;
-    d.remove();
-    if (!PLANES[p]) return;
-    sketchPlane = p; setSel([]);
-    sk.start(p, off); sk.setTool(tool); sketchBar();
-    $('fc-sketchbar').hidden = false; updateToolbar();
-  });
+async function startSketch() {
+  setSel([]);
+  await skui.begin();
 }
 
-let skMode = 'pad', skLen = 10;
-function sketchBar() {
-  const bar = $('fc-sketchbar');
-  if (!sk.active) { bar.hidden = true; return; }
-  const t = (id, icon, label) => `<button data-tool="${id}" class="${tool === id ? 'on' : ''}">${ic(icon)}<span>${label}</span></button>`;
-  bar.hidden = false;
-  bar.innerHTML = `<div class="fc-skrow">
-    <div class="fc-seg">${t('rect', 'rect', 'Rectangle')}${t('circle', 'circle', 'Circle')}${t('poly', 'poly', 'Polygon')}</div>
-    ${tool === 'poly' ? `<button data-a="close" ${sk.count || 1 ? '' : 'disabled'}>${ic('check')}<span>Close shape</span></button>` : ''}
-    <label class="fc-snap">Snap <select id="sk-snap">${[1, 2, 5, 10].map(s => `<option${s === (sk._snap || 5) ? ' selected' : ''}>${s}</option>`).join('')}</select></label>
-    <button data-a="undo">${ic('undo')}<span>Undo</span></button><button data-a="clear">${ic('trash')}<span>Clear</span></button></div>
-  <div class="fc-skrow">
-    <div class="fc-seg">${[['pad', 'Pad'], ['pocket', 'Pocket'], ['revolve', 'Revolve'], ['none', 'Sketch only']].map(([m, l]) => `<button data-mode="${m}" class="${skMode === m ? 'on' : ''}">${l}</button>`).join('')}</div>
-    ${skMode === 'pad' || skMode === 'pocket' ? `<label class="fc-snap">Length <input id="sk-len" inputmode="decimal" value="${skLen}" size="4"> mm</label>` : ''}
-    <span class="sp"></span><span class="muted">${sk.count} shape${sk.count === 1 ? '' : 's'}</span>
-    <button data-a="cancel">${ic('x')}<span>Cancel</span></button><button data-a="done" class="primary" ${sk.count ? '' : 'disabled'}>${ic('check')}<span>Done</span></button></div>`;
-}
-
-function bindSketchBar() {
-  const bar = $('fc-sketchbar');
-  bar.addEventListener('click', async e => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    if (b.dataset.tool) { tool = b.dataset.tool; sk.setTool(tool); return sketchBar(); }
-    if (b.dataset.mode) { skMode = b.dataset.mode; return sketchBar(); }
-    ({ undo: () => sk.undo(), clear: () => sk.clear(), close: () => sk.closePoly(), cancel: () => { sk.stop(); sketchBar(); updateToolbar(); } })[b.dataset.a]?.();
-    if (b.dataset.a === 'done') await finishSketch();
-  });
-  bar.addEventListener('change', e => {
-    if (e.target.id === 'sk-snap') { sk._snap = +e.target.value; sk.setSnap(sk._snap); }
-    if (e.target.id === 'sk-len') skLen = Number(e.target.value) || 10;
-  });
-}
-
-async function finishSketch() {
-  const ents = sk.entities();
-  if (!ents.length) return toast('Draw at least one shape');
-  const plane = sk.plane, offset = sk.offset;
-  const cut = skMode === 'pocket' ? leafSolids().slice(-1)[0]?.name : undefined;
-  if (skMode === 'pocket' && !cut) return toast('There is no solid to cut into. Make a Pad first.');
-  const extrude = skMode === 'none' ? undefined : { mode: skMode, length: skLen, cut_from: cut };
-  sk.stop(); sketchBar(); updateToolbar();
-  const r = await act(() => call('sketch', { plane, offset, entities: ents, extrude }));
-  if (r?.created) setSel([r.created[r.created.length - 1]]);
-  view.setView('iso');
+async function editSketch(name) {
+  setSel([]);
+  await skui.edit(name);
 }
 
 // ---------- projects ----------
@@ -425,12 +377,13 @@ function hookHeader() {
   cap('save', () => saveProject(false));
   cap('print', toPrepare);
   addEventListener('keydown', e => {
-    if (!inCad() || sk.active && e.key !== 'Escape' || /input|textarea|select/i.test(e.target.tagName)) return;
+    if (inCad() && sk.active) { if (skui.key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } return; }
+    if (!inCad() || /input|textarea|select/i.test(e.target.tagName)) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.stopImmediatePropagation(); act(() => call(e.shiftKey ? 'redo' : 'undo')); }
     else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); act(() => call('redo')); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { if (sel.length) { e.preventDefault(); del(); } }
-    else if (e.key === 'Escape') { if (sk.active) { sk.stop(); sketchBar(); updateToolbar(); } else setSel([]); }
+    else if (e.key === 'Escape') setSel([]);
     else if (e.key === 'f') view.fit(sel.length ? sel : undefined);
   }, true);
 }
@@ -448,7 +401,7 @@ async function ensure() {
 export function init(c) {
   ctx = c;
   build();
-  bindTree(); bindInspector(); bindSketchBar();
+  bindTree(); bindInspector();
   hookHeader();
   onChange(s => {
     view.sync(s);
@@ -464,7 +417,7 @@ export function init(c) {
   onBusy(renderStatus);
   $('fc-insp').addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement?.closest?.('#fc-insp')) renderInspector(); }, 150));
   renderTree(); renderInspector(); updateToolbar();
-  c.onWorkspace = (prev => ws => { prev?.(ws); view.setActive(ws === 'cad'); if (ws === 'cad') { ensure(); view.resize(); renderStatus(); } else if (sk.active) { sk.stop(); sketchBar(); } })(c.onWorkspace);
+  c.onWorkspace = (prev => ws => { prev?.(ws); view.setActive(ws === 'cad'); if (ws === 'cad') { ensure(); view.resize(); renderStatus(); } else if (sk.active) { sk.stop(); $('fc-sketchbar').hidden = true; view.hide(null, state); updateToolbar(); } })(c.onWorkspace);
   view.setActive(document.body.dataset.ws === 'cad');
   if (document.body.dataset.ws === 'cad') ensure();
   window.__fc = { state, call, view, sk, setSel };

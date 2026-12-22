@@ -30,7 +30,8 @@ npm run dev
 
 The **CAD** tab is the default. It drives a persistent, real FreeCAD document (headless `freecadcmd`, FreeCAD 1.1) running on the computer that hosts J3D; the browser is only the UI. Everything you do is a real FreeCAD operation inside an undoable transaction, so the model stays parametric:
 
-- **Add** Box / Cylinder / Sphere / Cone / Torus, **Sketch** on XY / XZ / YZ (rectangle, circle, polygon with snapping; a profile inside another becomes a hole) then **Pad**, **Pocket** or **Revolve**, **Union / Cut / Intersect**, **Fillet / Chamfer**, copy, delete, hide.
+- **Add** Box / Cylinder / Sphere / Cone / Torus, **Sketch** (see below) then **Pad**, **Pocket** or **Revolve**, **Union / Cut / Intersect**, **Fillet / Chamfer**, copy, delete, hide.
+- **Sketcher** (solved by FreeCAD's real Sketcher solver on every edit): sketch on XY / XZ / YZ with an offset, or on any flat face of a solid; edit an existing sketch (inspector button or double-click in the tree). Draw: point, line, polyline, rectangle (corner / centre / rounded), slot, circle (centre / 3-point), arc (centre / 3-point), ellipse, elliptical arc, B-spline (control points / through points / closed), polygon, construction mode, snapping and auto-constraints. Constrain: coincident, point-on-object, horizontal, vertical, parallel, perpendicular, tangent, equal, symmetric, block, lock, distance / horizontal / vertical distance, radius, diameter, angle; driving or reference (named) dimensions, a constraint list with editing, and a live degrees-of-freedom / redundant / conflicting status. Modify: trim, extend, split, fillet, chamfer, mirror, copy, rotate, rectangular array, carbon copy, external geometry from other bodies, delete, undo/redo. Not supported: hyperbola / parabola arcs, offset, scale and move tools.
 - The model tree and the property inspector (steppers, named sketch dimensions, placement) edit the real FreeCAD properties; the model recomputes and updates live. Undo/redo are FreeCAD's own.
 - **Project** menu: new, save (to `~/J3D-projects`, override with `J3D_PROJECTS`), open, import STEP/STL/FCStd, export STEP/STL/FCStd. The document is autosaved and restored on restart.
 - **AI co-designer** (bar at the bottom): describes what you want; the model sees the live document (objects, parameters, sizes) and answers with a list of FreeCAD operations (including raw Python for anything else). The plan runs as one undo group; a failed or invalid plan is rolled back and the model repairs it (twice at most). Result checks (build volume, below the plate) are reported and **Undo this** reverts the whole edit. Tick *Search the web first* in the chat to add web results (dimensions, standards) to the request; it uses the same search provider as the Sculpt chat (see *Web search for the AI*). Uses the AI endpoint from Settings; calls go through the server, so `localhost` means the computer running the model, also when you use an iPad.
@@ -55,7 +56,7 @@ TechDraw-style drawing sheets (SVG), and CalculiX FEM stress tests (pressure loa
   nozzle temperatures (e.g. PLA + PETG). Sending to the AD5X material station is best-effort and unverified on hardware.
 - *3MF projects* — Save/Open 3MF in Orca's native layout (objects, parts, modifiers, per-object settings).
 
-Limits: the sketcher is a constraint DSL rather than a full interactive sketcher; TechDraw has bbox dimensions only;
+Limits: TechDraw has bbox dimensions only;
 FEM is pressure-only on a coarse mesh.
 
 ## Web search for the AI

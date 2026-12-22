@@ -365,12 +365,59 @@ body[data-ws=cad] #fc {
 .fc-status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fc-ok); } .fc-status .dot.busy { background: #ffb44d; animation: fcpulse 1s infinite; } .fc-status .dot.bad { background: var(--fc-bad); }
 @keyframes fcpulse { 50% { opacity: .3; } }
 
-.fc-sketchbar { position: absolute; top: 76px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 20px); display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--fc-glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid var(--fc-line); border-radius: 16px; box-shadow: 0 10px 34px rgba(0,0,0,.45); z-index: 7; }
-.fc-skrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* sketcher */
+.fc-stage > canvas.fc-skcanvas { pointer-events: none; z-index: 3; }
+.fc-sketchbar { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--fc-glass); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); border: 1px solid var(--fc-line); border-radius: 16px; box-shadow: 0 10px 34px rgba(0,0,0,.45); z-index: 7; }
+.fc-stage:has(.fc-sketchbar:not([hidden])) .fc-views { display: none; }
+.sk-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sk-top .sp, .sk-row .sp, .sk-dh .sp { flex: 1; }
+.sk-name { font-size: 13px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sk-tabs button { min-height: 32px !important; padding: 0 14px !important; }
+#fc .sk-x, #fc .sk-ico { width: 38px; min-height: 38px; padding: 0; justify-content: center; }
+#fc .sk-ico.on { background: var(--fc-accent); }
+#fc .sk-done { min-height: 38px; padding: 0 16px; }
+.sk-tools { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; -webkit-overflow-scrolling: touch; }
+.sk-tools::-webkit-scrollbar { display: none; }
+#fc .sk-t { flex: none; flex-direction: column; gap: 2px; min-width: 56px; min-height: 54px; padding: 4px 6px; font-size: 10.5px; background: transparent; border-color: transparent; white-space: nowrap; }
+#fc .sk-t:hover { background: rgba(255,255,255,.08); }
+#fc .sk-t.dis { opacity: .35; }
+#fc .sk-t .i { width: 20px; height: 20px; }
+.sk-g { font-style: normal; font-size: 18px; line-height: 20px; height: 20px; font-weight: 600; }
+.sk-sep { flex: none; width: 1px; margin: 6px 4px; background: var(--fc-line); }
+.sk-opts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 2px; border-top: 1px solid var(--fc-line); padding: 6px 2px 0; }
+#fc .sk-o { min-height: 34px; padding: 0 12px; font-size: 12px; }
+#fc .sk-o em { font-style: normal; opacity: .75; margin-left: 4px; }
+.sk-hint { position: absolute; top: calc(100% + 6px); left: 0; max-width: 100%; font-size: 12px; color: var(--fc-text); background: rgba(14,15,21,.82); border: 1px solid var(--fc-line); border-radius: 10px; padding: 5px 10px; pointer-events: none; }
+.sk-hint:empty { display: none; }
+.sk-chip { font-size: 12px; padding: 5px 10px; border-radius: 999px; background: rgba(255,255,255,.07); color: var(--fc-muted); white-space: nowrap; }
+.sk-chip.ok { background: rgba(80,220,140,.18); color: var(--fc-ok); }
+.sk-chip.bad { background: rgba(255,100,100,.18); color: var(--fc-bad); }
+.sk-chip.busy { opacity: .7; }
+#fc .sk-fix { min-height: 28px; padding: 0 10px; font-size: 12px; }
+.sk-drawer { position: absolute; right: 10px; bottom: 72px; width: min(360px, calc(100% - 20px)); max-height: 46%; overflow-y: auto; z-index: 8; background: var(--fc-glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid var(--fc-line); border-radius: 16px; box-shadow: 0 10px 34px rgba(0,0,0,.45); padding: 8px; }
+.sk-drawer[hidden] { display: none; }
+.sk-dh { display: flex; align-items: center; gap: 8px; padding: 2px 4px 6px; }
+.sk-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 10px; font-size: 12.5px; }
+.sk-row.sel { background: rgba(110,168,255,.18); }
+.sk-row.bad { background: rgba(255,100,100,.16); }
+.sk-rl { min-width: 84px; }
+.sk-row i { font-style: normal; color: var(--fc-muted); font-size: 11px; }
+#fc .sk-rv { width: 64px; min-height: 32px; text-align: right; } #fc .sk-rn { width: 64px; min-height: 32px; font-size: 12px; }
+.sk-row .sk-ico { width: 32px !important; min-height: 32px !important; }
+.sk-drawer .pad { padding: 6px 8px; font-size: 12px; margin: 0; }
+.sk-faces { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-height: 220px; overflow-y: auto; margin: 6px 0; }
+.sk-faces button { flex-direction: column; align-items: flex-start; gap: 1px; padding: 8px 10px; min-height: 46px; text-align: left; } .sk-faces span { font-size: 11px; opacity: .65; }
+.fc-dlg .fc-sw { width: 22px; height: 22px; min-height: 0; accent-color: var(--fc-accent); }
+.fc-dlg .fc-seg { display: inline-flex; padding: 3px; gap: 2px; background: #0f1017; border-radius: 12px; flex-wrap: wrap; } .fc-dlg .fc-seg button { background: transparent; border: 0; min-height: 36px; }
+.fc-dlg [hidden] { display: none !important; }
+@media (min-width: 901px) { body[data-ws=cad] #fc[data-sk] { grid-template-columns: minmax(0, 1fr); } #fc[data-sk] > .fc-panel { display: none; } #fc[data-sk] .fc-stage { grid-column: 1; grid-row: 1; } }
+@media (max-width: 1400px) { .sk-name { display: none; } .sk-top { gap: 6px; } .sk-tabs button { padding: 0 10px !important; } #fc .sk-done span { display: none; } #fc .sk-done { padding: 0; width: 38px; justify-content: center; } }
+@media (max-width: 900px) { #fc .sk-t { min-width: 50px; } .sk-drawer { max-height: 38%; } }
+
 .fc-seg { display: inline-flex; padding: 3px; gap: 2px; background: #0f1017; border-radius: 12px; }
 .fc-seg button { background: transparent; border: 0; border-radius: 9px; }
 .fc-snap { display: inline-flex; align-items: center; gap: 6px; color: var(--fc-muted); }
-.fc-snap input, .fc-snap select { width: 64px; } .fc-snap select { background: #0f1017; color: var(--fc-text); border: 1px solid var(--fc-line); border-radius: 8px; min-height: 36px; font: inherit; }
+.fc-snap input, .fc-snap select { width: 64px; } .fc-snap select { width: 76px; padding: 0 6px; } .fc-snap select { background: #0f1017; color: var(--fc-text); border: 1px solid var(--fc-line); border-radius: 8px; min-height: 36px; font: inherit; }
 
 .fc-sheets, .fc-scrim { display: none; }
 
@@ -455,12 +502,6 @@ dialog.fc-dlg::backdrop, dialog.pin-dlg::backdrop { background: rgba(5,6,10,.65)
 }
 @media (max-width: 800px) { body[data-ws=cad] { grid-template-rows: 44px 1fr; } .fc-toolbar { top: 6px; } .fc-sheets, .fc-views { top: 70px; } }
 #fc { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } #fc input { -webkit-user-select: text; user-select: text; }
-.fc-skrow { flex-wrap: nowrap; gap: 6px; }
-.fc-sketchbar { padding: 8px; gap: 6px; width: max-content; }
-.fc-sketchbar button[data-a=undo] span, .fc-sketchbar button[data-a=clear] span { display: none; }
-.fc-sketchbar button[data-a=undo], .fc-sketchbar button[data-a=clear] { padding: 0; width: 40px; justify-content: center; }
-.fc-sketchbar .fc-snap select { width: 56px; } .fc-sketchbar .fc-snap input { width: 52px; }
-@media (max-width: 900px) { .fc-skrow { flex-wrap: wrap; } .fc-sketchbar { width: calc(100% - 20px); } }
 #fc .fc-ai-stop { background: rgba(255,93,93,.18); border-color: rgba(255,93,93,.5); color: #ffb0b0; border-radius: 12px; }
 .fc-ai-opts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 0 12px 8px; }
 .fc-ai-model { display: flex; align-items: center; gap: 4px; flex: 1 1 100%; min-width: 0; }

@@ -13,7 +13,7 @@ export const PROJECTS = process.env.J3D_PROJECTS || join(homedir(), 'J3D-project
 const AUTOSAVE = join(CACHE, 'autosave.FCStd');
 const APPIMAGE = () => [process.env.J3D_FREECAD, join(homedir(), 'AppImages/freecad.appimage')].filter(Boolean).find(p => existsSync(p) && /appimage$/i.test(p));
 const MUTATING = new Set(['add', 'boolean', 'fillet', 'sketch', 'extrude', 'set', 'label', 'visible', 'color', 'delete', 'exec', 'undo', 'redo', 'import', 'new']);
-const METHODS = new Set([...MUTATING, 'ping', 'state', 'tree', 'mesh', 'recompute', 'params']);
+const METHODS = new Set([...MUTATING, 'ping', 'state', 'tree', 'mesh', 'recompute', 'params', 'sketch_solve', 'sketch_load', 'faces']);
 const TIMEOUT = 120000;
 
 let proc = null, starting = null, queue = Promise.resolve(), seq = 0, pending = new Map(), buf = '', stderrTail = '', autosaveTimer = null;

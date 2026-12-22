@@ -105,10 +105,12 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
     if (first && items.size) { first = false; fit(); }
   }
 
+  let hidden = null;
   function restyle(state) {
     for (const o of state.objects) {
       const g = items.get(o.name);
       if (!g) continue;
+      if (o.name === hidden) { g.visible = false; continue; }
       const selected = sel.has(o.name);
       const ghost = o.consumed || !o.visible;
       g.visible = o.consumed ? selected : o.visible || selected;
@@ -180,6 +182,7 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
   new ResizeObserver(resize).observe(container);
 
   let active = false;
+  const frameHooks = new Set();
   (function loop() {
     requestAnimationFrame(loop);
     if (!active) return;
@@ -187,12 +190,16 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
     sun.position.copy(camera.position).add(new THREE.Vector3(80, -40, 120));
     sun.target.position.copy(controls.target);
     renderer.render(scene, camera);
+    frameHooks.forEach(f => f());
   })();
 
   return {
     THREE, scene, camera, controls, renderer, el, world, items, sync, select, fit, setView, buildPlate, resize, ndc,
     setActive(v) { active = v; if (v) resize(); },
     setPicking(v) { picking = v; },
+    setDeco(v) { deco.visible = v; },
+    onFrame: f => frameHooks.add(f),
+    hide(name, state) { hidden = name; restyle(state); },
     boxOf: box,
     snapshot: () => { renderer.render(scene, camera); return renderer.domElement.toDataURL('image/png'); },
   };
