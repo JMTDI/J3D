@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { listUser, userDir } from './profiles.js';
+import { listUser, userDirs } from './profiles.js';
 
 export const SCHEMA = JSON.parse(await readFile(new URL('./orca-schema.json', import.meta.url), 'utf8'));
 const KIND_OF = {};
@@ -38,7 +38,7 @@ async function chainDirs(profiles, kind) {
   for (const base of [join(homedir(), '.config/OrcaSlicer/system'), join(homedir(), '.config/Orca-Flashforge/system')]) {
     for (const v of await readdir(base).catch(() => [])) roots.push(join(base, v));
   }
-  return [userDir(kind), join(profiles, kind), ...roots.map(r => join(r, kind))];
+  return [...await userDirs(kind), join(profiles, kind), ...roots.map(r => join(r, kind))];
 }
 
 const safeName = n => String(n).replace(/[\\/]/g, '');

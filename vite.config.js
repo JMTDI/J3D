@@ -4,7 +4,8 @@ import { importProfiles, removeUser } from './server/profiles.js';
 import * as library from './server/library.js';
 import { provider, search } from './server/search.js';
 import { exportFile, fcStatus, importFile, rpc, stopFreecad } from './server/fcsession.js';
-import { access, announce, login } from './server/access.js';
+import { access, announce } from './server/access.js';
+import { readPrefs, writePrefs } from './server/prefs.js';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readFile as readLast } from 'node:fs/promises';
@@ -22,15 +23,14 @@ function bridge() {
   const handler = async (req, res, next) => {
     const url = new URL(req.url, 'http://x');
     if (!url.pathname.startsWith('/api/')) return next();
-    // These endpoints run local programs: this machine is trusted; other devices (an iPad) need J3D_LAN=1 and the PIN.
-    if (url.pathname === '/api/auth' && req.method === 'POST') {
-      const r = login(req, JSON.parse((await body(req)).toString() || '{}').pin);
-      if (r.cookie) res.setHeader('Set-Cookie', r.cookie);
-      return json(res, r.cookie ? 200 : r.code, r.cookie ? { ok: true } : { error: r.error, auth: true });
-    }
+    // These endpoints run local programs: this machine is trusted; other devices on the home network (an iPad) need J3D_LAN=1.
     const gate = access(req);
     if (gate) return json(res, gate.code, gate.body);
     try {
+      if (url.pathname === '/api/prefs') {
+        if (req.method === 'POST') return json(res, 200, await writePrefs(JSON.parse((await body(req)).toString() || '{}')));
+        return json(res, 200, await readPrefs());
+      }
       if (url.pathname === '/api/fc/status') return json(res, 200, fcStatus());
       if (url.pathname === '/api/fc/rpc' && req.method === 'POST') {
         const { method, params } = JSON.parse((await body(req)).toString() || '{}');
@@ -178,7 +178,7 @@ function bridge() {
   };
 }
 
-// J3D_LAN=1 serves the app on the network (iPad, phone); those devices must enter the PIN printed at start.
+// J3D_LAN=1 serves the app on the home network (iPad, phone).
 const lan = !!process.env.J3D_LAN;
 const libTokens = req => ({ thingiverse: req.headers['x-thingiverse-token'] || '', makerworld: req.headers['x-makerworld-token'] || '', myminifactory: req.headers['x-myminifactory-key'] || '' });
 

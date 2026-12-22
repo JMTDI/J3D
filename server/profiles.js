@@ -6,12 +6,22 @@ import { unzip } from './threemf.js';
 // Profiles imported from OrcaSlicer (or Bambu Studio) live next to J3D's other cache files.
 const ROOT = join(homedir(), '.cache', 'j3d', 'profiles');
 export const userDir = kind => join(ROOT, kind);
+// Presets saved in the computer's real OrcaSlicer (~/.config/OrcaSlicer/user/<account>/<kind>) are used as they are.
+const ORCA_USER = join(homedir(), '.config', 'OrcaSlicer', 'user');
+export async function orcaUserDirs(kind) {
+  return (await readdir(ORCA_USER).catch(() => [])).map(u => join(ORCA_USER, u, kind));
+}
+export async function userDirs(kind) { return [userDir(kind), ...await orcaUserDirs(kind)]; }
 const KINDS = ['filament', 'process'];
 const safe = n => String(n).replace(/[\\/\0]/g, '').replace(/^\.+/, '').slice(0, 120);
 
 export async function listUser() {
   const out = {};
-  for (const k of KINDS) out[k] = (await readdir(userDir(k)).catch(() => [])).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).sort();
+  for (const k of KINDS) {
+    const names = new Set();
+    for (const d of await userDirs(k)) for (const f of await readdir(d).catch(() => [])) if (f.endsWith('.json')) names.add(f.slice(0, -5));
+    out[k] = [...names].sort();
+  }
   return out;
 }
 

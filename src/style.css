@@ -192,10 +192,10 @@ canvas { touch-action: none; }
   button, select, input[type=number], input[type=text], input:not([type]), input[type=color] { min-height: 34px; }
   textarea { font-size: 16px; } input, select { font-size: 16px; }
 
-  aside { position: fixed; top: 44px; bottom: 0; width: min(86vw, 340px); z-index: 30; border: 0; transition: transform .2s; box-shadow: 0 0 24px rgba(0,0,0,.6); }
+  aside { position: fixed; top: calc(44px + var(--sat)); bottom: 0; width: min(86vw, 340px); z-index: 30; border: 0; transition: transform .2s; box-shadow: 0 0 24px rgba(0,0,0,.6); }
   #left { left: 0; transform: translateX(-105%); } #right { right: 0; transform: translateX(105%); }
   body.drawer-left #left, body.drawer-right #right { transform: none; }
-  #m-scrim { position: fixed; inset: 44px 0 0 0; z-index: 25; background: rgba(0,0,0,.5); }
+  #m-scrim { position: fixed; inset: calc(44px + var(--sat)) 0 0 0; z-index: 25; background: rgba(0,0,0,.5); }
   body.drawer-left #m-scrim, body.drawer-right #m-scrim { display: block; }
 
   .tgroup { flex: none; }
@@ -466,21 +466,19 @@ body[data-ws=cad] #fc {
 #fc .fc-ai-chips button { flex: none; border-radius: 999px; min-height: 30px; font-size: 12px; background: var(--fc-card2); color: var(--fc-muted); }
 
 /* dialogs */
-dialog.fc-dlg, dialog.pin-dlg { background: #171821; color: #e7e8ee; border: 1px solid rgba(255,255,255,.1); border-radius: 20px; padding: 20px; width: min(440px, calc(100vw - 28px)); box-shadow: 0 30px 80px rgba(0,0,0,.6); --fc-line: rgba(255,255,255,.08); --fc-muted: #8d90a0; --fc-card2: #232432; --fc-accent: #4f8cff; --fc-accent2: #7c5cff; }
+dialog.fc-dlg { background: #171821; color: #e7e8ee; border: 1px solid rgba(255,255,255,.1); border-radius: 20px; padding: 20px; width: min(440px, calc(100vw - 28px)); box-shadow: 0 30px 80px rgba(0,0,0,.6); --fc-line: rgba(255,255,255,.08); --fc-muted: #8d90a0; --fc-card2: #232432; --fc-accent: #4f8cff; --fc-accent2: #7c5cff; }
 dialog.fc-dlg.wide { width: min(560px, calc(100vw - 28px)); }
-dialog.fc-dlg::backdrop, dialog.pin-dlg::backdrop { background: rgba(5,6,10,.65); backdrop-filter: blur(4px); }
-.fc-dlg h3, .pin-dlg h3 { margin: 0 0 12px; font-size: 17px; }
-.fc-dlg button, .pin-dlg button { font: inherit; color: #e7e8ee; background: var(--fc-card2); border: 1px solid var(--fc-line); border-radius: 10px; padding: 0 14px; min-height: 42px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
-.fc-dlg button.on, .pin-dlg button.primary { background: linear-gradient(135deg, var(--fc-accent), var(--fc-accent2)); border-color: transparent; }
-.fc-dlg input, .pin-dlg input { font: inherit; color: #e7e8ee; background: #0f1017; border: 1px solid var(--fc-line); border-radius: 8px; padding: 0 10px; min-height: 40px; font-size: 16px; }
-.fc-dlg .i, .pin-dlg .i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+dialog.fc-dlg::backdrop { background: rgba(5,6,10,.65); backdrop-filter: blur(4px); }
+.fc-dlg h3 { margin: 0 0 12px; font-size: 17px; }
+.fc-dlg button { font: inherit; color: #e7e8ee; background: var(--fc-card2); border: 1px solid var(--fc-line); border-radius: 10px; padding: 0 14px; min-height: 42px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+.fc-dlg button.on { background: linear-gradient(135deg, var(--fc-accent), var(--fc-accent2)); border-color: transparent; }
+.fc-dlg input { font: inherit; color: #e7e8ee; background: #0f1017; border: 1px solid var(--fc-line); border-radius: 8px; padding: 0 10px; min-height: 40px; font-size: 16px; }
+.fc-dlg .i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; }
 .fc-planes { display: grid; gap: 8px; margin-bottom: 12px; } .fc-planes button { flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 14px; min-height: 54px; } .fc-planes span { font-size: 12px; opacity: .7; }
 .fc-dlg .fc-fld { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; } .fc-dlg .fc-num { background: #0f1017; border-radius: 10px; display: inline-flex; align-items: center; } .fc-dlg .fc-num input { width: 80px; text-align: right; border: 0; }
 .fc-dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .fc-proj-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 14px; }
 .fc-projlist { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; margin: 8px 0 14px; } .fc-projlist button { justify-content: flex-start; } .fc-projlist button span { margin-left: auto; font-size: 11px; opacity: .6; }
-.pin-dlg input { width: 100%; font-size: 22px; letter-spacing: .3em; text-align: center; margin: 10px 0 6px; } .pin-dlg .pin-err { color: #ff8a8a; min-height: 20px; font-size: 12px; } .pin-dlg button { width: 100%; justify-content: center; }
-.pin-dlg code { background: #0f1017; padding: 1px 5px; border-radius: 5px; }
 
 @media (max-width: 1320px) { .fc-toolbar button span { display: none; } .fc-toolbar button { min-height: 44px; min-width: 44px; } .fc-group em { display: none; } }
 /* iPad portrait / small laptops: slimmer side panels */
@@ -656,3 +654,12 @@ body[data-ws=lib] #lib {
   .lib-qrow button { padding: 0 10px; }
   .lib-thumb.big { width: 84px; }
 }
+
+/* Installed on the iPad home screen (status bar is translucent): keep content out from under the clock and notch,
+   and behave like an app instead of a web page. */
+:root { --sat: env(safe-area-inset-top, 0px); }
+html { overscroll-behavior: none; }
+body { box-sizing: border-box; padding-top: var(--sat); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); background: linear-gradient(var(--panel) var(--sat), var(--bg) var(--sat)); touch-action: manipulation; -webkit-text-size-adjust: 100%; -webkit-touch-callout: none; }
+button, summary, header, .fc-toolbar { -webkit-user-select: none; user-select: none; }
+#sync-banner { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--sat) + 52px); z-index: 90; display: flex; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 14px; background: #1b1c26; color: #e7e8ee; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+#sync-banner button { border-radius: 10px; padding: 6px 12px; }

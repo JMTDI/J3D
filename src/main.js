@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import './auth.js';
 import * as orca from './orca.js';
 import * as ui from './ui.js';
 import * as nav from './nav.js';
