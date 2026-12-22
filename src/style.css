@@ -462,21 +462,27 @@ body[data-ws=cad] #fc {
 .fc-actions { flex-direction: row !important; } .fc-actions button { flex: 1; justify-content: center; }
 
 /* AI copilot dock */
-.fc-ai { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); width: min(720px, calc(100% - 28px)); display: flex; flex-direction: column; gap: 8px; z-index: 8; }
-.fc-ai-log { max-height: 36vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--fc-glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--fc-line); border-radius: 16px; }
-.fc-ai-log[hidden] { display: none; }
+.fc-ai { position: absolute; right: 12px; bottom: 12px; z-index: 8; display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 10px; pointer-events: none; }
+.fc-ai > * { pointer-events: auto; }
+#fc .fc-ai-fab { height: 48px; padding: 0 18px 0 14px; border-radius: 999px; border: 0; background: linear-gradient(135deg, var(--fc-accent), var(--fc-accent2)); color: #fff; font-weight: 600; box-shadow: 0 8px 28px rgba(79,100,255,.45); }
+.fc-ai.open .fc-ai-fab { background: var(--fc-glass); box-shadow: 0 4px 16px rgba(0,0,0,.4); border: 1px solid var(--fc-line); }
+.fc-ai.working .fc-ai-fab { animation: fcpulse 1.1s infinite; }
+.fc-ai-panel { width: min(400px, calc(100vw - 24px)); height: min(520px, 62vh); display: flex; flex-direction: column; background: var(--fc-glass); backdrop-filter: blur(20px) saturate(1.3); -webkit-backdrop-filter: blur(20px) saturate(1.3); border: 1px solid var(--fc-line); border-radius: 20px; box-shadow: 0 20px 60px rgba(0,0,0,.55); overflow: hidden; }
+.fc-ai-panel[hidden] { display: none; }
+.fc-ai-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--fc-line); } .fc-ai-head > .i { color: var(--fc-accent2); }
+.fc-ai-log { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 10px; }
+.fc-ai-log:empty::before { content: "Describe what to build or change. The AI edits the real FreeCAD model, and every change can be undone."; color: var(--fc-muted); font-size: 13px; padding: 14px 6px; line-height: 1.5; }
 .fc-msg { display: flex; gap: 8px; padding: 8px 12px; border-radius: 12px; font-size: 13px; max-width: 92%; line-height: 1.4; }
 .fc-msg.me { align-self: flex-end; background: linear-gradient(135deg, var(--fc-accent), var(--fc-accent2)); color: #fff; }
 .fc-msg.bot { align-self: flex-start; background: var(--fc-card2); } .fc-msg.bot > .i { color: var(--fc-accent2); flex: none; margin-top: 1px; }
 .fc-msg.err { background: rgba(255,93,93,.14); } .fc-msg.err > .i { color: var(--fc-bad); }
 .fc-msg .steps { color: var(--fc-muted); font-size: 11px; margin-top: 3px; } .fc-msg .warn { color: #ffcf7a; font-size: 12px; margin-top: 4px; }
-.fc-ai.working .fc-ai-bar { box-shadow: 0 0 0 2px var(--fc-accent2), 0 0 28px rgba(124,92,255,.5); }
-.fc-ai-bar { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; background: var(--fc-glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid rgba(124,92,255,.5); border-radius: 18px; box-shadow: 0 10px 34px rgba(0,0,0,.5); transition: box-shadow .2s; }
-.fc-ai-bar > .i { color: var(--fc-accent2); flex: none; }
-#fc .fc-ai-bar input { flex: 1; border: 0; background: transparent; font-size: 15px; min-height: 40px; }
+.fc-ai.working .fc-ai-bar input { background: rgba(124,92,255,.12); }
+.fc-ai-bar { display: flex; align-items: center; gap: 8px; padding: 8px; border-top: 1px solid var(--fc-line); }
+#fc .fc-ai-bar input { flex: 1; font-size: 15px; min-height: 42px; }
 #fc .fc-ai-send { width: 42px; height: 42px; padding: 0; justify-content: center; border-radius: 14px; background: linear-gradient(135deg, var(--fc-accent), var(--fc-accent2)); border: 0; }
-.fc-ai-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; } .fc-ai-chips::-webkit-scrollbar { display: none; }
-#fc .fc-ai-chips button { flex: none; border-radius: 999px; min-height: 30px; font-size: 12px; background: var(--fc-glass); color: var(--fc-muted); backdrop-filter: blur(10px); }
+.fc-ai-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 0 10px 8px; } .fc-ai-chips::-webkit-scrollbar { display: none; }
+#fc .fc-ai-chips button { flex: none; border-radius: 999px; min-height: 30px; font-size: 12px; background: var(--fc-card2); color: var(--fc-muted); }
 
 /* dialogs */
 dialog.fc-dlg, dialog.pin-dlg { background: #171821; color: #e7e8ee; border: 1px solid rgba(255,255,255,.1); border-radius: 20px; padding: 20px; width: min(440px, calc(100vw - 28px)); box-shadow: 0 30px 80px rgba(0,0,0,.6); --fc-line: rgba(255,255,255,.08); --fc-muted: #8d90a0; --fc-card2: #232432; --fc-accent: #4f8cff; --fc-accent2: #7c5cff; }
@@ -511,10 +517,9 @@ dialog.fc-dlg::backdrop, dialog.pin-dlg::backdrop { background: rgba(5,6,10,.65)
   .fc-sheets { display: flex; position: absolute; top: 76px; left: 10px; gap: 6px; z-index: 5; }
   #fc .fc-pill { background: var(--fc-glass); backdrop-filter: blur(12px); border-radius: 999px; }
   .fc-views { top: 76px; }
-  .fc-ai { bottom: calc(10px + env(safe-area-inset-bottom)); }
   .fc-status { display: none; }
 }
-@media (max-width: 800px) { body[data-ws=cad] { grid-template-rows: 44px 1fr; } .fc-toolbar { top: 6px; } .fc-sheets, .fc-views { top: 70px; } .fc-ai-chips { display: none; } }
+@media (max-width: 800px) { body[data-ws=cad] { grid-template-rows: 44px 1fr; } .fc-toolbar { top: 6px; } .fc-sheets, .fc-views { top: 70px; } }
 #fc { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } #fc input { -webkit-user-select: text; user-select: text; }
 .fc-skrow { flex-wrap: nowrap; gap: 6px; }
 .fc-sketchbar { padding: 8px; gap: 6px; width: max-content; }

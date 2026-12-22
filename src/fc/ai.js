@@ -98,7 +98,6 @@ function bubble(cls, html) {
   d.className = 'fc-msg ' + cls;
   d.innerHTML = html;
   log.append(d);
-  log.hidden = false;
   log.scrollTop = log.scrollHeight;
   return d;
 }
@@ -174,11 +173,26 @@ async function submit(text) {
 
 export function init(o) {
   ({ root: el, ctx, getSel, setSel, toast, fit } = o);
-  el.innerHTML = `<div class="fc-ai-log" hidden></div>
-    <form class="fc-ai-bar">${ic('spark')}<input autocomplete="off" enterkeyhint="send" placeholder="Ask the AI to build or edit… e.g. “add four M3 holes in the corners”" />
-      <button class="fc-ai-send" title="Send">${ic('send')}</button></form>
-    <div class="fc-ai-chips"></div>`;
+  el.innerHTML = `<button class="fc-ai-fab" type="button" title="AI co-designer">${ic('spark')}<span>AI</span></button>
+    <div class="fc-ai-panel" hidden>
+      <div class="fc-ai-head">${ic('spark')}<b>AI co-designer</b><span class="sp"></span>
+        <button type="button" class="fc-ico" data-a="clear" title="Clear the chat">${ic('trash')}</button>
+        <button type="button" class="fc-ico" data-a="close" title="Close">${ic('x')}</button></div>
+      <div class="fc-ai-log"></div>
+      <div class="fc-ai-chips"></div>
+      <form class="fc-ai-bar"><input autocomplete="off" enterkeyhint="send" placeholder="Build or edit… e.g. “add four M3 holes”" />
+        <button class="fc-ai-send" title="Send">${ic('send')}</button></form>
+    </div>`;
+  const panel = el.querySelector('.fc-ai-panel');
+  const setOpen = on => { panel.hidden = !on; el.classList.toggle('open', on); localStorage.setItem('j3d-ai-open', on ? '1' : ''); if (on) { log.scrollTop = log.scrollHeight; if (matchMedia('(pointer:fine)').matches) input.focus(); } };
+  el.querySelector('.fc-ai-fab').onclick = () => setOpen(panel.hidden);
+  el.querySelector('.fc-ai-head').onclick = e => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'close') setOpen(false);
+    if (a === 'clear' && !working) { history = []; log.innerHTML = ''; }
+  };
   log = el.querySelector('.fc-ai-log'); input = el.querySelector('input');
+  setOpen(!!localStorage.getItem('j3d-ai-open'));
   el.querySelector('form').onsubmit = e => { e.preventDefault(); const t = input.value; input.value = ''; submit(t); };
   log.onclick = async e => {
     const u = e.target.closest('[data-undo]');
