@@ -522,3 +522,4 @@ dialog.fc-dlg::backdrop, dialog.pin-dlg::backdrop { background: rgba(5,6,10,.65)
 .fc-sketchbar button[data-a=undo], .fc-sketchbar button[data-a=clear] { padding: 0; width: 40px; justify-content: center; }
 .fc-sketchbar .fc-snap select { width: 56px; } .fc-sketchbar .fc-snap input { width: 52px; }
 @media (max-width: 900px) { .fc-skrow { flex-wrap: wrap; } .fc-sketchbar { width: calc(100% - 20px); } }
+#fc .fc-ai-stop { background: rgba(255,93,93,.18); border-color: rgba(255,93,93,.5); color: #ffb0b0; border-radius: 12px; }

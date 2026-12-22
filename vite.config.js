@@ -53,13 +53,31 @@ function bridge() {
         const a = JSON.parse((await body(req)).toString());
         if (!/^https?:\/\//i.test(a.url || '')) return json(res, 400, { error: 'AI base URL must be http(s)' });
         const get = a.method === 'GET';
-        const r = await fetch(a.url.replace(/\/$/, '') + String(a.path || '/chat/completions'), {
-          method: get ? 'GET' : 'POST', signal: AbortSignal.timeout(300000),
-          headers: { ...(get ? {} : { 'Content-Type': 'application/json' }), ...(a.key ? { Authorization: `Bearer ${a.key}` } : {}) },
-          body: get ? undefined : JSON.stringify(a.body ?? {}),
-        });
-        res.statusCode = r.status; res.setHeader('Content-Type', r.headers.get('content-type') || 'application/json');
-        return res.end(Buffer.from(await r.arrayBuffer()));
+        const ac = new AbortController();
+        res.on('close', () => ac.abort());
+        // Streaming: the model may need minutes to read the prompt, so only silence counts as a timeout.
+        let timer;
+        const arm = ms => { clearTimeout(timer); timer = setTimeout(() => ac.abort(new Error('the AI model stopped answering')), ms); };
+        arm(get ? 30000 : 240000);
+        try {
+          const r = await fetch(a.url.replace(/\/$/, '') + String(a.path || '/chat/completions'), {
+            method: get ? 'GET' : 'POST', signal: ac.signal,
+            headers: { ...(get ? {} : { 'Content-Type': 'application/json' }), ...(a.key ? { Authorization: `Bearer ${a.key}` } : {}) },
+            body: get ? undefined : JSON.stringify(a.body ?? {}),
+          });
+          res.statusCode = r.status; res.setHeader('Content-Type', r.headers.get('content-type') || 'application/json');
+          if (a.body?.stream && r.ok && r.body) {
+            res.setHeader('Cache-Control', 'no-cache'); res.flushHeaders?.();
+            for await (const chunk of r.body) { arm(90000); res.write(chunk); }
+            return res.end();
+          }
+          const buf = Buffer.from(await r.arrayBuffer());
+          return res.end(buf);
+        } catch (e) {
+          if (res.headersSent) return res.end();
+          const why = ac.signal.aborted && ac.signal.reason?.message ? ac.signal.reason.message : e.cause?.code === 'ECONNREFUSED' ? 'nothing is listening at that AI address' : (e.cause?.code || e.message);
+          return json(res, 502, { error: `Cannot reach the AI model: ${why}` });
+        } finally { clearTimeout(timer); }
       }
       if (url.pathname === '/api/library/providers') return json(res, 200, library.providers);
       if (url.pathname === '/api/library/search') {

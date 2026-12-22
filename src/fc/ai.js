@@ -1,7 +1,7 @@
 // AI copilot: edits the live FreeCAD document by issuing the same parametric operations the UI uses.
 // Every request is one undoable group; a failed or invalid plan is rolled back and the model is asked to repair it.
 import { byName, call, refresh, state } from './rpc.js';
-import { aiChat } from '../aiproxy.js';
+import { aiChatStream } from '../aiproxy.js';
 import { PLAYBOOK } from '../cad.js';
 import * as brief from '../brief.js';
 import { ic } from './icons.js';
@@ -10,7 +10,7 @@ const TOOLS = new Set(['add', 'set', 'boolean', 'fillet', 'sketch', 'extrude', '
 const REF_KEYS = ['obj', 'sketch', 'cut_from'];
 const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
-let el, ctx, getSel, setSel, toast, fit, log, input, history = [], working = false;
+let el, ctx, getSel, setSel, toast, fit, log, input, history = [], working = false, abort = null;
 
 const system = bed => `You are the AI co-designer inside a CAD tool that runs the real FreeCAD, for FDM 3D printing. You edit the live FreeCAD document. Reply with ONLY one JSON object, no prose, no markdown fences:
 {"say": "one or two sentences on what you did and why", "steps": [{"tool": string, "args": object}, ...]}
@@ -110,7 +110,9 @@ async function submit(text) {
     bubble('bot', `No AI model is set up yet. <button class="link" data-act="settings">Open settings</button> and choose a local or cloud model.`);
     return;
   }
-  working = true; el.classList.add('working');
+  working = true; el.classList.add('working'); abort = new AbortController();
+  const stop = document.createElement('button'); stop.type = 'button'; stop.className = 'fc-ai-stop'; stop.textContent = 'Stop';
+  stop.onclick = () => abort.abort(); el.querySelector('.fc-ai-bar').append(stop);
   bubble('me', esc(text));
   const ai = { url: c.aiUrl, key: c.aiKey, model: c.aiModel };
   const bot = bubble('bot', `${ic('spark')}<span>Thinking…</span>`);
@@ -131,7 +133,12 @@ async function submit(text) {
     for (let attempt = 0; ; attempt++) {
       status(attempt ? `Fixing the plan (attempt ${attempt + 1})…` : `Asking ${ai.model || 'the model'}…`);
       try {
-        raw = await aiChat(ai, msgs);
+        const t0 = Date.now();
+        const tick = setInterval(() => status(`${attempt ? 'Fixing the plan' : 'Waiting for ' + (ai.model || 'the model')}… ${Math.round((Date.now() - t0) / 1000)} s`), 1000);
+        try {
+          raw = await aiChatStream(ai, msgs, { signal: abort.signal, onProgress: p => { clearInterval(tick); status(p.chars ? `Writing the plan… ${p.chars} characters` : `Thinking… ${Math.round((Date.now() - t0) / 1000)} s`); } });
+        } finally { clearInterval(tick); }
+        if (!raw.trim()) throw new Error('the model returned an empty answer');
         plan = parse(raw);
         status(plan.steps.length ? 'Applying in FreeCAD…' : 'Done');
         const made = await runPlan(plan, (i, n, s) => status(`Applying ${i + 1}/${n}: ${s.tool}…`));
@@ -141,6 +148,8 @@ async function submit(text) {
         break;
       } catch (e) {
         await rollback(u0).catch(() => {});
+        if (abort.signal.aborted) throw new Error('stopped');
+        if (/Cannot reach|stopped answering|AI request failed|empty answer/.test(e.message)) throw e;
         if (attempt >= 2) throw e;
         msgs.push({ role: 'assistant', content: raw || '(invalid)' }, { role: 'user', content: `That failed and was rolled back: ${e.message}\nThe document is as before. Reply with the full corrected JSON only.` });
       }
@@ -159,8 +168,8 @@ async function submit(text) {
       <div class="steps">${plan.steps.length} step${plan.steps.length === 1 ? '' : 's'}${changed ? ` · <button class="link" data-undo="${u0}">Undo this</button>` : ''}</div></div>`;
   } catch (e) {
     bot.className = 'fc-msg bot err';
-    bot.innerHTML = `${ic('x')}<div>Could not do that: ${esc(e.message)}<div class="steps">Nothing was changed.</div></div>`;
-  } finally { working = false; el.classList.remove('working'); log.scrollTop = log.scrollHeight; }
+    bot.innerHTML = `${ic('x')}<div>${e.message === 'stopped' ? 'Stopped.' : 'Could not do that: ' + esc(e.message)}<div class="steps">Nothing was changed.</div></div>`;
+  } finally { working = false; abort = null; el.querySelector('.fc-ai-stop')?.remove(); el.classList.remove('working'); log.scrollTop = log.scrollHeight; }
 }
 
 export function init(o) {
