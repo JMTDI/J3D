@@ -1,4 +1,6 @@
 // Interface polish: status bar, shortcuts, empty state, remembered panel state.
+import { addMenu, initMenu, longPress } from './ctxmenu.js';
+
 const $ = id => document.getElementById(id);
 const PRINTERS = { download: 'Download only', octoprint: 'OctoPrint', moonraker: 'Moonraker', flashforge: 'Flashforge AD5X' };
 const HINTS = {
@@ -54,6 +56,7 @@ export function init(ctx) {
     d.addEventListener('toggle', () => localStorage.setItem(key(d), d.open ? '1' : '0'));
   });
 
+  initMenu();
   contextMenu(ctx);
   mobile(ctx);
 }
@@ -70,33 +73,15 @@ function mobile(ctx) {
   new MutationObserver(close).observe(body, { attributes: true, attributeFilter: ['data-ws'] });
   addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 
-  const canvas = ctx.renderer.domElement;
-  let timer = 0, start = null;
-  const cancel = () => { clearTimeout(timer); start = null; };
-  canvas.addEventListener('pointerdown', e => {
-    if (e.pointerType !== 'touch' || !e.isPrimary) return;
-    start = [e.clientX, e.clientY];
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (!start) return;
-      canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: start[0], clientY: start[1] }));
-      start = null;
-    }, 550);
-  });
-  canvas.addEventListener('pointermove', e => { if (start && Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 8) cancel(); });
-  canvas.addEventListener('pointerup', cancel);
-  canvas.addEventListener('pointercancel', cancel);
+  longPress(ctx.renderer.domElement);
 }
 
-// Right-click menu: object actions on a model, scene actions on empty space (right-drag still pans).
+// Prepare menu: object actions on a model, plate actions on empty space (right-drag still pans).
 function contextMenu(ctx) {
   const THREE = ctx.THREE, canvas = ctx.renderer.domElement, ray = new THREE.Raycaster();
-  const menu = document.createElement('div');
-  menu.id = 'ctx-menu';
-  document.body.appendChild(menu);
-  const hide = () => { menu.style.display = 'none'; };
   const click = id => () => $(id).click();
   const mode = m => () => document.querySelector(`.mode[data-mode=${m}]`).click();
+  const off = id => ($(id).disabled ? 'off' : '');
 
   const focus = obj => {
     const b = new THREE.Box3().setFromObject(obj), c = b.getCenter(new THREE.Vector3()), r = b.getSize(new THREE.Vector3()).length();
@@ -104,55 +89,28 @@ function contextMenu(ctx) {
     ctx.orbit.target.copy(c);
     ctx.camera.position.copy(c).addScaledVector(dir, Math.max(r * 1.8, 40));
   };
-  const resetView = () => $('nav-iso').click();
 
   const objectItems = m => [
     ['Move', mode('translate'), 'W'], ['Rotate', mode('rotate'), 'E'], ['Scale', mode('scale'), 'R'], '-',
-    ['Duplicate', click('duplicate'), 'Ctrl+D'], ['Drop to bed', click('drop'), 'G'], ['Focus on object', () => focus(m), ''], '-',
+    ['Duplicate', click('duplicate'), 'Ctrl+D'], ['Drop to bed', click('drop'), 'G'], ['Focus on object', () => focus(m), 'F'], '-',
     ...(m.userData.role ? [] : [['Add region here', click('ob-add-modifier')], ['Add support blocker', click('ob-add-blocker')], ['Add support enforcer', click('ob-add-enforcer')], '-']),
-    ['Delete', click('delete'), 'Del', true],
+    ['Delete', click('delete'), 'Del', 'danger'],
   ];
-  const sceneItems = () => [
-    ['Auto-arrange objects', click('arrange')], ['Reset view', resetView], '-',
-    ['Open 3MF…', click('ob-open3mf')], ['Undo', click('undo'), 'Ctrl+Z'], ['Redo', click('redo'), 'Ctrl+Shift+Z'],
+  const plateItems = () => [
+    ['Slice plate', click('slice')], ['Auto-arrange objects', click('arrange')], '-',
+    ['Reset view', click('nav-iso')], ['Open 3MF…', click('ob-open3mf')], '-',
+    ['Undo', click('undo'), 'Ctrl+Z', off('undo')], ['Redo', click('redo'), 'Ctrl+Shift+Z', off('redo')],
   ];
 
-  function show(x, y, items) {
-    menu.innerHTML = '';
-    for (const it of items) {
-      if (it === '-') { menu.appendChild(Object.assign(document.createElement('hr'))); continue; }
-      const [label, fn, key, danger] = it, b = document.createElement('button');
-      b.className = danger ? 'danger' : '';
-      b.innerHTML = `<span>${label}</span><kbd>${key || ''}</kbd>`;
-      b.onclick = () => { hide(); fn(); };
-      menu.appendChild(b);
-    }
-    menu.style.display = 'block';
-    menu.style.left = Math.min(x, innerWidth - menu.offsetWidth - 6) + 'px';
-    menu.style.top = Math.min(y, innerHeight - menu.offsetHeight - 6) + 'px';
-  }
-
-  // Capture at window level so the browser's own menu never appears (text fields keep it for copy/paste).
-  let down = null;
-  addEventListener('pointerdown', e => { if (e.button === 2) down = [e.clientX, e.clientY]; else down = null; }, true);
-  addEventListener('contextmenu', e => {
-    if (menu.contains(e.target)) return e.preventDefault();
-    if (e.target.closest && e.target.closest('input:not([type=range]):not([type=checkbox]):not([type=color]), textarea')) return;
-    e.preventDefault();
-    e.stopPropagation();
-    hide();
-    const ws = document.body.dataset.ws;
+  addMenu(e => {
+    if (document.body.dataset.ws !== 'prepare') return null;
     const inView = e.target === canvas || (e.target.closest && e.target.closest('#viewport') && !e.target.closest('#tool-bar, #ai-dock, #navcube-wrap, #layer-ctl'));
-    if (!inView || ws === 'device' || (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4)) return;
-    if (ws === 'prepare') return show(e.clientX, e.clientY, [['Auto-arrange objects', click('arrange')], ['Reset view', resetView], ['Slice plate', click('slice')]]);
+    if (!inView) return null;
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), ctx.camera);
     const hit = ray.intersectObjects(ctx.meshes, false)[0];
-    if (hit) { ctx.select(hit.object); show(e.clientX, e.clientY, objectItems(hit.object)); }
-    else show(e.clientX, e.clientY, sceneItems());
-  }, true);
-  addEventListener('pointerdown', e => { if (!menu.contains(e.target) && e.button !== 2) hide(); });
-  addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
-  addEventListener('blur', hide);
-  addEventListener('wheel', hide, { passive: true });
+    if (!hit) return plateItems();
+    ctx.select(hit.object);
+    return objectItems(hit.object);
+  });
 }

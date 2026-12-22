@@ -164,12 +164,15 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
   el.addEventListener('pointerup', e => {
     const d = down; down = null;
     if (!picking || !d || e.pointerId !== d.id || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 500) return;
+    onPick(nameAt(e), e);
+  });
+  function nameAt(e) {
     ray.setFromCamera(ndc(e), camera);
     const targets = [];
     for (const g of items.values()) if (g.visible) g.traverse(n => { if ((n.isMesh || n.isLineSegments) && n.userData.name) targets.push(n); });
     const hit = ray.intersectObjects(targets, false).find(h => h.object.isMesh || h.object.userData.name);
-    onPick(hit ? hit.object.userData.name : null, e);
-  });
+    return hit ? hit.object.userData.name : null;
+  }
 
   let framed = false;
   function resize() {
@@ -194,7 +197,7 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
   })();
 
   return {
-    THREE, scene, camera, controls, renderer, el, world, items, sync, select, fit, setView, buildPlate, resize, ndc,
+    THREE, scene, camera, controls, renderer, el, world, items, sync, select, fit, setView, buildPlate, resize, ndc, nameAt,
     setActive(v) { active = v; if (v) resize(); },
     setPicking(v) { picking = v; },
     setDeco(v) { deco.visible = v; },

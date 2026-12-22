@@ -8,6 +8,7 @@ import * as copilot from './fc/ai.js';
 import { download as saveFile } from './print.js';
 import { importBuffer } from './library.js';
 import * as prepare from './prepare.js';
+import { addMenu, longPress } from './ctxmenu.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -311,6 +312,66 @@ async function editSketch(name) {
   await skui.edit(name);
 }
 
+// ---------- right-click / long-press menu ----------
+async function rename(name) {
+  const o = byName(name), v = o && (prompt('Name', o.label) || '').trim();
+  if (v && v !== o.label) await act(() => call('label', { obj: name, label: v }));
+}
+
+function objectMenu(name) {
+  const o = byName(name);
+  if (!o) return null;
+  if (!sel.includes(name)) setSel([name]);
+  const sketch = o.type === 'Sketcher::SketchObject', solid = o.shape && !sketch, many = sel.length > 1;
+  return [
+    ...(sketch ? [['Edit sketch', () => editSketch(name), 'Dbl-click'], ['Pad…', () => extrude('pad')], ['Pocket…', () => extrude('pocket'), '', leafSolids().length ? '' : 'off'], ['Revolve…', () => extrude('revolve')], '-'] : []),
+    ...(solid && !many ? [['Fillet', () => fillet(false)], ['Chamfer', () => fillet(true)], '-'] : []),
+    ...(many ? ['Combine selected', ['Union', () => combine('fuse')], ['Cut (first minus the rest)', () => combine('cut')], ['Intersect', () => combine('common')], '-'] : []),
+    ...(many ? [] : [['Copy', duplicate], ['Rename…', () => rename(name)]]),
+    [o.visible ? 'Hide' : 'Show', () => act(() => call('visible', { obj: name, visible: !o.visible }))],
+    ['Zoom to selection', () => view.fit(sel), 'F'],
+    ['Properties', () => { $('fc').dataset.sheet = 'right'; }], '-',
+    ['Send to Prepare', toPrepare, '', leafSolids().length ? '' : 'off'], '-',
+    [many ? `Delete ${sel.length} objects` : 'Delete', del, 'Del', 'danger'],
+  ];
+}
+
+function emptyMenu() {
+  setSel([]);
+  return [
+    'Add', ...ADD.map(([k, l]) => [l, () => add(k)]), ['New sketch', startSketch], '-',
+    'View', ['Fit all', () => view.fit(), 'F'], ['Isometric', () => view.setView('iso')], ['Top', () => view.setView('top')], ['Front', () => view.setView('front')], ['Right', () => view.setView('right')], '-',
+    ['Undo', () => act(() => call('undo')), 'Ctrl+Z', state.undo ? '' : 'off'], ['Redo', () => act(() => call('redo')), 'Ctrl+Shift+Z', state.redo ? '' : 'off'], '-',
+    ['Project…', projectDialog], ['Send to Prepare', toPrepare, '', leafSolids().length ? '' : 'off'],
+  ];
+}
+
+function sketchMenu() {
+  return [
+    ...(sk.drafting ? [['Finish shape', () => sk.finishDraft(), 'Enter']] : []),
+    ['Select tool', () => sk.setTool('select'), 'Esc', sk.tool === 'select' ? 'off' : ''],
+    ['Select all', () => sk.selectAll(), 'Ctrl+A'],
+    ...(sk.sel.length ? [['Delete selection', () => sk.deleteSel(), 'Del', 'danger']] : []), '-',
+    ['Undo', () => sk.undo(), 'Ctrl+Z'], ['Redo', () => sk.redo(), 'Ctrl+Shift+Z'], '-',
+    ['Done', () => skui.done()], ['Discard sketch', () => skui.cancel(), '', 'danger'],
+  ];
+}
+
+function bindMenu() {
+  longPress(view.el, () => !sk.active);
+  longPress($('fc-tree'));
+  addMenu(e => {
+    if (document.body.dataset.ws !== 'cad') return null;
+    const t = e.target, row = t.closest?.('.fc-row');
+    if (row) return objectMenu(row.dataset.n);
+    if (t.closest?.('#fc-tree')) return sk.active ? null : emptyMenu();
+    if (t !== view.el) return null;
+    if (sk.active) return sketchMenu();
+    const name = view.nameAt(e);
+    return name ? objectMenu(name) : emptyMenu();
+  });
+}
+
 // ---------- projects ----------
 async function projectDialog() {
   const list = (await act(() => call('projects')))?.projects || [];
@@ -401,7 +462,7 @@ async function ensure() {
 export function init(c) {
   ctx = c;
   build();
-  bindTree(); bindInspector();
+  bindTree(); bindInspector(); bindMenu();
   hookHeader();
   onChange(s => {
     view.sync(s);

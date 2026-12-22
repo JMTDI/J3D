@@ -78,6 +78,8 @@ Shortcuts: W/E/R move/rotate/scale, G drop to bed, Ctrl+D duplicate, Del delete,
 
 **Mobile:** on narrow screens the side panels become slide-over drawers (menu and properties buttons in the header), the toolbar scrolls sideways, one finger orbits, two fingers pan/zoom, and a long-press opens the context menu.
 
+**Right-click menu:** in CAD, right-click (or long-press on touch) a shape or a Model-tree row for Edit sketch / Pad / Pocket / Revolve, Fillet, Chamfer, Union / Cut / Intersect, Copy, Rename, Hide, Zoom, Send to Prepare and Delete. Empty space offers Add shape, New sketch, view presets, Undo / Redo and Project. Inside the sketcher it offers Finish shape, Select all, Delete, Undo / Redo, Done and Discard. In Prepare it has Move / Rotate / Scale, Duplicate, Drop to bed and Delete on a model, and Slice / Arrange / Undo on the plate. Right-drag still pans.
+
 **Navigation (FreeCAD-style):** a view cube (click a face for Front/Top/Right/Rear/Bottom/Left), keys 0–6 for standard views,
 F to fit, zoom-to-cursor, and three mouse styles (Orbit, FreeCAD gesture, middle-button orbit). The build plate is see-through
 so you can orbit below it; toggle with the grid button under the cube.
