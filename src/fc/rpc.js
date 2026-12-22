@@ -1,6 +1,6 @@
 // Client for the live FreeCAD document on the server. Every call goes through one queue (the document is
 // single-threaded) and every mutating reply carries the new document state.
-export const state = { doc: null, objects: [], sigs: {}, bodies: new Map(), undo: 0, redo: 0, errors: [], ready: false };
+export const state = { doc: null, objects: [], sigs: {}, bodies: new Map(), undo: 0, redo: 0, rev: 0, errors: [], ready: false };
 const listeners = new Set();
 export const onChange = f => { listeners.add(f); return () => listeners.delete(f); };
 const emit = () => listeners.forEach(f => f(state));
@@ -8,7 +8,7 @@ const emit = () => listeners.forEach(f => f(state));
 export const byName = n => state.objects.find(o => o.name === n);
 
 function apply(s) {
-  state.doc = s.doc; state.objects = s.objects; state.sigs = s.sigs; state.undo = s.undo; state.redo = s.redo; state.errors = s.errors || [];
+  state.doc = s.doc; state.objects = s.objects; state.sigs = s.sigs; state.undo = s.undo; state.rev = s.rev; state.redo = s.redo; state.errors = s.errors || [];
   for (const k of [...state.bodies.keys()]) if (!(k in s.sigs)) state.bodies.delete(k);
   for (const b of s.bodies) state.bodies.set(b.name, b);
   state.ready = true;

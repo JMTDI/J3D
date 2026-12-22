@@ -45,15 +45,22 @@ def m_ping(_):
     return {'freecad': '.'.join(FreeCAD.Version()[:3]), 'doc': doc.Name if doc else None}
 
 
+# Net number of committed edits. FreeCAD caps its undo stack at 20 steps, so callers that need to
+# revert a whole AI edit count with this instead of UndoCount.
+_rev = 0
+
+
 def m_new(p):
-    global doc
+    global doc, _rev
+    _rev = 0
     doc = FreeCAD.newDocument(p.get('name', 'J3D'))
     doc.UndoMode = 1
     return {'doc': doc.Name}
 
 
 def m_open(p):
-    global doc
+    global doc, _rev
+    _rev = 0
     doc = FreeCAD.openDocument(p['path'])
     doc.UndoMode = 1
     return {'doc': doc.Name, 'objects': len(doc.Objects)}
@@ -402,6 +409,8 @@ def m_undo(p):
         raise ValueError('nothing to undo')
     d.undo()
     d.recompute()
+    global _rev
+    _rev -= 1
     return {'state': m_state({'have': p.get('have'), 'check': True})}
 
 
@@ -411,6 +420,8 @@ def m_redo(p):
         raise ValueError('nothing to redo')
     d.redo()
     d.recompute()
+    global _rev
+    _rev += 1
     return {'state': m_state({'have': p.get('have'), 'check': True})}
 
 
@@ -473,7 +484,7 @@ def m_state(p):
             bodies.append(_body(o, tol))
     rec = m_recompute({}) if p.get('check') else {'errors': []}
     return {'doc': d.Name, 'objects': objs, 'bodies': bodies, 'sigs': sigs,
-            'undo': d.UndoCount, 'redo': d.RedoCount, 'errors': rec['errors'], 'units': 'mm', 'up': 'Z'}
+            'undo': d.UndoCount, 'redo': d.RedoCount, 'rev': _rev, 'errors': rec['errors'], 'units': 'mm', 'up': 'Z'}
 
 
 def m_export(p):
@@ -522,6 +533,8 @@ def _dispatch(name, p):
         d.recompute()
         raise
     d.commitTransaction()
+    global _rev
+    _rev += 1
     if p.get('state', True):
         res['state'] = m_state({'have': p.get('have'), 'check': True})
         res['ok'] = not res['state']['errors']

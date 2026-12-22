@@ -2,6 +2,7 @@
 // Every request is one undoable group; a failed or invalid plan is rolled back and the model is asked to repair it.
 import { byName, call, refresh, state } from './rpc.js';
 import { aiChatStream } from '../aiproxy.js';
+import { webSearch } from '../websearch.js';
 import { PLAYBOOK } from '../cad.js';
 import * as brief from '../brief.js';
 import { ic } from './icons.js';
@@ -90,7 +91,7 @@ const parse = text => {
 
 async function rollback(u0) {
   await refresh();
-  for (let n = state.undo - u0; n > 0; n--) await call('undo');
+  for (let n = state.rev - u0; n > 0; n--) await call('undo');
 }
 
 function bubble(cls, html) {
@@ -124,8 +125,15 @@ async function submit(text) {
       if (!a) { bot.remove(); input.value = text; return; }
       ask = a.prompt;
     }
+    let sources = 0;
+    if (document.getElementById('fc-web')?.checked) {
+      status('Searching the web…');
+      const r = await webSearch(text).catch(e => { throw new Error('Web search failed: ' + e.message); });
+      sources = r.results.length;
+      if (sources) ask += `\n\nWeb search results (use them for real dimensions and details; do not copy text):\n` + r.results.map((x, i) => `${i + 1}. ${x.title} (${x.url}): ${x.snippet}`).join('\n');
+    }
     await refresh();
-    const u0 = state.undo;
+    const u0 = state.rev;
     const msgs = [{ role: 'system', content: system(c.bed) }, ...history.slice(-6),
       { role: 'user', content: `Current document:\n${docContext(getSel())}\n\nRequest: ${ask}` }];
     let plan, raw = '';
@@ -162,9 +170,9 @@ async function submit(text) {
       if (b && (b[3] > bx + 0.5 || b[4] > by + 0.5 || b[5] > bz + 0.5 || b[0] < -0.5 || b[1] < -0.5)) warn.push(`${esc(o.label)} extends past the ${bx}×${by}×${bz} mm build volume.`);
       if (b && b[2] < -0.5) warn.push(`${esc(o.label)} goes below the plate.`);
     }
-    const changed = state.undo - u0;
+    const changed = state.rev - u0;
     bot.innerHTML = `${ic('spark')}<div>${esc(plan.say || 'Done.')}${warn.length ? `<div class="warn">${warn.join('<br>')}</div>` : ''}
-      <div class="steps">${plan.steps.length} step${plan.steps.length === 1 ? '' : 's'}${changed ? ` · <button class="link" data-undo="${u0}">Undo this</button>` : ''}</div></div>`;
+      <div class="steps">${plan.steps.length} step${plan.steps.length === 1 ? '' : 's'}${sources ? ` · ${sources} web result${sources === 1 ? '' : 's'}` : ''}${changed ? ` · <button class="link" data-undo="${u0}">Undo this</button>` : ''}</div></div>`;
   } catch (e) {
     bot.className = 'fc-msg bot err';
     bot.innerHTML = `${ic('x')}<div>${e.message === 'stopped' ? 'Stopped.' : 'Could not do that: ' + esc(e.message)}<div class="steps">Nothing was changed.</div></div>`;
@@ -180,6 +188,7 @@ export function init(o) {
         <button type="button" class="fc-ico" data-a="close" title="Close">${ic('x')}</button></div>
       <div class="fc-ai-log"></div>
       <div class="fc-ai-chips"></div>
+      <label class="fc-ai-web" title="Look the request up on the web first (dimensions, standards, reference parts)"><input type="checkbox" id="fc-web"> Search the web first</label>
       <form class="fc-ai-bar"><input autocomplete="off" enterkeyhint="send" placeholder="Build or edit… e.g. “add four M3 holes”" />
         <button class="fc-ai-send" title="Send">${ic('send')}</button></form>
     </div>`;
@@ -191,7 +200,7 @@ export function init(o) {
     if (a === 'close') setOpen(false);
     if (a === 'clear' && !working) { history = []; log.innerHTML = ''; }
   };
-  log = el.querySelector('.fc-ai-log'); input = el.querySelector('input');
+  log = el.querySelector('.fc-ai-log'); input = el.querySelector('.fc-ai-bar input');
   setOpen(!!localStorage.getItem('j3d-ai-open'));
   el.querySelector('form').onsubmit = e => { e.preventDefault(); const t = input.value; input.value = ''; submit(t); };
   log.onclick = async e => {
