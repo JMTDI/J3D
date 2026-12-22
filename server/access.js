@@ -1,4 +1,5 @@
 // Who may call /api/*: this machine always; other devices only when J3D_LAN=1 and they know the PIN.
+import { publish } from './mdns.js';
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, homedir } from 'node:os';
@@ -43,8 +44,10 @@ export function login(req, pin) {
   return { cookie: `j3d=${TOKEN()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${60 * 60 * 24 * 90}` };
 }
 
+let mdnsHandle;
 export function announce(port) {
   if (!LAN) return;
+  mdnsHandle ??= publish();
   const ips = Object.values(networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address);
-  console.log(`\n  J3D on your network. Open on the iPad:\n${ips.map(ip => `    http://${ip}:${port}/`).join('\n')}\n  PIN: ${PIN()}\n`);
+  console.log(`\n  J3D on your network. Open on the iPad:\n${ips.map(ip => `    http://${ip}:${port}/`).join('\n')}${mdnsHandle ? `\n    http://${mdnsHandle.name}:${port}/  (name works on Apple devices and most phones)` : ''}\n  PIN: ${PIN()}\n`);
 }

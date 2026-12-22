@@ -38,6 +38,8 @@ The **CAD** tab is the default. It drives a persistent, real FreeCAD document (h
 
 **Use it from an iPad (or any device on your network):** start the server on the computer with `npm run lan`. It prints the network URLs and a PIN; open the URL in Safari and enter the PIN (kept in `~/.cache/j3d/pin`, or set `J3D_PIN`). The PIN gates every `/api` call; the computer itself (loopback) never needs it. Slicing, FreeCAD and the printer connection all stay on that computer. Add it to the Home Screen for a full-screen app. This is plain HTTP on your LAN: only run it on a network you trust. The FreeCAD `exec` step runs Python as you, so treat the PIN like a password.
 
+With `npm run lan` the server also announces itself as `3d.local` (override with `J3D_HOST`), so `http://3d.local:6978/` works on an iPad or Mac without knowing the IP; the raw IP is printed too. To start it automatically at login: put a user unit like `~/.config/systemd/user/j3d.service` (`J3D_LAN=1`, `node node_modules/vite/bin/vite.js --port 6978 --strictPort`, working directory = this repo) and run `systemctl --user enable --now j3d`. Give the computer a fixed address (router DHCP reservation, or `nmcli con mod <wifi> ipv4.method manual ipv4.addresses <ip>/24 ipv4.gateway <router> ipv4.dns <router>`) so the IP fallback keeps working.
+
 Environment: `J3D_FREECAD` (AppImage), `J3D_FREECAD_ROOT` / `J3D_FREECADCMD` (an extracted or installed FreeCAD), `J3D_LAN=1`, `J3D_PIN`, `J3D_PROJECTS`. The AppImage is extracted once to `~/.cache/j3d/freecad`.
 
 ## Advanced FreeCAD / Orca integration

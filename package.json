@@ -10,6 +10,7 @@
     "lan": "J3D_LAN=1 vite"
   },
   "dependencies": {
+    "multicast-dns": "^7.2.5",
     "three": "^0.188.0"
   },
   "devDependencies": {
