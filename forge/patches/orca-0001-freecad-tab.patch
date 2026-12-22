@@ -194,14 +194,15 @@ index 9194682b..d1957626 100644
      )
 diff --git a/src/slic3r/GUI/CAD/FreeCadPanel.cpp b/src/slic3r/GUI/CAD/FreeCadPanel.cpp
 new file mode 100644
-index 00000000..3d271901
+index 00000000..fbf42240
 --- /dev/null
 +++ b/src/slic3r/GUI/CAD/FreeCadPanel.cpp
-@@ -0,0 +1,379 @@
+@@ -0,0 +1,391 @@
 +#include "slic3r/GUI/CAD/FreeCadPanel.hpp"
 +
 +#include "libslic3r/TriangleMesh.hpp"
 +#include "libslic3r/Utils.hpp"
++#include "slic3r/GUI/GUI.hpp"
 +#include "slic3r/GUI/GUI_App.hpp"
 +#include "slic3r/GUI/GUI_ObjectList.hpp"
 +#include "slic3r/GUI/I18N.hpp"
@@ -420,9 +421,15 @@ index 00000000..3d271901
 +    const std::string r = call("tree", "{}");
 +    if (r.empty())
 +        return;
++    // keep the parsed document alive for the whole loop (a temporary here would dangle)
++    const json doc = json::parse(r, nullptr, false);
++    if (doc.is_discarded() || !doc.contains("objects")) {
++        set_status(_L("FreeCAD sent an unreadable object list."));
++        return;
++    }
 +    m_objs.clear();
 +    m_tree->Clear();
-+    for (const json& o : json::parse(r)["objects"]) {
++    for (const json& o : doc["objects"]) {
 +        Obj ob;
 +        ob.name = o.value("name", "");
 +        ob.label = o.value("label", ob.name);
@@ -536,7 +543,12 @@ index 00000000..3d271901
 +        return;
 +    std::vector<TriangleMesh> meshes;
 +    std::vector<wxString>     names;
-+    for (const json& b : json::parse(r)["bodies"]) {
++    const json reply = json::parse(r, nullptr, false);
++    if (reply.is_discarded() || !reply.contains("bodies")) {
++        set_status(_L("FreeCAD sent an unreadable mesh."));
++        return;
++    }
++    for (const json& b : reply["bodies"]) {
 +        const wxMemoryBuffer vb = wxBase64Decode(wxString::FromUTF8(b.value("vertices", "")));
 +        const wxMemoryBuffer tb = wxBase64Decode(wxString::FromUTF8(b.value("triangles", "")));
 +        const size_t nv = vb.GetDataLen() / 12, nt = tb.GetDataLen() / 12;

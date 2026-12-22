@@ -51,3 +51,13 @@ One JSON object per line on stdin, one reply per line on stdout (`{"id","ok","re
 ```
 ~/AppImages/freecad.appimage -c "exec(open('forge/freecad/j3d_service.py').read())"
 ```
+
+## Status
+
+Verified in the built, modded Orca 2.5.4 (under Xvfb): the **FreeCAD** tab starts the real FreeCAD (1.1.1 AppImage) as a
+child process, lists its objects, edits properties (Length 40 -> 60 recomputed), and **Commit to Plate** puts the
+body on Orca's plate at the right size (60 x 25 x 10 mm, 15000 mm³).
+
+Known gaps: Commit adds a new object each time (it does not replace the last commit); the UI blocks while FreeCAD
+starts (AppImage extraction is slow, a built `FreeCADCmd` is much faster); the `.FCStd` is not yet stored in the
+project 3MF; the FreeCAD source build is paused (see `scripts/build-freecad.sh`).
