@@ -6,6 +6,8 @@ import json, re, sys, os
 root = sys.argv[1]
 pc = open(os.path.join(root, 'src/libslic3r/PrintConfig.cpp'), encoding='utf8').read()
 tab = open(os.path.join(root, 'src/slic3r/GUI/Tab.cpp'), encoding='utf8').read()
+preset = open(os.path.join(root, 'src/libslic3r/Preset.cpp'), encoding='utf8').read()
+publish = open(os.path.join(root, 'src/libslic3r/PublishSettings.cpp'), encoding='utf8').read()
 
 STR = r'"(?:[^"\\]|\\.)*"'
 def lit(s):
@@ -38,6 +40,22 @@ for p in parts[1:]:
     if re.search(r'def->multiline\s*=\s*true', body): d['multiline'] = True
     if 'GUIType::color' in body: d['color'] = True
     defs[key] = d
+
+# options defined in a loop over the axes ("machine_max_speed_" + axis.name)
+for pfx in ('machine_max_speed_', 'machine_max_acceleration_', 'machine_max_jerk_'):
+    base = defs.get(pfx + 'x')
+    if base: continue
+    m = re.search(r'this->add\("' + pfx + r'" \+ axis\.name, (co\w+)\)(.*?)\n\s*\}', pc, re.S)
+    if not m: continue
+    body = m.group(2)
+    for ax in 'xyze':
+        d = {'type': m.group(1)}
+        for f in ('label', 'tooltip', 'sidetext', 'category'):
+            v = L(body, f)
+            if v is not None: d[f] = v.replace('%1%', ax.upper()) if '%1%' in v else v
+        if 'label' in d and ax.upper() not in d['label'] and pfx != 'machine_max_acceleration_': d['label'] += ' ' + ax.upper()
+        d['mode'] = 1
+        defs[pfx + ax] = d
 
 # per-filament overrides of printer options (filament_retraction_length ...) are cloned from the printer option
 for k in list(defs):
@@ -75,6 +93,44 @@ tabs = {
     'filament': layout(func('void TabFilament::build()') + func('void TabFilament::add_filament_overrides_page()')),
     'machine': layout(func('void TabPrinter::build_fff()') + func('PageShp TabPrinter::build_kinematics_page()') + func('void TabPrinter::build_unregular_pages(')),
 }
+def publish_list(fn):
+    m = re.search(fn + r'\(\)\s*\{.*?options = \{(.*?)\};', publish, re.S)
+    return re.findall(r'\{\s*"([a-z_0-9]+)"', m.group(1)) if m else []
+
+# The printer's Extruder page is built from helper lists, which the line scanner can't see
+ext = [('Basic information', ['nozzle_diameter', 'nozzle_volume_type']),
+       ('Layer height limits', ['min_layer_height', 'max_layer_height']),
+       ('Position', ['extruder_offset']),
+       ('Retraction', publish_list('publishable_printer_retraction_options')),
+       ('Z-Hop', publish_list('publishable_printer_z_hop_options')),
+       ('Retraction when switching material', ['retract_length_toolchange', 'retract_restart_extra_toolchange', 'long_retractions_when_cut', 'retraction_distances_when_cut'])]
+have = {k for p in tabs['machine'] for g in p['groups'] for k in g['keys']}
+ep = {'page': 'Extruder', 'groups': [{'name': n, 'keys': [k for k in ks if k in defs and k not in have]} for n, ks in ext]}
+ep['groups'] = [g for g in ep['groups'] if g['keys']]
+old = next((p for p in tabs['machine'] if p['page'] == 'Extruder'), None)
+if old and ep['groups']:
+    names = {g['name'] for g in old['groups']}
+    for g in ep['groups']:
+        same = next((x for x in old['groups'] if x['name'] == g['name']), None)
+        if same: same['keys'] += [k for k in g['keys'] if k not in same['keys']]
+        else: old['groups'].append(g)
+elif ep['groups']: tabs['machine'].insert(1, ep)
+
+# Every other option Orca keeps in a preset goes on an "Other settings" page, so nothing the engine accepts is hidden.
+def preset_list(name):
+    m = re.search(r'static std::vector<std::string> ' + name + r'\s*\{(.*?)\}\s*;', preset, re.S)
+    return re.findall(r'"([a-z_0-9A-Z]+)"', re.sub(r'/\*.*?\*/|//[^\n]*', '', m.group(1), flags=re.S)) if m else []
+HIDE = re.compile(r'^(compatible_|inherits|name$|from$|version$|setting_id|filament_id|print_settings_id|filament_settings_id|printer_settings_id|.*_plugin_config_overrides|.*_extruder_variant|print_extruder_|printer_extruder_|extruder_variant_list|upward_compatible|default_(print|filament)_profile|default_materials|printer_model|printer_variant|printer_technology|bed_custom_|print_host|printhost_|flashforge_serial|host_type|thumbnails$|filament_colour$|extruder_colour$)')
+lists = {'process': preset_list('s_Preset_print_options'), 'filament': preset_list('s_Preset_filament_options'),
+         'machine': preset_list('s_Preset_printer_options') + preset_list('s_Preset_machine_limits_options')}
+for kind, keys in lists.items():
+    placed = {k for p in tabs[kind] for g in p['groups'] for k in g['keys']}
+    other = []
+    for k in dict.fromkeys(keys):
+        if k in placed or HIDE.match(k) or k not in defs or 'label' not in defs[k]: continue
+        other.append(k)
+    if other: tabs[kind].append({'page': 'Other settings', 'groups': [{'name': 'Not shown on Orca\'s own tabs', 'keys': other}]})
+
 used = {k for t in tabs.values() for p in t for g in p['groups'] for k in g['keys']}
 out = {'tabs': tabs, 'opts': {k: v for k, v in defs.items() if k in used}}
 json.dump(out, open(os.path.join(os.path.dirname(__file__), '..', 'server', 'orca-schema.json'), 'w'), separators=(',', ':'), ensure_ascii=False)

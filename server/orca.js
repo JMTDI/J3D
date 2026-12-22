@@ -144,6 +144,8 @@ export async function allSettings(q) {
       const kind = KIND_OF[k] || (FILAMENT_KEY.test(k) ? 'filament' : MACHINE_KEY.test(k) ? 'machine' : 'process');
       ({ process, filament, machine })[kind][k] = v;
     }
+    // unset per-filament overrides are left out of the G-code config block ("nil" = use the printer's value)
+    for (const k of Object.keys(SCHEMA.opts)) if (!(k in all) && KIND_OF[k] === 'filament' && /^filament_/.test(k)) filament[k] = 'nil';
     settingsCache.set(key, { process, filament, machine });
   }
   return settingsCache.get(key);
