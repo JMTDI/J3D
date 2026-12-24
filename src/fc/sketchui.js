@@ -172,7 +172,7 @@ export function createSketchUI(env) {
     if (cur === 'none') return { extrude: undefined };
     const q = s => d.querySelector(s);
     let cut;
-    if (cur === 'pocket') { cut = leafSolids().slice(-1)[0]?.name; if (!cut) { toast('There is no solid to cut into. Make a Pad first.'); return null; } }
+    if (cur === 'pocket') { cut = leafSolids().filter(o => o.role !== 'bolt').slice(-1)[0]?.name; if (!cut) { toast('There is no solid to cut into. Make a Pad first.'); return null; } }
     const ex = { mode: cur, cut_from: cut };
     if (cur === 'revolve') { ex.axis_local = q('#ex-ax .on').dataset.a === 'x' ? [1, 0, 0] : [0, 1, 0]; ex.angle = num(q('#ex-ang').value) || 360; }
     else { ex.length = num(q('#ex-l').value) || 10; ex.symmetric = q('#ex-sym').checked; ex.flip = q('#ex-flip').checked; }

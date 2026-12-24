@@ -9,6 +9,8 @@ import { exportFile, fcStatus, importFile, meshFile, rpc, stopFreecad } from './
 import { access, announce } from './server/access.js';
 import { isLocal, startDownloads, subscribe, take } from './server/downloads.js';
 import { readPrefs, writePrefs } from './server/prefs.js';
+import * as printjobs from './server/printjobs.js';
+import * as monitor from './server/monitor.js';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readFile as readLast } from 'node:fs/promises';
@@ -33,6 +35,8 @@ function bridge() {
     const gate = access(req);
     if (gate) return json(res, gate.code, gate.body);
     try {
+      // alerts and print watcher, spools, print history
+      if (await printjobs.handle(url, req, res, { body, json })) return;
       if (url.pathname === '/api/prefs') {
         if (req.method === 'POST') return json(res, 200, await writePrefs(JSON.parse((await body(req)).toString() || '{}')));
         return json(res, 200, await readPrefs());
@@ -219,10 +223,12 @@ function bridge() {
       json(res, 404, { error: 'not found' });
     } catch (e) { json(res, 502, { error: e.message }); }
   };
+  // the print monitor's timer follows the server, so restarts never leave one behind
+  const watchPrinters = s => { s.httpServer?.once('listening', monitor.start); s.httpServer?.once('close', monitor.stop); };
   return {
     name: 'j3d-bridge',
-    configureServer(s) { s.middlewares.use(handler); startDownloads(); s.httpServer?.once('listening', () => announce(s.config.server.port)); s.httpServer?.once('close', stopFreecad); },
-    configurePreviewServer(s) { s.middlewares.use(handler); startDownloads(); s.httpServer?.once('listening', () => announce(s.config.preview.port)); s.httpServer?.once('close', stopFreecad); },
+    configureServer(s) { s.middlewares.use(handler); startDownloads(); watchPrinters(s); s.httpServer?.once('listening', () => announce(s.config.server.port)); s.httpServer?.once('close', stopFreecad); },
+    configurePreviewServer(s) { s.middlewares.use(handler); startDownloads(); watchPrinters(s); s.httpServer?.once('listening', () => announce(s.config.preview.port)); s.httpServer?.once('close', stopFreecad); },
   };
 }
 

@@ -2,8 +2,13 @@
 import * as THREE from 'three';
 import * as aiprofile from './aiprofile.js';
 import * as slicefix from './slicefix.js';
+import * as printlog from './printlog.js';
 import { autoName, download, sendFlashforge, sendToPrinter, slicePlate, slicerInfo } from './print.js';
 import * as orca from './orca.js';
+import * as plates from './plates.js';
+import * as layerevents from './layerevents.js';
+import * as calibrate from './calibrate.js';
+import * as photo from './photo.js';
 import * as checks from './checks.js';
 import * as cfg from './slicecfg.js';
 import * as cfgedit from './cfgedit.js';
@@ -13,19 +18,26 @@ import { printerOf } from './printers.js';
 const $ = id => document.getElementById(id);
 let sliceSlots = [1], ctx, gcode = null, name = 'j3d-model.gcode', preview = null, layerEnd = [], layerZ = [], used = new Set();
 // which printer model the G-code was made for, and whose profile lists are on screen
-let slicedFor = '', listed = null, loads = 0, sliceId = '', slicedSig = '', revision = 0, slicing = false;
+let slicedFor = '', listed = null, loads = 0, sliceId = '', slicedSig = '', slicing = false;
+// the 3MF of a plate that was left after slicing it, since the server only keeps the latest one
+let pkg = null;
 // the server only hands out the 3MF of exactly this slice (another device may have sliced since)
-const last3mf = () => fetch('/api/slice/last3mf?' + new URLSearchParams({ id: sliceId }));
+const fetch3mf = () => fetch('/api/slice/last3mf?' + new URLSearchParams({ id: sliceId }));
+const last3mf = async () => {
+  const r = await fetch3mf(), kept = !r.ok && pkg && await pkg;
+  return kept ? new Response(kept) : r;
+};
 export const listedFor = () => listed;
 
 export const hasSlice = () => !!gcode;
+export const isSlicing = () => slicing;
 
 function setStale(stale) {
   $('vp-stale').textContent = gcode && stale ? 'Warning: model changed — re-slice' : '';
 }
-export const markStale = () => { revision++; setStale(true); };
-// what was sliced: the model (revision) and every setting and profile that goes into a slice
-const signature = () => JSON.stringify([revision, params()]);
+export const markStale = () => { plates.bump(); setStale(true); };
+// what was sliced: the plate and what is on it, and every setting and profile that goes into a slice
+const signature = () => JSON.stringify([plates.currentId(), plates.rev(), plates.key(), params()]);
 
 // With OrcaSlicer's library a filament list holds hundreds, so it is grouped.
 function fill(sel, items, saved, { library = [], yours = [] } = {}) {
@@ -94,7 +106,9 @@ function showPreview(on) {
   $('vp-preview').classList.toggle('active', on);
   if (preview) preview.visible = on;
   ctx.meshes.forEach(m => { m.visible = !on; });
+  if (on) ctx.gizmo.detach(); else if (ctx.selected() && document.body.dataset.ws === 'prepare') ctx.gizmo.attach(ctx.selected());
   $('layer-ctl').style.display = on && preview ? 'flex' : 'none';
+  layerevents.refresh();
 }
 
 function setLayer(n) {
@@ -102,6 +116,35 @@ function setLayer(n) {
   const i = Math.max(1, Math.min(n, layerEnd.length));
   preview.geometry.setDrawRange(0, layerEnd[i - 1]);
   $('layer-top').textContent = `${i} · ${(layerZ[i - 1] ?? 0).toFixed(2)}`;
+  layerevents.layerChanged(i);
+}
+
+// Each plate has its own slice: the one on screen is in the variables above, the others are kept here.
+const kept = new Map();
+const OUTPUTS = ['prep-print', 'prep-send', 'prep-export', 'prep-export3mf'];
+function swapSlice(from) {
+  const previewing = $('vp-preview').classList.contains('active');
+  if (gcode) {
+    pkg ||= fetch3mf().then(r => (r.ok ? r.blob() : null)).catch(() => null);
+    kept.set(from, { gcode, name, preview, layerEnd, layerZ, used, slicedFor, slicedSig, sliceSlots, sliceId, pkg, layer: $('layer-slider').value, stats: $('stats').innerHTML, legend: $('legend').innerHTML, msg: $('slice-msg').textContent });
+  } else kept.delete(from);
+  if (preview) ctx.scene.remove(preview);
+  const s = kept.get(plates.currentId()) || {};
+  kept.delete(plates.currentId());
+  ({ gcode = null, name = 'j3d-model.gcode', preview = null, layerEnd = [], layerZ = [], used = new Set(), slicedFor = '', slicedSig = '', sliceSlots = [1], sliceId = '', pkg = null } = s);
+  for (const id of OUTPUTS) $(id).disabled = !gcode;
+  $('stats').innerHTML = s.stats ?? 'Not sliced yet';
+  $('legend').innerHTML = s.legend ?? '';
+  if (!slicing) $('slice-msg').textContent = s.msg ?? '';
+  $('slice-err').hidden = true;
+  if (preview) {
+    ctx.scene.add(preview);
+    $('layer-slider').max = layerEnd.length;
+    $('layer-slider').value = s.layer;
+    setLayer(+s.layer);
+  }
+  setStale(!!gcode && signature() !== slicedSig);
+  showPreview(document.body.dataset.ws === 'prepare' && !!gcode && previewing);
 }
 
 function buildPreview(text) {
@@ -125,13 +168,13 @@ function buildPreview(text) {
 
 const slotSel = i => (i === 1 ? $('sl-filament') : $('sl-filament' + i));
 function filamentNames() {
-  const top = Math.max(...orca.usedSlots(), 1);
+  const top = Math.max(...orca.usedSlots(), ...layerevents.slots(), 1);
   return Array.from({ length: top }, (_, i) => slotSel(i + 1).value || $('sl-filament').value).join('|');
 }
 
 const params = () => ({
   model: ctx.cfg().model, process: $('sl-process').value, filament: $('sl-filament').value, filaments: filamentNames(),
-  extra: cfg.text('process'), fextra: cfg.text('filament'), mextra: cfg.text('machine'),
+  extra: cfg.text('process'), fextra: [cfg.text('filament'), calibrate.filamentExtra()].filter(Boolean).join('\n'), mextra: cfg.text('machine'),
 });
 
 // Profile values are the base of every settings control; reload them whenever a profile changes.
@@ -173,8 +216,9 @@ export async function slice() {
     if (orphans) toast(`${orphans} region box(es) are not inside any object and were ignored`, 5000);
     // without per-object settings it is all one object, so touching or stacked parts merge just as they are placed
     if (!orca.needsPlate()) plate.objects = [{ name: plate.objects[0].name, volumes: plate.objects.flatMap(o => o.volumes) }];
+    plate.events = layerevents.forSlicer();
     // edits made while Orca works must count as changes, so note what is being sliced now
-    const sig = signature(), slots = orca.needsPlate() ? orca.usedSlots() : [1];
+    const sig = signature(), on = plates.currentId(), slots = [...new Set([...(orca.needsPlate() ? orca.usedSlots() : [1]), ...layerevents.slots()])].sort();
     const blob = await slicePlate(plate, params());
     const now = cfg();
     if (now.model !== c.model || now.printerId !== c.printerId) {
@@ -182,13 +226,19 @@ export async function slice() {
       return toast('You switched printers while slicing — slice again', 5000);
     }
     const text = await blob.text();
+    // undo can bring another plate on screen while Orca works
+    if (plates.currentId() !== on) {
+      $('slice-msg').textContent = '';
+      return toast('You switched plates while slicing — slice again', 5000);
+    }
     if (!buildPreview(text)) throw new Error('Slicer produced no printable paths');
+    pkg = null;
     slicedFor = c.model;
     slicedSig = sig;
     sliceSlots = slots;
     sliceId = blob.sliceId;
     gcode = text;
-    name = autoName(ctx.solids(), 'j3d-model') + '.gcode';
+    name = autoName(ctx.solids(), 'j3d-model') + (plates.count() > 1 ? `-plate${plates.indexOf(on) + 1}` : '') + '.gcode';
     const st = gcodeStats(gcode);
     $('stats').innerHTML = [['Time', st.time], ['Filament', st.grams && `${(+st.grams).toFixed(1)} g · ${(st.mm / 1000).toFixed(2)} m`], ['Layers', st.layers || layerEnd.length]]
       .filter(r => r[1]).map(r => `<div class="stat"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('');
@@ -215,33 +265,42 @@ function outdated() {
 
 // Orca-Flashforge sends a .3mf package (G-code, thumbnail, metadata). Try that first and fall back to plain G-code.
 async function sendFlashforgeBest(c, start, tools) {
+  // taken now: another plate (with its own G-code) may be on screen by the time the upload fails over
+  const code = gcode, base = name;
   if (c.format !== 'gcode') {
     try {
       const r = await last3mf();
       if (!r.ok) throw new Error('no 3MF');
-      await sendFlashforge(await r.blob(), name.replace(/\.gcode$/, '') + '.3mf', c, { print: start, tools });
-      return '3MF';
+      const blob = await r.blob(), file = base.replace(/\.gcode$/, '') + '.3mf';
+      await sendFlashforge(blob, file, c, { print: start, tools });
+      return { kind: '3MF', blob, file };
     } catch (e) { ctx.toast('Printer did not take the 3MF (' + e.message + '). Sending plain G-code instead.', 5000); }
   }
-  await sendFlashforge(new Blob([gcode]), name, c, { print: start, tools });
-  return 'G-code';
+  const blob = new Blob([code]);
+  await sendFlashforge(blob, base, c, { print: start, tools });
+  return { kind: 'G-code', blob, file: base };
 }
 
 async function deliver(start) {
   const c = ctx.cfg();
   if (!gcode || outdated()) return;
+  // for the print history and the spool tracker (src/printlog.js)
+  const job = { printer: c, file: name, gcode, slots: sliceSlots, start, thumb: printlog.snapshot(ctx) };
+  if (!await printlog.roomOnSpools(c.printerId, printlog.slotGrams(gcode, sliceSlots))) return;
   try {
     if (c.type === 'flashforge') {
       // the slot mapping is needed for several colours, and for a single one that isn't in slot 1
       const mapped = sliceSlots.length > 1 || sliceSlots[0] !== 1;
       const tools = mapped ? sliceSlots.map(n => ({ tool: n - 1, color: orca.slots[n - 1].color.toUpperCase(), material: (slotSel(n).value.match(/PLA|PETG|ABS|ASA|TPU|PA|PC/)?.[0] || 'PLA') })) : [];
-      const sent = await sendFlashforgeBest(c, start, tools);
-      ctx.toast(start ? `Print started (${sent})` : `Sent to printer (${sent})`);
+      const { kind, blob, file } = await sendFlashforgeBest(c, start, tools);
+      ctx.toast(start ? `Print started (${kind})` : `Sent to printer (${kind})`);
+      Object.assign(job, { blob, file, tools });
     } else if (c.url && c.type !== 'download') {
       await sendToPrinter(new Blob([gcode]), name, c, { print: start });
       ctx.toast(start ? 'Print started' : 'Sent to printer');
-    } else { download(new Blob([gcode]), name, 'text/plain'); ctx.toast('G-code downloaded'); }
-  } catch (e) { ctx.toast('Printer error: ' + e.message, 7000); }
+    } else { download(new Blob([gcode]), name, 'text/plain'); ctx.toast('G-code downloaded'); job.printer = { ...c, type: 'download' }; }
+  } catch (e) { return ctx.toast('Printer error: ' + e.message, 7000); }
+  printlog.record(job, ctx.toast);
 }
 
 export function setWorkspace(ws) {
@@ -333,6 +392,14 @@ export async function init(c) {
   $('slice').onclick = slice;
   $('imp-profiles').onclick = importProfilesDialog;
   aiprofile.init(ctx, useProfiles);
+  calibrate.init(ctx, useProfiles, listedFor);
+  photo.init(ctx);
+  layerevents.init(ctx, {
+    layers: () => (gcode ? layerZ : []), layer: () => +$('layer-slider').value,
+    shown: () => !!preview && preview.visible && document.body.dataset.ws === 'prepare',
+    goto: n => { showPreview(true); $('layer-slider').value = n; setLayer(n); },
+  });
+  plates.onSwitch(swapSlice);
   for (const kind of ['process', 'filament']) {
     const sel = $(kind === 'process' ? 'sl-process' : 'sl-filament');
     sel.addEventListener('change', () => { refreshProfiles().catch(() => {}); profileChanged(kind); });
@@ -370,8 +437,8 @@ export async function init(c) {
   }
   const more = $('slots-more'), multi = orca.usedSlots().length > 1;
   more.hidden = !multi;
-  $('slots-toggle').textContent = multi ? '− Hide extra filaments' : '+ More filaments (multi-colour)';
-  $('slots-toggle').onclick = () => { more.hidden = !more.hidden; $('slots-toggle').textContent = more.hidden ? '+ More filaments (multi-colour)' : '− Hide extra filaments'; };
+  $('slots-toggle').textContent = multi ? '− Fewer colours' : '+ More colours';
+  $('slots-toggle').onclick = () => { more.hidden = !more.hidden; $('slots-toggle').textContent = more.hidden ? '+ More colours' : '− Fewer colours'; };
   const mine = ctx.printerPicks();
   await loadPrinter({ ...JSON.parse(localStorage.getItem('j3d-settings') || '{}'), ...Object.fromEntries(['sl-process', 'sl-filament'].filter(k => mine[k]).map(k => [k, mine[k]])) });
 }
@@ -381,6 +448,8 @@ async function loadPrinter(saved = {}) {
   const { model, printerId } = ctx.cfg(), printer = printerOf(model), turn = ++loads;
   listed = null;
   $('printer-name').textContent = printer.label;
+  // the list above already says it, unless the printer was given its own name
+  $('printer-name').hidden = $('fleet-sel').selectedOptions[0]?.text === printer.label;
   try {
     const info = await slicerInfo(model);
     if (turn !== loads || model !== ctx.cfg().model) return;
@@ -412,6 +481,8 @@ export async function changePrinter(saved) {
   gcode = null;
   showPreview(false);
   if (preview) { ctx.scene.remove(preview); preview.geometry.dispose(); preview = null; }
+  for (const s of kept.values()) s.preview?.geometry.dispose();
+  kept.clear();
   for (const id of ['prep-print', 'prep-send', 'prep-export', 'prep-export3mf']) $(id).disabled = true;
   $('stats').textContent = 'Not sliced yet';
   $('legend').innerHTML = '';

@@ -40,6 +40,8 @@
 <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
 <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4"/></symbol>
 <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M9 9h6v6H9z"/></symbol>
+<symbol id="i-orient" viewBox="0 0 24 24"><path d="M3 21h18M7 18V9l5-5 5 5v9zM18 3a7 7 0 0 1 3 5"/></symbol>
+<symbol id="i-cut" viewBox="0 0 24 24"><path d="M2 12h20M5 9V4h14v5M5 15v5h14v-5"/></symbol>
 </defs></svg>
   <header>
     <button id="m-left" class="icon mobile-only" title="Tools and scene"><svg class="i"><use href="#i-menu"/></svg></button>
@@ -71,23 +73,12 @@
     <div class="mobile-only pad file-row">
       <button id="m-open">Open project</button><button id="m-save">Save project</button>
     </div>
-    <details class="ws-prepare" open><summary><span>Plate</span></summary><div class="body">
+    <details class="ws-prepare" open><summary><span>Plate</span><em id="plate-name" class="muted"></em></summary><div class="body">
       <ul id="objects"></ul>
       <div class="empty-note" id="scene-empty">Nothing on the plate yet. Send a model from CAD, or open one from the Library.</div>
-    </div></details>
-    <details class="ws-prepare" open id="proj-details"><summary><span>Project</span></summary><div class="body">
-      <div class="two"><button id="p-bom" title="Printed parts, hardware, suppliers and cost">Parts list</button><button id="p-guide" title="Step-by-step assembly instructions">Assembly guide</button></div>
-      <button id="p-check" class="wide" title="Bed fit, overhangs, thin walls, hole tolerances and strength">Print check</button>
+      <button id="photo-open" class="wide" title="Lithophane, keychain or sign from a picture">Photo to print…</button>
     </div></details>
     <div class="ws-prepare side-stack">
-    <section class="pcard" id="quality-card">
-      <header><h3>Print quality</h3></header>
-      <label>Detail <b id="q-detail-v"></b><input id="q-detail" type="range" min="0" max="4" step="1" value="1" /></label>
-      <label>Strength <b id="q-strength-v"></b><input id="q-strength" type="range" min="0" max="4" step="1" value="1" /></label>
-      <div class="two"><label>Speed mm/s <input id="q-speed" type="number" min="20" value="150" /></label><label>Max flow mm³/s <input id="q-flow" type="number" min="2" step="any" value="20" title="What your hotend and filament can melt; 15–25 is typical for PLA on a 0.4 mm nozzle" /></label></div>
-      <div id="q-note" class="muted"></div>
-      <div class="two"><button id="q-apply" class="primary" title="Sets layer height, walls, infill and shells in the process settings">Apply</button><button id="q-reset" title="Remove these settings so the profile values are used">Reset</button></div>
-    </section>
     <section class="pcard">
       <header><h3>Printer</h3><button id="open-printer-settings" class="icon sm" title="Printer settings (machine, G-code, motion)">⚙</button></header>
       <select id="fleet-sel" title="Which of your printers to slice and print for"></select>
@@ -98,20 +89,36 @@
       <header><h3>Filament</h3><button id="open-fil-settings" class="icon sm" title="Filament settings (temperatures, cooling, flow)">⚙</button></header>
       <div class="slot"><input type="color" id="slot-c1" title="Colour of filament 1" /><select id="sl-filament"></select><button id="rm-filament" class="icon sm" hidden title="Remove this imported profile">×</button></div>
       <div id="slots-more" hidden></div>
-      <button id="slots-toggle" class="ghost sm wide" title="Slots 2–4 enable multi-colour printing; assign objects in Design → Slicer settings">+ More filaments (multi-colour)</button>
+      <div class="pc-links">
+        <button id="slots-toggle" class="ghost sm" title="Slots 2–4 enable multi-colour printing; assign objects in Slicer settings">+ More colours</button>
+        <button id="cal-open" class="ghost sm" title="Temperature tower, flow rate and pressure advance tests">Calibrate…</button>
+      </div>
     </section>
     <section class="pcard">
       <header><h3>Process</h3><button id="open-process-settings" class="icon sm" title="Process settings (quality, strength, speed, support…)">⚙</button></header>
       <div class="slot"><select id="sl-process"></select><button id="rm-process" class="icon sm" hidden title="Remove this imported profile">×</button></div>
-      <button id="aip-open" class="wide primary" title="Describe the print you want and the AI builds a profile for it">Create with AI…</button>
-      <button id="imp-profiles" class="wide ghost">Import profiles (Orca JSON / bundle)…</button>
-    </section>
-    <section class="pcard">
-      <header><h3>Quick settings</h3><span id="quick-mod" class="muted"></span><button id="quick-reset" class="ghost sm" hidden>Reset</button></header>
-      <div id="quick"></div>
-      <button id="open-all" class="wide">All settings…</button>
+      <div class="pc-links">
+        <button id="aip-open" class="ghost sm" title="Describe the print you want and the AI builds a profile for it">Create with AI…</button>
+        <button id="imp-profiles" class="ghost sm" title="Import profiles (Orca JSON or bundle)">Import…</button>
+      </div>
     </section>
     </div>
+    <details class="ws-prepare" id="quality-card"><summary><span>Print quality</span></summary><div class="body">
+      <label>Detail <b id="q-detail-v"></b><input id="q-detail" type="range" min="0" max="4" step="1" value="1" /></label>
+      <label>Strength <b id="q-strength-v"></b><input id="q-strength" type="range" min="0" max="4" step="1" value="1" /></label>
+      <div class="two"><label>Speed mm/s <input id="q-speed" type="number" min="20" value="150" /></label><label>Max flow mm³/s <input id="q-flow" type="number" min="2" step="any" value="20" title="What your hotend and filament can melt; 15–25 is typical for PLA on a 0.4 mm nozzle" /></label></div>
+      <div id="q-note" class="muted"></div>
+      <div class="two"><button id="q-apply" class="primary" title="Sets layer height, walls, infill and shells in the process settings">Apply</button><button id="q-reset" title="Remove these settings so the profile values are used">Reset</button></div>
+    </div></details>
+    <details class="ws-prepare"><summary><span>Quick settings</span><em id="quick-mod" class="muted"></em></summary><div class="body">
+      <button id="quick-reset" class="ghost sm" hidden>Reset edited settings</button>
+      <div id="quick"></div>
+      <button id="open-all" class="wide">All settings…</button>
+    </div></details>
+    <details class="ws-prepare" id="proj-details"><summary><span>Project</span></summary><div class="body">
+      <div class="two"><button id="p-bom" title="Printed parts, hardware, suppliers and cost">Parts list</button><button id="p-guide" title="Step-by-step assembly instructions">Assembly guide</button></div>
+      <button id="p-check" class="wide" title="Bed fit, overhangs, thin walls, hole tolerances and strength">Print check</button>
+    </div></details>
     <section class="ws-device pad"><h3>Device</h3><div class="muted">Printer status appears in the main panel.</div></section>
   </aside>
 
@@ -127,6 +134,10 @@
         <button id="drop" class="icon" title="Drop to bed (G)"><svg class="i"><use href="#i-drop"/></svg></button>
         <label class="tgl" title="Snap to grid"><input type="checkbox" id="snap" /><svg class="i"><use href="#i-grid"/></svg></label>
         <input type="color" id="color" value="#4f9dff" title="Colour" />
+      </div>
+      <div class="tgroup">
+        <button id="orient" title="Auto-orient: lay the selected part (or all parts) flat with the least support"><svg class="i"><use href="#i-orient"/></svg><span>Orient</span></button>
+        <button id="cut-open" title="Cut the selected part in two"><svg class="i"><use href="#i-cut"/></svg><span>Cut</span></button>
       </div>
       <div class="tgroup">
         <button id="duplicate" class="icon" title="Duplicate (Ctrl+D)"><svg class="i"><use href="#i-copy"/></svg></button>
@@ -161,7 +172,22 @@
       <div class="seg"><button id="vp-model" class="active">Model</button><button id="vp-preview">Preview</button></div>
       <span id="vp-stale" class="muted"></span>
     </div>
+    <div id="plate-tabs" class="ws-prepare float" aria-label="Plates"></div>
+    <div id="cut-panel" class="ws-prepare float" hidden>
+      <div class="cut-head"><b>Cut</b><span id="cut-name" class="muted"></span><button id="cut-close" class="icon sm" title="Close (Esc)">×</button></div>
+      <div class="seg" id="cut-axis"><button data-a="x" title="Left / right">X</button><button data-a="y" title="Front / back">Y</button><button data-a="z" class="active" title="Top / bottom">Z</button></div>
+      <label>Cut at (mm) <span id="cut-of"></span><span class="cut-pos"><input id="cut-range" type="range" step="0.1" /><input id="cut-at" type="number" step="0.5" /></span></label>
+      <label class="row"><input type="checkbox" id="cut-pegs" /> Alignment pegs and holes</label>
+      <div class="three" id="cut-peg-opts" hidden>
+        <label title="Peg diameter; smaller ones are used where this doesn't fit">Size <input id="cut-d" type="number" value="5" min="2" step="0.5" /></label>
+        <label title="How far the pegs stick out">Length <input id="cut-len" type="number" value="6" min="2" step="0.5" /></label>
+        <label title="Extra room around each peg">Gap <input id="cut-gap" type="number" value="0.15" min="0" step="0.05" /></label>
+      </div>
+      <label class="row"><input type="checkbox" id="cut-lay" checked /> Lay the halves flat for printing</label>
+      <button id="cut-go" class="primary wide">Cut</button>
+    </div>
     <div id="layer-ctl" class="ws-prepare">
+      <button id="ev-here" class="icon sm" title="Pause or change filament at this layer" hidden>+</button>
       <span id="layer-top">–</span>
       <input id="layer-slider" type="range" min="1" max="1" value="1" orient="vertical" />
       <span>1</span>
@@ -185,9 +211,10 @@
           <label title="Tip around the front-back axis">Y <input data-t="rot.1" type="number" step="15" /></label>
           <label title="Spin on the plate">Z <input data-t="rot.2" type="number" step="15" /></label>
         </div>
+        <label class="ob-plate">Move to plate <select id="ob-plate"></select></label>
       </div>
     </div></details>
-    <details class="ws-prepare" open><summary><span>Slicer settings</span></summary><div class="body">
+    <details class="ws-prepare"><summary><span>Slicer settings</span></summary><div class="body">
       <label>Type <select id="ob-role"></select></label>
       <label>Filament slot <select id="ob-slot"></select></label>
       <label>Overrides <span class="muted">for this object or region</span>
@@ -218,12 +245,21 @@
     <details class="ws-prepare" open id="stats-sec"><summary><span>Estimate</span></summary><div class="body">
       <div id="stats" class="muted">Not sliced yet</div>
     </div></details>
-    <details class="ws-prepare" open><summary><span>Output</span></summary><div class="body">
+    <details class="ws-prepare" open id="ev-sec"><summary><span>Pauses &amp; colour changes</span></summary><div class="body">
+      <ul id="ev-list"></ul>
+      <div id="ev-add-row" hidden>
+        <label>Layer <input id="ev-layer" type="number" min="2" step="1" value="2" /></label>
+        <label>Do <select id="ev-type"></select></label>
+        <button id="ev-add">Add</button>
+      </div>
+      <div id="ev-hint" class="muted hint"></div>
+    </div></details>
+    <details class="ws-prepare" open id="out-sec"><summary><span>Output</span></summary><div class="body">
       <button id="prep-print" class="primary wide" disabled>Print plate</button>
       <div class="two"><button id="prep-send" disabled>Send to printer</button><button id="prep-export" disabled>Export G-code</button></div>
       <button id="prep-export3mf" class="wide" disabled>Export .gcode.3mf (Orca format)</button>
     </div></details>
-    <details class="ws-prepare"><summary><span>Legend</span></summary><div class="body">
+    <details class="ws-prepare" id="legend-sec"><summary><span>Legend</span></summary><div class="body">
       <div id="legend"></div>
     </div></details>
   </aside>

@@ -19,6 +19,10 @@ _out = os.fdopen(os.dup(1), 'w', buffering=1)
 os.dup2(2, 1)
 sys.stdout = sys.stderr
 
+# shape builders and FeaturePython classes; importable by name so saved documents restore them
+sys.path.insert(0, os.environ.get('J3D_FORGE') or os.path.join(os.getcwd(), 'forge', 'freecad'))
+import j3d_features as F
+
 doc = None
 # methods that run inside an undo transaction
 MUTATING = set()
@@ -158,6 +162,8 @@ def _pseudo(o):
 
 
 def _props(o):
+    if _role(o):
+        return _feature_props(o)
     props = {}
     for n in o.PropertiesList:
         t = o.getTypeIdOfProperty(n)
@@ -189,7 +195,7 @@ def _tree_objs():
             'name': o.Name, 'label': o.Label, 'type': o.TypeId,
             'parents': [p.Name for p in o.InList if not _datum(p)], 'children': [c.Name for c in o.OutList if not _datum(c)],
             'shape': hasattr(o, 'Shape') and not o.Shape.isNull(), 'props': _props(o),
-            'visible': bool(getattr(o, 'Visibility', True)), 'consumed': _consumed(o), 'color': _color(o),
+            'visible': bool(getattr(o, 'Visibility', True)), 'consumed': _consumed(o), 'color': _color(o), 'role': _role(o),
         })
     return objs
 
@@ -199,6 +205,11 @@ def m_tree(_):
 
 
 def _set_one(o, prop, value):
+    while prop.startswith(('Tool.', 'Src.')):
+        head, prop = prop.split('.', 1)
+        o = _tool_of(o) if head == 'Tool' else _source_of(o)
+    if _role(o) and not prop.startswith('Placement.'):
+        return _set_feature(o, prop, value)
     if prop.startswith('Constraints.'):
         o.setDatum(prop.split('.', 1)[1], FreeCAD.Units.Quantity(float(value), 'mm' if o.getDatum(prop.split('.', 1)[1]).Unit.Type != 'Angle' else 'deg'))
     elif prop == 'Size':
@@ -220,8 +231,9 @@ def _set_one(o, prop, value):
 
 @mutating
 def m_set(p):
-    _set_one(_obj(p['obj']), p['prop'], p['value'])
-    return {}
+    # switching raised/engraved text replaces the feature object; say which one took its place
+    new = _set_one(_obj(p['obj']), p['prop'], p['value'])
+    return {'created': [new.Name]} if new else {}
 
 
 @mutating
@@ -248,8 +260,12 @@ def m_color(p):
 @mutating
 def m_delete(p):
     d = _doc()
+    target = _obj(p['obj'])
+    # taking one feature (a hole, a shell, a pattern...) out keeps everything built on top of it
+    if _delete_feature(target):
+        return {}
     # remove dependants first so the document stays valid
-    doomed, todo = [], [_obj(p['obj'])]
+    doomed, todo = [], [target]
     while todo:
         o = todo.pop()
         if o.Name not in doomed:
@@ -262,7 +278,11 @@ def m_delete(p):
     for n in freed:
         o = d.getObject(n)
         if o is not None and not o.InList:
-            o.Visibility = True
+            # a hole cutter or a pattern of one is useless without its feature
+            if _role(o) in ('hole', 'text', 'linear', 'polar', 'mirror', 'mirrorcopy') and _is_cutter(o):
+                _remove_helpers(o)
+            else:
+                o.Visibility = True
     return {}
 
 
@@ -524,7 +544,11 @@ def _attach_info(s):
     sup = list(s.AttachmentSupport) if hasattr(s, 'AttachmentSupport') else []
     if sup and s.MapMode != 'Deactivated':
         o, subs = sup[0]
-        return {'obj': o.Name, 'face': subs[0] if subs else ''}
+        at = {'obj': o.Name, 'face': subs[0] if subs else ''}
+        if s.MapMode != 'FlatFace':  # e.g. a sweep profile held square to the start of its path
+            off = s.AttachmentOffset
+            at.update(mode=s.MapMode, t=s.MapPathParameter, off={'pos': list(off.Base), 'q': list(off.Rotation.Q)})
+        return at
     return None
 
 
@@ -542,7 +566,10 @@ def _place_sketch(s, model):
     at = model.get('attach')
     if at:
         s.AttachmentSupport = [(_obj(at['obj']), (at['face'],))]
-        s.MapMode = 'FlatFace'
+        s.MapMode = at.get('mode', 'FlatFace')
+        if at.get('off'):
+            s.MapPathParameter = at['t']
+            s.AttachmentOffset = FreeCAD.Placement(FreeCAD.Vector(*at['off']['pos']), FreeCAD.Rotation(*at['off']['q']))
         s.positionBySupport()
     elif model.get('place'):
         pl = model['place']
@@ -831,6 +858,848 @@ def m_extrude(p):
     return {'created': created}
 
 
+# ---------- J3D features: shell, holes, bolts, patterns, mirror, text, loft, sweep ----------
+# Every feature is a parametric FreeCAD object. Holes and text are a FeaturePython cutter (j3d_features.py) joined to the
+# solid by a normal Part boolean, so patterns and mirrors act on the cutter. J3DRole marks what each object is.
+FEATURE_METHODS = ('shell', 'case', 'hole', 'bolt', 'pattern', 'mirror', 'text', 'loft', 'sweep')
+_HELPERS = ('hole', 'text', 'linear', 'polar', 'mirror', 'mirrorcopy')
+_AXES = {'x': FreeCAD.Vector(1, 0, 0), 'y': FreeCAD.Vector(0, 1, 0), 'z': FreeCAD.Vector(0, 0, 1)}
+_PLANE_NAMES = {'x': 'Left / right', 'y': 'Front / back', 'z': 'Up / down'}
+
+
+def _role(o):
+    return getattr(o, 'J3DRole', '') or ''
+
+
+def _is_sketch(o):
+    return o.TypeId == 'Sketcher::SketchObject'
+
+
+def _tool_of(f):
+    return f.Tool if f.TypeId == 'Part::Cut' else f.Shapes[1]
+
+
+def _base_of(f):
+    return f.Base if f.TypeId == 'Part::Cut' else f.Shapes[0]
+
+
+def _source_of(o):
+    if o.TypeId == 'Part::Mirroring':
+        return o.Source
+    if o.TypeId == 'Part::MultiFuse':
+        return o.Shapes[0]
+    return o.Base
+
+
+def _why(o):
+    msg = o.getStatusString()
+    return msg if msg and msg not in ('Invalid', 'Error', 'Touched') else 'FreeCAD could not build %s' % o.Label
+
+
+def _built(*objs):
+    _doc().recompute()
+    for o in objs:
+        if 'Invalid' in o.State or o.Shape.isNull():
+            raise ValueError(_why(o))
+
+
+def _hide(*objs):
+    for o in objs:
+        o.Visibility = False
+
+
+def _copy_color(src, dst):
+    if _color(src):
+        if not hasattr(dst, 'J3DColor'):
+            dst.addProperty('App::PropertyFloatList', 'J3DColor', 'J3D', 'Display colour r,g,b 0..1')
+        dst.J3DColor = _color(src)
+
+
+def _used_by(o):
+    """Objects that build a new body out of o (not ones that only sit on one of its faces)."""
+    out = []
+    for c in o.InList:
+        if _datum(c) or _is_sketch(c) or _role(c) in ('hole', 'text', 'mirrorcopy'):
+            continue
+        t = c.TypeId
+        if t in ('Part::Cut', 'Part::Fillet', 'Part::Chamfer'):
+            uses = c.Base == o
+        elif t in ('Part::MultiFuse', 'Part::MultiCommon'):
+            uses = o in c.Shapes
+        elif t == 'Part::Thickness':
+            uses = c.Faces[0] == o
+        elif t == 'Part::Mirroring':
+            uses = c.Source == o
+        else:
+            uses = _role(c) in ('linear', 'polar') and c.Base == o
+        if uses:
+            out.append(c)
+    return out
+
+
+def _body_of(o):
+    # a feature goes on the finished solid: naming an object that was already built upon means the result
+    seen = set()
+    while o.Name not in seen:
+        seen.add(o.Name)
+        nxt = _used_by(o)
+        if not nxt:
+            break
+        o = nxt[0]
+    return o
+
+
+def _solid(name):
+    o = _body_of(_obj(name))
+    if not hasattr(o, 'Shape') or o.Shape.isNull() or not o.Shape.Solids:
+        raise ValueError('%s is not a solid' % o.Label)
+    return o
+
+
+def _feature_using(tool):
+    """The boolean a cutter (or a pattern of it) belongs to."""
+    for c in tool.InList:
+        if c.TypeId == 'Part::Cut' and c.Tool == tool or _role(c) == 'feature' and _tool_of(c) == tool:
+            return c
+        if _role(c) in ('linear', 'polar', 'mirror', 'mirrorcopy') and _source_of(c) == tool:
+            f = _feature_using(c)
+            if f:
+                return f
+    return None
+
+
+def _combine(base, tool, raised, label):
+    d = _doc()
+    if raised:
+        o = d.addObject('Part::MultiFuse', 'Raised')
+        o.Shapes = [base, tool]
+    else:
+        o = d.addObject('Part::Cut', 'Feature')
+        o.Base, o.Tool = base, tool
+    F.set_role(o, 'feature')
+    o.Label = label
+    _copy_color(base, o)
+    _hide(base, tool)
+    return o
+
+
+def _hole_label(size, kind):
+    return '%s %s' % (size, F.HOLE_NAMES[kind])
+
+
+def _text_label(text):
+    return 'Text "%s"' % (text if len(text) < 20 else text[:18] + '…')
+
+
+def _array_label(a):
+    # nothing may end in a number: FreeCAD renumbers that on a clash ("Row 3" would become "Row 001")
+    if _role(a) == 'polar':
+        return '%d in a circle' % a.NumberPolar
+    return '%d×%d grid' % (a.NumberX, a.NumberY) if a.NumberY > 1 else '%d in a row' % a.NumberX
+
+
+def _check_shell(o, base):
+    sh = o.Shape
+    if 'Invalid' in o.State or sh.isNull() or len(sh.Solids) != 1 or not sh.isValid() or not 0 < sh.Volume < base.Shape.Volume * 0.999:
+        return False
+    a, b = sh.BoundBox, base.Shape.BoundBox
+    return abs(a.XLength - b.XLength) < 0.1 and abs(a.YLength - b.YLength) < 0.1 and abs(a.ZLength - b.ZLength) < 0.1
+
+
+def _rebuild_shell(o, base):
+    d = _doc()
+    for join in (2, 0):  # sharp corners first, rounded ones if OpenCascade can't
+        o.Join = join
+        d.recompute()
+        if _check_shell(o, base):
+            return
+    raise ValueError('could not hollow %s with that wall. Try a thinner wall, or shell before adding fillets and small details.' % base.Label)
+
+
+def _shell(base, faces, wall):
+    d = _doc()
+    names = []
+    for spec in faces or ['top']:
+        n = F.find_face(base, spec)
+        if n not in names:
+            names.append(n)
+    if wall <= 0:
+        raise ValueError('the wall thickness must be more than zero')
+    o = d.addObject('Part::Thickness', 'Shell')
+    F.set_role(o, 'shell')
+    o.Faces = (base, names)
+    o.Value = -wall
+    o.Mode = 0
+    _rebuild_shell(o, base)
+    _copy_color(base, o)
+    _hide(base)
+    return o
+
+
+@mutating
+def m_shell(p):
+    faces = p.get('faces')
+    return {'created': [_shell(_solid(p['obj']), [faces] if isinstance(faces, str) else faces, float(p.get('thickness', 2))).Name]}
+
+
+@mutating
+def m_case(p):
+    d = _doc()
+    size = [float(v) for v in p.get('size') or (80, 60, 30)]
+    box = d.addObject('Part::Box', 'Case')
+    box.Length, box.Width, box.Height = size
+    _place(box, p)
+    d.recompute()
+    o = _shell(box, ['top'], float(p.get('thickness', 2)))
+    o.Label = 'Case'
+    return {'created': [o.Name, box.Name]}
+
+
+@mutating
+def m_hole(p):
+    d = _doc()
+    base = _solid(p['obj'])
+    size = F.size_name(p.get('size', 'M3'))
+    kind = str(p.get('type', 'clearance')).lower()
+    if kind not in F.HOLE_TYPES:
+        raise ValueError('hole type must be one of %s' % ', '.join(F.HOLE_TYPES))
+    face = F.find_face(base, p.get('face'))
+    through = bool(p.get('through', p.get('depth') is None))
+    depth = float(p.get('depth') or 10)
+    x, y = float(p.get('x') or 0), float(p.get('y') or 0)
+    F.build_hole(base, face, size, kind, through, depth, x, y, simple=True)  # fails early with a plain message
+    tool = d.addObject('Part::FeaturePython', 'HoleTool')
+    F.HoleTool(tool, base, face, size, kind, through, depth, x, y)
+    tool.Label = _hole_label(size, kind)
+    o = _combine(base, tool, False, size + ' hole')
+    _built(tool, o)
+    if base.Shape.Volume - o.Shape.Volume < 1e-3:
+        raise ValueError('there is no material to drill there')
+    return {'created': [o.Name, tool.Name]}
+
+
+@mutating
+def m_bolt(p):
+    d = _doc()
+    size = F.size_name(p.get('size', 'M3'))
+    head = str(p.get('head', 'hex')).lower()
+    if head not in F.HEADS:
+        raise ValueError('bolt head must be hex or socket')
+    length = float(p.get('length', 10))
+    pos = p.get('pos')
+    if not pos:
+        # beside the model, on the plate
+        boxes = [o.Shape.BoundBox for o in _tops()]
+        pos = [max(b.XMax for b in boxes) + 12, sum(b.Center.y for b in boxes) / len(boxes), 0] if boxes else [110, 110, 0]
+    o = d.addObject('Part::FeaturePython', 'Bolt')
+    F.Bolt(o, size, length, head)
+    o.Label = '%s bolt' % size
+    _place(o, {'pos': pos})
+    _built(o)
+    return {'created': [o.Name]}
+
+
+def _repeat_target(p):
+    """(solid or feature, what gets repeated, is it a feature cutter)"""
+    o = _obj(p['obj'])
+    if _role(o) in _HELPERS:
+        o = _feature_using(o) or o
+    # a hole that other features were built on is still repeated itself; they follow it
+    cutter = _role(o) == 'feature' or o.TypeId == 'Part::Cut'
+    if not cutter:
+        o = _body_of(o)
+        cutter = _role(o) == 'feature' or o.TypeId == 'Part::Cut'
+    if p.get('what') == 'body' or not cutter:
+        if p.get('what') == 'feature':
+            raise ValueError('%s has no single feature to repeat; repeat the whole body instead' % o.Label)
+        o = _body_of(o)
+        if not hasattr(o, 'Shape') or not o.Shape.Solids:
+            raise ValueError('%s is not a solid' % o.Label)
+        return o, o, False
+    return o, _tool_of(o), True
+
+
+def _set_tool(feat, tool):
+    F.set_role(feat, 'feature')
+    if feat.TypeId == 'Part::Cut':
+        feat.Tool = tool
+    else:
+        feat.Shapes = [feat.Shapes[0], tool]
+
+
+def _tool_frame(o):
+    """Face centre and normal under a hole or text cutter, or a pattern of one."""
+    while _role(o) in ('linear', 'polar', 'mirror'):
+        o = _source_of(o)
+    if _role(o) not in ('hole', 'text'):
+        return None
+    base, subs = o.Support
+    fr = F.frame(F.face_of(base, subs[0]))
+    return fr[0], fr[3]
+
+
+def _finish_repeat(target, src, new, cutter):
+    """Put the pattern or mirror in place; say so if copies ended up doing nothing."""
+    if not cutter:
+        _copy_color(target, new)
+        _hide(src)
+        _built(new)
+        return {'created': [new.Name]}
+    _set_tool(target, new)
+    _hide(src, new)
+    _built(new, target)
+    res = {'created': [target.Name, new.Name]}
+    base = _base_of(target).Shape
+    if target.TypeId == 'Part::Cut':
+        each = base.common(src.Shape).Volume
+        if each > 1e-6:
+            copies = new.Shape.Volume / max(src.Shape.Volume, 1e-9)
+            if base.Volume - target.Shape.Volume < each * copies * 0.97:
+                res['warn'] = 'Some copies miss the part or overlap each other. Check the spacing.'
+    elif len(target.Shape.Solids) > len(base.Solids):
+        raise ValueError('some copies would float off the part; use a smaller spacing or count')
+    return res
+
+
+@mutating
+def m_pattern(p):
+    from draftmake.make_array import make_array  # Draft takes a few seconds to load
+    kind = str(p.get('type', 'linear')).lower()
+    if kind not in ('linear', 'polar'):
+        raise ValueError('pattern type must be linear or polar')
+    target, src, cutter = _repeat_target(p)
+    box = src.Shape.BoundBox
+    V = FreeCAD.Vector
+    count = int(p.get('count', 3 if kind == 'linear' else 6))
+    if kind == 'linear':
+        count2 = int(p.get('count2', 1))
+        if count < 1 or count2 < 1 or not 2 <= count * count2 <= 200:
+            raise ValueError('a pattern needs 2 to 200 copies in all')
+        k = str(p.get('dir', 'x')).lower()
+        k2 = str(p.get('dir2', 'y' if k != 'y' else 'x')).lower()
+        if k not in _AXES or k2 not in _AXES:
+            raise ValueError('pattern direction must be x, y or z')
+        extent = {'x': box.XLength, 'y': box.YLength, 'z': box.ZLength}
+        step = float(p.get('spacing') or extent[k] + 5)
+        step2 = float(p.get('spacing2') or extent[k2] + 5)
+        a = make_array(src, _AXES[k] * step, _AXES[k2] * step2, V(0, 0, 0), count, count2, 1, use_link=False)
+    else:
+        if not 2 <= count <= 200:
+            raise ValueError('a circle needs 2 to 200 copies')
+        fr = _tool_frame(src) if cutter else None
+        c = p.get('center')
+        axis = p.get('axis')
+        axis = _AXES[str(axis).lower()] if axis else (fr[1] if fr else V(0, 0, 1))
+        center = V(*[float(v) for v in c]) if c else (fr[0] if fr else _base_of(target).Shape.BoundBox.Center if cutter else box.Center)
+        r = box.Center - center
+        if (r - axis * r.dot(axis)).Length < 0.01:
+            raise ValueError('it sits on the centre of the circle, so every copy would land on itself. Move it off the middle (X / Y) or choose another centre.')
+        a = make_array(src, center, float(p.get('angle', 360)), count, use_link=False)
+        a.Axis = axis
+    F.set_role(a, kind)
+    a.Fuse = True
+    a.Label = _array_label(a)
+    return _finish_repeat(target, src, a, cutter)
+
+
+@mutating
+def m_mirror(p):
+    d = _doc()
+    target, src, cutter = _repeat_target(p)
+    plane = str(p.get('plane', 'yz')).lower()
+    k = {'yz': 'x', 'xz': 'y', 'xy': 'z'}.get(plane, plane)
+    if k not in _AXES:
+        raise ValueError('mirror plane must be YZ (left/right), XZ (front/back) or XY (up/down)')
+    n = _AXES[k]
+    keep = bool(p.get('keep', True))
+    ref = (_base_of(target) if cutter else src).Shape.BoundBox
+    lo, hi = {'x': (ref.XMin, ref.XMax), 'y': (ref.YMin, ref.YMax), 'z': (ref.ZMin, ref.ZMax)}[k]
+    at = p.get('at')
+    if at is None or at == '':
+        at = 'max' if keep and not cutter else 'center'
+    at = {'center': (lo + hi) / 2, 'middle': (lo + hi) / 2, 'min': lo, 'max': hi}.get(at, at)
+    at = float(at)
+    if keep and cutter and abs(src.Shape.BoundBox.Center.dot(n) - at) < 0.01:
+        raise ValueError('it sits on the mirror plane, so the copy would land on itself. Move it off the middle or pick another plane.')
+    m = d.addObject('Part::Mirroring', 'MirrorCopy')
+    m.Source = src
+    m.Normal = n
+    m.Base = n * at
+    new = m
+    if keep:
+        F.set_role(m, 'mirrorcopy')
+        m.Label = 'Mirrored copy'
+        new = d.addObject('Part::MultiFuse', 'Mirror')
+        new.Shapes = [src, m]
+        _hide(m)
+    F.set_role(new, 'mirror')
+    new.Label = 'Mirror'
+    return _finish_repeat(target, src, new, cutter)
+
+
+@mutating
+def m_text(p):
+    d = _doc()
+    base = _solid(p['obj'])
+    face = F.find_face(base, p.get('face'))
+    text = str(p.get('text') or '')
+    size = float(p.get('size', 8))
+    raised = bool(p.get('raised', False))
+    depth = float(p.get('depth') or (0.8 if raised else 0.6))
+    x, y, angle = float(p.get('x') or 0), float(p.get('y') or 0), float(p.get('angle') or 0)
+    font = F.font_path(p.get('font'))
+    F.build_text(base, face, text, size, depth, raised, x, y, angle, font)
+    tool = d.addObject('Part::FeaturePython', 'TextTool')
+    F.TextTool(tool, base, face, text, size, depth, raised, x, y, angle, font)
+    tool.Label = _text_label(text)
+    o = _combine(base, tool, raised, ('Raised ' if raised else 'Engraved ') + 'text')
+    _built(tool, o)
+    if raised and len(o.Shape.Solids) > len(base.Shape.Solids):
+        raise ValueError('part of the text would float above a hole or gap; move it')
+    if abs(o.Shape.Volume - base.Shape.Volume) < 1e-3:
+        raise ValueError('there is no material under the text')
+    return {'created': [o.Name, tool.Name]}
+
+
+def _outline(s, closed=True):
+    if not _is_sketch(s):
+        raise ValueError('%s is not a sketch' % s.Label)
+    wires = s.Shape.Wires
+    if closed and (len(wires) != 1 or not wires[0].isClosed()):
+        raise ValueError('%s must be one closed outline' % s.Label)
+    return wires
+
+
+def _check_solid(o, msg):
+    _doc().recompute()
+    if 'Invalid' in o.State or o.Shape.isNull() or not o.Shape.Solids or not o.Shape.isValid() or o.Shape.Volume < 1e-3:
+        raise ValueError(msg)
+
+
+@mutating
+def m_loft(p):
+    d = _doc()
+    sketches = [_obj(n) for n in p.get('sketches') or []]
+    if len(sketches) < 2 or len({s.Name for s in sketches}) < len(sketches):
+        raise ValueError('a loft needs two or more different sketches')
+    for s in sketches:
+        _outline(s)
+    o = d.addObject('Part::Loft', 'Loft')
+    F.set_role(o, 'loft')
+    o.Sections = sketches
+    o.Solid = True
+    o.Ruled = bool(p.get('ruled', False))
+    _check_solid(o, 'could not loft these sketches. Draw them at different heights (set an offset when starting a sketch), bottom to top.')
+    _hide(*sketches)
+    return {'created': [o.Name]}
+
+
+def _at_path_start(profile, path, edges):
+    """Hold the profile square to the start of the path, unless it is there already."""
+    d = _doc()
+    ends = {}
+    for i, e in enumerate(path.Shape.Edges):
+        for t, v in ((0.0, e.Vertexes[0]), (1.0, e.Vertexes[-1])):
+            key = tuple(round(c, 4) for c in v.Point)
+            ends.setdefault(key, []).append((i, t, v.Point))
+    free = [v[0] for v in ends.values() if len(v) == 1] or [ends[min(ends)][0]]
+    centre = profile.Shape.BoundBox.Center
+    i, t, start = min(free, key=lambda f: (f[2] - centre).Length)
+    e = path.Shape.Edges[i]
+    tangent = e.tangentAt(e.FirstParameter if t == 0 else e.LastParameter)
+    nrm = profile.Placement.Rotation.multVec(FreeCAD.Vector(0, 0, 1))
+    if (centre - start).Length < 0.01 and abs(nrm.dot(tangent)) > 0.99:
+        return
+    local = profile.Placement.inverse().multVec(centre)
+    profile.AttachmentSupport = [(path, ('Edge%d' % (i + 1),))]
+    profile.MapMode = 'NormalToEdge'
+    profile.MapPathParameter = t
+    profile.AttachmentOffset = FreeCAD.Placement(local * -1, FreeCAD.Rotation())
+    d.recompute()
+
+
+@mutating
+def m_sweep(p):
+    d = _doc()
+    profile, path = _obj(p['profile']), _obj(p['path'])
+    if profile.Name == path.Name:
+        raise ValueError('pick two different sketches: the cross-section and the path')
+    _outline(profile)
+    _outline(path, closed=False)
+    chains = Part.sortEdges(path.Shape.Edges)
+    if len(chains) != 1:
+        raise ValueError('the path sketch must be one connected line')
+    edges = []
+    for c in chains[0]:
+        edges.append(next('Edge%d' % (i + 1) for i, e in enumerate(path.Shape.Edges) if e.isSame(c) or (e.CenterOfMass - c.CenterOfMass).Length < 1e-6))
+    if p.get('move', True) and not _attach_info(profile):
+        _at_path_start(profile, path, edges)
+    o = d.addObject('Part::Sweep', 'Sweep')
+    F.set_role(o, 'sweep')
+    o.Sections = [profile]
+    o.Spine = (path, edges)
+    o.Solid = True
+    o.Frenet = False
+    o.Transition = 'Right corner'
+    _check_solid(o, 'could not sweep this shape along that path. Make the cross-section smaller than the tightest bend.')
+    _hide(profile, path)
+    return {'created': [o.Name]}
+
+
+def m_fonts(_):
+    default = os.path.splitext(os.path.basename(F.default_font()))[0]
+    return {'fonts': F.font_names(), 'default': default}
+
+
+def _mesh_of(shape, tol=0.1):
+    v, f = shape.tessellate(tol)
+    return {'vertices': [c for pt in v for c in (round(pt.x, 4), round(pt.y, 4), round(pt.z, 4))], 'triangles': [i for t in f for i in t]}
+
+
+def m_face_at(p):
+    """The face under a point on a body: what the user tapped. `face` asks about a known face instead."""
+    o = _obj(p['obj'])
+    pt = FreeCAD.Vector(*[float(c) for c in p['point']]) if p.get('point') else None
+    name = p.get('face') and F.find_face(o, p['face'])
+    if not name:
+        nrm = FreeCAD.Vector(*p['normal']) if p.get('normal') else None
+        best = None
+        vertex = Part.Vertex(pt)
+        for i, f in enumerate(o.Shape.Faces):
+            bb = f.BoundBox
+            bb.enlarge(1)
+            if not bb.isInside(pt):
+                continue
+            dist = f.distToShape(vertex)[0]
+            if nrm is not None and dist < 1:
+                u, v = f.Surface.parameter(pt)
+                dist += max(0, 1 - f.normalAt(u, v).dot(nrm))
+            if best is None or dist < best[0]:
+                best = (dist, 'Face%d' % (i + 1))
+        if not best:
+            raise ValueError('no face there')
+        name = best[1]
+    f = o.Shape.getElement(name)
+    out = {'obj': o.Name, 'label': o.Label, 'face': name, 'planar': f.Surface.TypeId == 'Part::GeomPlane', **_mesh_of(f)}
+    if out['planar']:
+        c, x, y, n = F.frame(f)
+        w, h = F.face_size(f)
+        out.update(c=list(c), x=list(x), y=list(y), n=list(n), w=w, h=h)
+        if pt is not None:
+            out.update(u=(pt - c).dot(x), v=(pt - c).dot(y))
+    return out
+
+
+def m_preview(p):
+    """The hole or text a dialog is about to make, without touching the document."""
+    o = _obj(p['obj'])
+    face = F.find_face(o, p.get('face'))
+    x, y = float(p.get('x') or 0), float(p.get('y') or 0)
+    if p.get('kind') == 'text':
+        raised = bool(p.get('raised'))
+        sh = F.build_text(o, face, str(p.get('text') or ''), float(p.get('size', 8)), float(p.get('depth') or 0.6), raised, x, y, float(p.get('angle') or 0), p.get('font'))
+    else:
+        sh = F.build_hole(o, face, F.size_name(p.get('size', 'M3')), p.get('type', 'clearance'), bool(p.get('through', True)), float(p.get('depth') or 10), x, y, simple=True)
+    return _mesh_of(sh)
+
+
+# --- editing and removing features ---
+def _pp(type_, value, label=None, choices=None, names=None):
+    d = {'type': type_, 'value': value}
+    if label:
+        d['label'] = label
+    if choices:
+        d['choices'] = choices
+    if names:
+        d['names'] = names
+    return d
+
+
+def _axis_key(v):
+    return max('xyz', key=lambda k: abs(getattr(v, k)))
+
+
+def _feature_props(o):
+    role = _role(o)
+    L, D, B, I, A = 'App::PropertyLength', 'App::PropertyDistance', 'App::PropertyBool', 'App::PropertyInteger', 'App::PropertyAngle'
+    out = {}
+    if role == 'feature':
+        tool = _tool_of(o)
+        return {'Tool.' + k: v for k, v in _feature_props(tool).items()} if _role(tool) else {}
+    if role == 'hole':
+        out = {'Size': _pp('enum', o.Size, choices=list(F.SIZES)),
+               'Type': _pp('enum', o.Type, 'Kind', F.HOLE_TYPES, ['Clearance', 'Tapping', 'Counterbore', 'Countersink', 'Printed thread']),
+               'Through': _pp(B, o.Through, 'Through all'), 'Depth': _pp(L, o.Depth.Value),
+               'X': _pp(D, o.X.Value, 'X from middle'), 'Y': _pp(D, o.Y.Value, 'Y from middle')}
+    elif role == 'text':
+        current = os.path.splitext(os.path.basename(o.Font))[0]
+        fonts = F.font_names()
+        fonts = fonts if current in fonts else [current] + fonts
+        out = {'Text': _pp('string', o.Text), 'Size': _pp(L, o.Size.Value, 'Letter height'), 'Depth': _pp(L, o.Depth.Value),
+               'Raised': _pp(B, o.Raised, 'Raised (off: engraved)'), 'X': _pp(D, o.X.Value, 'X from middle'), 'Y': _pp(D, o.Y.Value, 'Y from middle'),
+               'Angle': _pp(A, o.Angle.Value), 'Font': _pp('enum', os.path.splitext(os.path.basename(o.Font))[0], choices=fonts)}
+    elif role == 'bolt':
+        out = {'Size': _pp('enum', o.Size, choices=list(F.SIZES)), 'Head': _pp('enum', o.Head, choices=F.HEADS, names=['Hex', 'Socket (Allen)']),
+               'Length': _pp(L, o.Length.Value)}
+        for k in 'xyz':
+            out['Placement.' + k] = {'type': 'placement', 'value': round(getattr(o.Placement.Base, k), 6)}
+    elif role == 'linear':
+        for suffix, vec, num in (('', o.IntervalX, o.NumberX), ('2', o.IntervalY, o.NumberY)):
+            out['Count' + suffix] = _pp(I, num, 'Count' + (' (2nd way)' if suffix else ''))
+            if suffix and num < 2:
+                continue
+            k = _axis_key(vec)
+            out['Spacing' + suffix] = _pp(D, getattr(vec, k), 'Spacing' + (' 2' if suffix else ''))
+            out['Direction' + suffix] = _pp('enum', k, 'Direction' + (' 2' if suffix else ''), ['x', 'y', 'z'], ['X', 'Y', 'Z'])
+    elif role == 'polar':
+        out = {'Count': _pp(I, o.NumberPolar), 'Angle': _pp(A, o.Angle.Value, 'Over angle')}
+        for k in 'xyz':
+            if abs(getattr(o.Axis, k)) < 0.99:
+                out['Centre' + k.upper()] = _pp(D, round(getattr(o.Center, k), 6), 'Centre ' + k.upper())
+    elif role in ('mirror', 'mirrorcopy'):
+        m = o if o.TypeId == 'Part::Mirroring' else o.Shapes[1]
+        k = _axis_key(m.Normal)
+        out = {'Plane': _pp('enum', k, 'Mirror', ['x', 'y', 'z'], [_PLANE_NAMES[c] for c in 'xyz']),
+               'At': _pp(D, round(getattr(m.Base, k), 6), 'Mirror at ' + k.upper())}
+    elif role == 'shell':
+        out = {'Wall': _pp(L, -_val(o.Value), 'Wall thickness'), 'Faces': {'type': 'faces', 'value': list(o.Faces[1]), 'obj': o.Faces[0].Name}}
+    elif role == 'loft':
+        out = {'Ruled': _pp(B, o.Ruled, 'Straight sides')}
+    elif role == 'sweep':
+        out = {'Frenet': _pp(B, o.Frenet, 'Twist with the path')}
+    for v in out.values():
+        v.setdefault('group', o.Label)
+    if role in ('linear', 'polar', 'mirror'):
+        src = _source_of(o)
+        if _role(src):
+            out.update(('Src.' + k, v) for k, v in _feature_props(src).items())
+    return out
+
+
+def _relabel(o, old, new):
+    # FreeCAD appends 001, 002... to repeated labels
+    if o is not None and (o.Label == old or o.Label[:-3] == old and o.Label[-3:].isdigit()):
+        o.Label = new
+
+
+def _set_feature(o, prop, value):
+    d = _doc()
+    role = _role(o)
+    if role == 'feature':
+        raise ValueError('%s has no %s' % (o.Label, prop))
+    if role == 'hole' and prop in ('Size', 'Type', 'Through', 'Depth', 'X', 'Y'):
+        old = _hole_label(o.Size, o.Type), o.Size + ' hole'
+        if prop == 'Size':
+            o.Size = F.size_name(value)
+        elif prop == 'Type':
+            o.Type = str(value).lower()
+        elif prop == 'Through':
+            o.Through = bool(value)
+        else:
+            setattr(o, prop, float(value))
+            if prop == 'Depth':
+                o.Through = False
+        _relabel(o, old[0], _hole_label(o.Size, o.Type))
+        _relabel(_feature_using(o), old[1], o.Size + ' hole')
+    elif role == 'text' and prop == 'Raised':
+        feat = _feature_using(o)
+        if bool(value) == o.Raised:
+            return
+        if not feat or _tool_of(feat) != o and _role(_tool_of(feat)) not in _HELPERS:
+            raise ValueError('cannot switch this text')
+        o.Raised = bool(value)
+        base, tool = _base_of(feat), _tool_of(feat)
+        label = feat.Label
+        new = _combine(base, tool, bool(value), label)
+        _copy_color(feat, new)
+        _relabel(new, ('Engraved' if value else 'Raised') + ' text', ('Raised' if value else 'Engraved') + ' text')
+        new.Visibility = feat.Visibility
+        d.recompute()
+        _relink(feat, new)
+        d.removeObject(feat.Name)
+        return new
+    elif role == 'text' and prop in ('Text', 'Size', 'Depth', 'X', 'Y', 'Angle', 'Font'):
+        old = _text_label(o.Text)
+        if prop == 'Text':
+            o.Text = str(value)
+        elif prop == 'Font':
+            o.Font = F.font_path(str(value))
+        else:
+            setattr(o, prop, float(value))
+        _relabel(o, old, _text_label(o.Text))
+    elif role == 'bolt' and prop in ('Size', 'Head', 'Length'):
+        old = '%s bolt' % o.Size
+        setattr(o, prop, F.size_name(value) if prop == 'Size' else str(value).lower() if prop == 'Head' else float(value))
+        _relabel(o, old, '%s bolt' % o.Size)
+    elif role == 'linear' and prop.rstrip('2') in ('Count', 'Spacing', 'Direction'):
+        old = _array_label(o)
+        name, second = prop.rstrip('2'), prop.endswith('2')
+        ivl = 'IntervalY' if second else 'IntervalX'
+        vec = getattr(o, ivl)
+        k = _axis_key(vec)
+        if name == 'Count':
+            n = int(value)
+            total = n * (o.NumberX if second else o.NumberY)
+            if n < 1 or not 2 <= total <= 200:
+                raise ValueError('a pattern needs 2 to 200 copies in all')
+            if second and vec.Length < 1e-6:
+                box = o.Base.Shape.BoundBox
+                o.IntervalY = _AXES['y'] * (box.YLength + 5)
+            setattr(o, 'NumberY' if second else 'NumberX', n)
+        elif name == 'Spacing':
+            if not float(value):
+                raise ValueError('the spacing cannot be zero')
+            setattr(o, ivl, _AXES[k] * float(value))
+        else:
+            setattr(o, ivl, _AXES[str(value)] * getattr(vec, k))
+        _relabel(o, old, _array_label(o))
+    elif role == 'polar' and prop in ('Count', 'Angle', 'CentreX', 'CentreY', 'CentreZ'):
+        old = _array_label(o)
+        if prop == 'Count':
+            if not 2 <= int(value) <= 200:
+                raise ValueError('a circle needs 2 to 200 copies')
+            o.NumberPolar = int(value)
+        elif prop == 'Angle':
+            o.Angle = float(value)
+        else:
+            c = FreeCAD.Vector(o.Center)
+            setattr(c, prop[-1].lower(), float(value))
+            o.Center = c
+        _relabel(o, old, _array_label(o))
+    elif role in ('mirror', 'mirrorcopy') and prop in ('At', 'Plane'):
+        m = o if o.TypeId == 'Part::Mirroring' else o.Shapes[1]
+        if prop == 'At':
+            m.Base = _AXES[_axis_key(m.Normal)] * float(value)
+        else:
+            k = str(value)
+            box = (_feature_using(o) or o).Shape.BoundBox
+            m.Normal = _AXES[k]
+            m.Base = _AXES[k] * getattr(box.Center, k)
+    elif role == 'shell' and prop in ('Wall', 'Faces'):
+        base = o.Faces[0]
+        if prop == 'Wall':
+            if float(value) <= 0:
+                raise ValueError('the wall thickness must be more than zero')
+            o.Value = -float(value)
+        else:
+            names = [F.find_face(base, f) for f in value]
+            if not names:
+                raise ValueError('pick at least one face to open')
+            o.Faces = (base, names)
+        _rebuild_shell(o, base)
+    elif role in ('loft', 'sweep') and prop in ('Ruled', 'Frenet'):
+        setattr(o, prop, bool(value))
+    else:
+        raise ValueError('%s has no %s' % (o.Label, prop))
+
+
+def _rematch(old, new, name):
+    """The face or edge of `new` that sits where `name` sits on `old`."""
+    el = old.Shape.getElement(name)
+    fail = ValueError('something else is built on a face that would disappear; delete that first')
+    if name.startswith('Face'):
+        best = None
+        planar = el.Surface.TypeId == 'Part::GeomPlane'
+        for i, f in enumerate(new.Shape.Faces):
+            if f.Surface.TypeId != el.Surface.TypeId:
+                continue
+            if planar:
+                n = F.normal(el)
+                if F.normal(f).dot(n) < 0.999 or abs((f.CenterOfMass - el.CenterOfMass).dot(n)) > 1e-4:
+                    continue
+            dist = f.distToShape(Part.Vertex(el.CenterOfMass))[0] + (f.CenterOfMass - el.CenterOfMass).Length * 1e-4
+            if best is None or dist < best[0]:
+                best = (dist, 'Face%d' % (i + 1))
+        if best and (planar or best[0] < 1):
+            return best[1]
+        raise fail
+    mid = el.valueAt((el.FirstParameter + el.LastParameter) / 2)
+    for i, e in enumerate(new.Shape.Edges):
+        if e.distToShape(Part.Vertex(mid))[0] < 1e-4:
+            return 'Edge%d' % (i + 1)
+    raise fail
+
+
+def _relink(old, new):
+    for c in {c.Name: c for c in old.InList if not _datum(c)}.values():
+        if c.TypeId in ('Part::Fillet', 'Part::Chamfer') and c.Base == old:
+            edges = [(int(_rematch(old, new, 'Edge%d' % e[0])[4:]), e[1], e[2]) for e in c.Edges]
+            c.Base = new
+            c.Edges = edges
+        for n in c.PropertiesList:
+            t = c.getTypeIdOfProperty(n)
+            if t not in ('App::PropertyLink', 'App::PropertyLinkList', 'App::PropertyLinkSub', 'App::PropertyLinkSubList'):
+                continue
+            v = getattr(c, n)
+            if t == 'App::PropertyLink' and v == old:
+                setattr(c, n, new)
+            elif t == 'App::PropertyLinkList' and old in v:
+                setattr(c, n, [new if x == old else x for x in v])
+            elif t == 'App::PropertyLinkSub' and v and v[0] == old:
+                setattr(c, n, (new, [_rematch(old, new, s) if s else s for s in v[1]]))
+            elif t == 'App::PropertyLinkSubList' and any(x == old for x, _ in v):
+                setattr(c, n, [(new, tuple(_rematch(old, new, s) if s else s for s in subs)) if x == old else (x, subs) for x, subs in v])
+        if old in c.OutList:
+            raise ValueError('%s is built on it; delete that first' % c.Label)
+
+
+def _remove_helpers(o):
+    """Delete an unused cutter or pattern, and what it was made from if that is one too."""
+    if o.InList:
+        return
+    if _role(o) not in _HELPERS:
+        o.Visibility = True
+        return
+    kids = [k.Name for k in o.OutList]
+    d = _doc()
+    d.removeObject(o.Name)
+    for n in kids:
+        k = d.getObject(n)
+        if k is not None and _role(k) in _HELPERS:
+            _remove_helpers(k)
+
+
+def _unstack(o, base):
+    d = _doc()
+    helpers = [x.Name for x in o.OutList if x != base]
+    _relink(o, base)
+    d.removeObject(o.Name)
+    for n in helpers:
+        h = d.getObject(n)
+        if h is not None:
+            _remove_helpers(h)
+    if not base.InList:
+        base.Visibility = True
+
+
+def _is_cutter(o):
+    while _role(o) in ('linear', 'polar', 'mirror', 'mirrorcopy'):
+        o = _source_of(o)
+    return _role(o) in ('hole', 'text')
+
+
+def _delete_feature(o):
+    role = _role(o)
+    if role in ('hole', 'text'):
+        f = _feature_using(o)
+        if not f:
+            return False
+        _unstack(f, _base_of(f))
+    elif role == 'mirrorcopy':
+        wraps = [c for c in o.InList if _role(c) == 'mirror']
+        return bool(wraps) and _delete_feature(wraps[0])
+    elif role == 'feature':
+        _unstack(o, _base_of(o))
+    elif role == 'shell':
+        _unstack(o, o.Faces[0])
+    elif role in ('linear', 'polar', 'mirror'):
+        src = _source_of(o)
+        _unstack(o, src)
+    else:
+        return False
+    return True
+
+
 @mutating
 def m_exec(p):
     # trusted: only the parent process (the app) can talk to this pipe
@@ -919,7 +1788,9 @@ def _tops():
 
 def _body(o, tol):
     shape = o.Shape
-    bb = shape.BoundBox
+    # the quick bounding box is far too big around spline surfaces (threads, lofts)
+    round_ = ('Part::GeomPlane', 'Part::GeomCylinder', 'Part::GeomCone', 'Part::GeomSphere', 'Part::GeomToroid')
+    bb = shape.BoundBox if all(f.Surface.TypeId in round_ for f in shape.Faces) else shape.optimalBoundingBox()
     sig = '%s|%s|%s' % (shape.hashCode(), tol, o.Placement)
     b = {'name': o.Name, 'label': o.Label, 'sig': sig, 'volume': shape.Volume if shape.Solids else 0,
          'bbox': [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax], 'sketch': o.TypeId == 'Sketcher::SketchObject'}
@@ -991,6 +1862,11 @@ def m_params(_):
     return {'params': out}
 
 
+# measure, mates, drawings and stress test live in their own file; it adds its m_* methods here
+if os.environ.get('J3D_FORGE'):
+    _path = os.path.join(os.environ['J3D_FORGE'], 'j3d_analysis.py')
+    exec(compile(open(_path, encoding='utf-8').read(), _path, 'exec'))
+
 METHODS = {k[2:]: v for k, v in globals().items() if k.startswith('m_')}
 
 
@@ -1002,10 +1878,17 @@ def _dispatch(name, p):
         return fn(p)
     global _rev
     d = _doc()
+    # a feature edit that stops another feature building is refused rather than left broken
+    strict = name in FEATURE_METHODS or name == 'set' and d.getObject(str(p.get('obj'))) is not None and bool(_role(d.getObject(p['obj'])))
+    broken = {o.Name for o in d.Objects if 'Invalid' in o.State} if strict else set()
     d.openTransaction(name)
     try:
         res = fn(p)
         d.recompute()
+        if strict:
+            for o in d.Objects:
+                if 'Invalid' in o.State and o.Name not in broken:
+                    raise ValueError(_why(o))
         # a feature that failed to build would hide its inputs and show nothing (a sketch itself may be
         # saved with conflicting constraints, to be sorted out later)
         if name in ('fillet', 'boolean', 'extrude', 'sketch'):

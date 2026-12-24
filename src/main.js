@@ -9,7 +9,9 @@ import * as fc from './fc.js';
 import * as project from './project.js';
 import * as checks from './checks.js';
 import * as quality from './quality.js';
+import * as paint from './paint.js';
 import * as device from './device.js';
+import * as printlog from './printlog.js';
 import * as library from './library.js';
 import { detectLocal, listModels } from './ai.js';
 import { webSearch } from './websearch.js';
@@ -17,6 +19,10 @@ import { autoName, bounds, download, flashforgeDetail, sendFlashforge, toGLB, to
 import { PRINTERS, fetchPrinter, printerOf } from './printers.js';
 import * as transform from './transform.js';
 import * as fleet from './fleet.js';
+import * as plates from './plates.js';
+import { dropOrphans } from './meshgen.js';
+import * as orient from './orient.js';
+import * as cuttool from './cuttool.js';
 import { download as fcDownload } from './fc/rpc.js';
 import { pickFile } from './pick.js';
 
@@ -178,7 +184,9 @@ function removeMesh(m) {
 
 function select(m) {
   selected = m;
-  if (m) { gizmo.attach(m); $('color').value = '#' + m.material.color.getHexString(); } else gizmo.detach();
+  if (m) $('color').value = '#' + m.material.color.getHexString();
+  // no handles over a slice preview
+  if (m && !$('vp-preview').classList.contains('active')) gizmo.attach(m); else gizmo.detach();
   renderList();
   updateInfo();
   ctx.onSelect?.();
@@ -213,34 +221,41 @@ function updateInfo() {
 }
 
 // ---- undo/redo ----
-const ser = () => JSON.stringify({ parts: meshes.map(m => ({
+const partOf = m => ({
   type: m.userData.type, profile: m.userData.profile, name: m.userData.name, cadId: m.userData.cadId, role: m.userData.role, orca: m.userData.orca,
   position: m.position.toArray(), rotation: [m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg),
   scale: m.scale.toArray(), color: '#' + m.material.color.getHexString(),
-})) });
-let history = [], hi = -1;
+});
+const ser = () => JSON.stringify(plates.state());
+// historyPlate: the plate each entry was made on, which undo and redo bring back on screen
+let history = [], historyPlate = [], hi = -1;
 function pushHistory() {
+  // temperature steps and colour changes go when their model does
+  dropOrphans(ctx);
   const now = ser();
   // a gizmo click without a drag changes nothing and must not throw away redo
   if (now !== history[hi]) {
     history = history.slice(0, hi + 1);
     history.push(now);
+    historyPlate.length = hi + 1;
+    historyPlate.push(plates.currentId());
     hi = history.length - 1;
   }
   prepare.markStale();
   renderList(); updateInfo();
 }
-function restore(json) {
+// `on` lists the ids of the plate to show, best first
+function restore(json, on = []) {
   [...meshes].forEach(removeMesh);
-  const d = JSON.parse(json);
-  for (const o of Array.isArray(d) ? d : d.parts) {
+  plates.load(JSON.parse(json), on, o => {
     const m = addPart({ ...o }, false);
     m.scale.set(...o.scale);
-  }
+    return m;
+  });
   select(null);
 }
-function undo() { if (hi > 0) { restore(history[--hi]); prepare.markStale(); } }
-function redo() { if (hi < history.length - 1) { restore(history[++hi]); prepare.markStale(); } }
+function undo() { if (hi > 0) { restore(history[--hi], [historyPlate[hi + 1], historyPlate[hi]]); prepare.markStale(); } }
+function redo() { if (hi < history.length - 1) { restore(history[++hi], [historyPlate[hi]]); prepare.markStale(); } }
 
 // ---- UI wiring ----
 document.querySelectorAll('.mode').forEach(b => b.onclick = () => {
@@ -438,8 +453,11 @@ $('send-gcode').onclick = () => {
   if (c.type !== 'flashforge') return toast('Set the printer type to Flashforge in Settings first');
   pickFile('.gcode,.gx', async f => {
     try {
-      await sendFlashforge(f, f.name, c, { print: confirm(`Start printing ${f.name} on "${c.name}" now?`) });
+      const gcode = await f.text(), start = confirm(`Start printing ${f.name} on "${c.name}" now?`);
+      if (!await printlog.roomOnSpools(c.printerId, printlog.slotGrams(gcode))) return;
+      await sendFlashforge(f, f.name, c, { print: start });
       toast('G-code sent to printer');
+      printlog.record({ printer: c, file: f.name, gcode, blob: f, start }, toast);
     } catch (e) { toast('Printer error: ' + e.message, 6000); }
   });
 };
@@ -515,9 +533,9 @@ $('search-test').onclick = async () => {
 const b64 = f32 => { let s = ''; const u = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength); for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
 const unb64 = t => { const s = atob(t), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); };
 $('save').onclick = () => {
-  const { parts } = JSON.parse(ser()), cad = {};
-  for (const p of parts) if (p.cadId && !cad[p.cadId]) cad[p.cadId] = b64(cadGeos.get(p.cadId).attributes.position.array);
-  download(JSON.stringify({ v: 4, parts, cad, project: project.snapshot() }), 'scene.j3d.json', 'application/json');
+  const d = JSON.parse(ser()), cad = {};
+  for (const p of d.plates ? d.plates.flatMap(x => x.parts) : d.parts) if (p.cadId && !cad[p.cadId]) cad[p.cadId] = b64(cadGeos.get(p.cadId).attributes.position.array);
+  download(JSON.stringify({ v: d.plates ? 5 : 4, ...d, cad, project: project.snapshot() }), 'scene.j3d.json', 'application/json');
 };
 $('load').onclick = () => {
   const inp = document.createElement('input');
@@ -525,7 +543,8 @@ $('load').onclick = () => {
   inp.onchange = async () => {
     try {
       const d = JSON.parse(await inp.files[0].text());
-      const parts = Array.isArray(d) ? d : d.parts;
+      const plated = Array.isArray(d.plates) && d.plates.length > 0;
+      const parts = plated ? d.plates.flatMap(p => p.parts) : Array.isArray(d) ? d : d.parts;
       // checked first: restoring empties the plate
       if (!Array.isArray(parts) || !parts.every(o => o && Array.isArray(o.scale))) throw new Error('not a scene');
       for (const [id, data] of Object.entries(d.cad || {})) {
@@ -534,7 +553,7 @@ $('load').onclick = () => {
         g.computeVertexNormals();
         cadGeos.set(id, g);
       }
-      restore(JSON.stringify({ parts })); pushHistory();
+      restore(JSON.stringify(plated ? { plates: d.plates } : { parts, events: d.events }), [plated ? d.plates[0].id : 1]); pushHistory();
       project.load(d.project);
     } catch (e) { toast('Invalid file'); }
   };
@@ -556,7 +575,9 @@ $('print').onclick = () => { if (!need()) return; prepare.setWorkspace('prepare'
 const ctx = {
   THREE, scene, camera, renderer, orbit, rebuildBed, gizmo, meshes, solids, cadGeos, restoreLook: orcaLook, cfg, toast, addPart, removeMesh, select, pushHistory, dropToBed,
   selected: () => selected, saveSettings, onWorkspace: device.onWorkspace, printerPicks: () => fleet.active() ?? {}, switchPrinter,
+  allSolids: () => plates.allSolids(),
 };
+plates.init(ctx, partOf, () => prepare.isSlicing());
 orca.init(ctx);
 ui.init(ctx);
 nav.init(ctx);
@@ -567,6 +588,9 @@ fc.init(ctx);
 project.init(ctx);
 checks.init(ctx);
 quality.init(ctx);
+paint.init(ctx);
+orient.init(ctx);
+cuttool.init(ctx);
 document.querySelectorAll('#tabs button').forEach(b => { b.onclick = () => { prepare.setWorkspace(b.dataset.ws); requestAnimationFrame(resize); }; });
 
 rebuildBed();

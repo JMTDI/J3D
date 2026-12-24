@@ -9,6 +9,16 @@ let ctx;
 const RANK = { pass: 0, info: 0, warn: 1, fail: 2 };
 const worst = list => list.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'pass');
 // Typical FDM yield strengths (MPa) along the layers; printed parts are weaker across layers, so they are derated.
+// The values live with the stress test (forge/freecad/j3d_analysis.py); its latest result is handed over here.
+let strength = null;
+export const setStrength = result => { strength = result; };
+
+function strengthRow() {
+  if (!strength) return [];
+  const { label, force, material, max, sf, sfZ } = strength, low = Math.min(sf ?? 100, sfZ ?? 100), f = v => (v == null || v > 100 ? 'over 100' : v.toFixed(1));
+  return [{ id: 'strength', label: 'Strength', obj: label, status: low >= 2 ? 'pass' : low >= 1 ? 'warn' : 'fail',
+    detail: `${label}: stress test in CAD, ${force.toFixed(1)} N, solid ${material}: peak ${max.toFixed(1)} MPa, safety factor ${f(sf)} along layers and ${f(sfZ)} across them (Z up). Less infill is weaker.` }];
+}
 
 const normals = tris => {
   const n = new Float32Array(tris.length / 3);
@@ -137,7 +147,7 @@ export async function runChecks(onProgress = () => {}) {
   if (!items.length) return null;
   const rows = [...bedChecks(items, bed)];
   for (let i = 0; i < items.length; i++) rows.push(...await perObject(items[i], p => onProgress((i + p) / items.length)));
-  return rows;
+  return [...rows, ...strengthRow()];
 }
 
 // Cheap synchronous subset used when sending the plate to the slicer.

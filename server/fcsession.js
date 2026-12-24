@@ -15,6 +15,13 @@ const APPIMAGE = () => [process.env.J3D_FREECAD, join(homedir(), 'AppImages/free
 const MUTATING = new Set(['add', 'boolean', 'fillet', 'sketch', 'extrude', 'set', 'label', 'visible', 'color', 'delete', 'exec', 'undo', 'redo', 'import', 'new']);
 const METHODS = new Set([...MUTATING, 'ping', 'state', 'tree', 'mesh', 'recompute', 'params', 'sketch_solve', 'sketch_load', 'faces']);
 const TIMEOUT = 120000;
+// analysis tools (forge/freecad/j3d_analysis.py); a mate moves parts
+for (const m of ['topo', 'measure', 'drawing', 'fem', 'mate']) METHODS.add(m);
+MUTATING.add('mate');
+const LIMIT = { mesh: 180000, state: 180000, fem: 720000, drawing: 300000 };
+// modelling features (shell, holes, patterns, text, loft/sweep) in j3d_service.py
+for (const m of ['shell', 'case', 'hole', 'bolt', 'pattern', 'mirror', 'text', 'loft', 'sweep']) { METHODS.add(m); MUTATING.add(m); }
+for (const m of ['face_at', 'preview', 'fonts']) METHODS.add(m);
 
 let proc = null, starting = null, queue = Promise.resolve(), seq = 0, pending = new Map(), buf = '', stderrTail = '', autosaveTimer = null;
 let status = { state: 'idle', freecad: null, error: null };
@@ -76,7 +83,7 @@ async function start() {
     status = { state: 'starting', freecad: null, error: null };
     const b = await binary();
     status.state = 'starting';
-    const env = { ...process.env, QT_QPA_PLATFORM: 'offscreen', ...b.env };
+    const env = { ...process.env, QT_QPA_PLATFORM: 'offscreen', ...b.env, J3D_FORGE: join(SERVICE, '..'), J3D_WORK: join(CACHE, 'work') };
     // without a UTF-8 locale, a non-ASCII label crashes FreeCAD
     if (!/utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || '')) env.LC_ALL = 'C.UTF-8';
     const child = spawn(b.cmd, [...b.args, '-c', `exec(open(${JSON.stringify(SERVICE)}).read())`], { env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -132,7 +139,7 @@ export function rpc(method, params = {}) {
       return { ...r, name };
     }
     if (method === 'export' || method === 'import') throw new Error(`use the ${method} endpoint`);
-    const r = await send(method, params, method === 'mesh' || method === 'state' ? 180000 : TIMEOUT);
+    const r = await send(method, params, LIMIT[method] || TIMEOUT);
     if (MUTATING.has(method)) scheduleAutosave();
     return r;
   });

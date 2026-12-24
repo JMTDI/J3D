@@ -11,6 +11,7 @@
     "profiles": "node scripts/profiles.mjs"
   },
   "dependencies": {
+    "manifold-3d": "^4.0.0",
     "multicast-dns": "^7.2.5",
     "three": "^0.188.0"
   },

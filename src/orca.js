@@ -2,6 +2,11 @@
 import * as THREE from 'three';
 import { autoName, download } from './print.js';
 import { pickFile } from './pick.js';
+import * as paint from './paint.js';
+import * as plates from './plates.js';
+import * as events from './events.js';
+import * as layerevents from './layerevents.js';
+import { plateOrigin } from './printers.js';
 
 const $ = id => document.getElementById(id);
 const ROLES = { part: 'Part', modifier: 'Modifier region', blocker: 'Support blocker', enforcer: 'Support enforcer' };
@@ -36,12 +41,12 @@ function triangles(m, center) {
 }
 
 // Groups modifier / blocker / enforcer volumes under the solid that contains their centre.
-export function buildPlate() {
-  const bed = ctx.cfg().center, solids = ctx.solids();
+export function buildPlate(meshes = ctx.meshes) {
+  const bed = ctx.cfg().center, solids = meshes.filter(m => !m.userData.role);
   const boxes = solids.map(m => new THREE.Box3().setFromObject(m));
-  const objects = solids.map(m => ({ name: m.userData.name, extruder: slotOf(m), settings: settingsOf(m), volumes: [{ role: 'part', tris: triangles(m, bed) }] }));
+  const objects = solids.map(m => ({ name: m.userData.name, extruder: slotOf(m), settings: paint.objectSettings(m, settingsOf(m)), volumes: [{ role: 'part', tris: triangles(m, bed), paint: paint.volumeData(m) }] }));
   let orphans = 0;
-  for (const h of ctx.meshes.filter(x => x.userData.role)) {
+  for (const h of meshes.filter(x => x.userData.role)) {
     const c = new THREE.Box3().setFromObject(h).getCenter(new THREE.Vector3());
     const i = boxes.findIndex(b => b.containsPoint(c));
     if (i < 0) { orphans++; continue; }
@@ -52,9 +57,10 @@ export function buildPlate() {
 
 // The verified single-STL path stays the default; plates are used only when Orca-specific data exists.
 export const needsPlate = () =>
-  ctx.meshes.some(m => m.userData.role || slotOf(m) !== 1 || Object.keys(settingsOf(m)).length);
+  ctx.meshes.some(m => m.userData.role || slotOf(m) !== 1 || Object.keys(settingsOf(m)).length || paint.needsPlate(m));
 
-export const usedSlots = () => [...new Set(ctx.solids().map(slotOf))].sort();
+// painted triangles print with their own filaments, so those need profiles too
+export const usedSlots = () => [...new Set(ctx.solids().flatMap(m => [slotOf(m), ...paint.slotsOf(m)]))].sort();
 
 function refresh() {
   const m = ctx.selected();
@@ -86,15 +92,33 @@ function addVolume(role) {
 }
 
 async function save3mf() {
-  if (!ctx.solids().length) return ctx.toast('Nothing to save');
-  const { plate, orphans } = buildPlate();
+  const all = plates.all().filter(p => p.meshes.some(m => !m.userData.role));
+  if (!(plates.count() > 1 ? all : ctx.solids()).length) return ctx.toast('Nothing to save');
   const [x, y, z] = ctx.cfg().bed, [cx, cy] = ctx.cfg().center;
+  let plate, orphans = 0;
+  if (plates.count() > 1) {
+    // Orca keeps every plate of a project side by side, so each object moves to its plate's place
+    plate = { objects: [], plates: [] };
+    all.forEach((p, i) => {
+      const built = buildPlate(p.meshes), [ox, oy] = plateOrigin(i, all.length, [x, y]);
+      orphans += built.orphans;
+      for (const o of built.plate.objects) {
+        for (const v of o.volumes) for (let k = 0; k < v.tris.length; k += 3) { v.tris[k] += ox; v.tris[k + 1] += oy; }
+        plate.objects.push({ ...o, plate: i });
+      }
+      plate.plates.push({ name: p.name, events: layerevents.adapt(p.events) });
+    });
+  } else {
+    ({ plate, orphans } = buildPlate());
+    plate.events = layerevents.forSlicer();
+  }
   const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => `${cx + i * x / 2}x${cy + j * y / 2}`);
   plate.bed = { printable_area: corners, printable_height: String(z) };
   const r = await fetch('/api/plate3mf', { method: 'POST', body: JSON.stringify(plate) });
   if (!r.ok) throw new Error('3MF export failed');
-  download(await r.blob(), `${autoName(ctx.solids(), 'plate')}.3mf`);
-  ctx.toast(orphans ? `Saved 3MF — ${orphans} region box(es) outside any object were skipped` : 'Saved 3MF (open it in OrcaSlicer)', 5000);
+  download(await r.blob(), `${autoName(plates.count() > 1 ? plates.allSolids() : ctx.solids(), 'plate')}.3mf`);
+  const saved = plate.plates ? `Saved 3MF with ${plate.plates.length} plate${plate.plates.length === 1 ? '' : 's'}` : 'Saved 3MF';
+  ctx.toast(orphans ? `${saved} — ${orphans} region box(es) outside any object were skipped` : `${saved} (open it in OrcaSlicer)`, 5000);
 }
 
 export async function import3mf(buf) {
@@ -103,24 +127,37 @@ export async function import3mf(buf) {
       const r = await fetch('/api/read3mf', { method: 'POST', body: buf });
       const plate = await r.json();
       if (plate.error) throw new Error(plate.error);
+      if (plate.plates.length > 1 && plates.isBusy()) throw new Error('wait for the slice to finish first');
       const [cx, cy] = ctx.cfg().center;
       let count = 0;
-      for (const o of plate.objects) for (const v of o.volumes) {
-        const g = new THREE.BufferGeometry(), p = new Float32Array(v.tris.length);
-        for (let i = 0; i < p.length; i += 3) { p[i] = v.tris[i] - cx; p[i + 1] = v.tris[i + 2]; p[i + 2] = -(v.tris[i + 1] - cy); }
-        g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-        g.computeBoundingBox();
-        const c = g.boundingBox.getCenter(new THREE.Vector3());
-        g.translate(-c.x, -c.y, -c.z);
-        g.computeVertexNormals();
-        const id = 'imp' + ++seq + '_' + Date.now();
-        ctx.cadGeos.set(id, g);
-        const role = v.role === 'part' ? undefined : v.role, slot = Math.min(4, v.extruder || o.extruder || 1);
-        const m = ctx.addPart({ type: 'mesh', cadId: id, name: v.name || o.name, role, position: c.toArray(), color: slots[slot - 1].color,
-          orca: { slot, settings: role ? v.settings : { ...o.settings, ...v.settings } } }, false);
-        ctx.restoreLook(m);
-        count++;
+      // the file's first plate goes on the plate on screen, its other plates become new ones
+      const home = plates.currentId();
+      for (const [n, from] of plate.plates.entries()) {
+        const here = plate.objects.filter(o => o.plate === n);
+        if (n && !here.length) continue;
+        if (n) plates.open(from.name);
+        // height changes belong to the file's layout, so they only come along onto an empty plate
+        const empty = !ctx.meshes.length && !events.get().length;
+        for (const o of here) for (const v of o.volumes) {
+          const g = new THREE.BufferGeometry(), p = new Float32Array(v.tris.length);
+          for (let i = 0; i < p.length; i += 3) { p[i] = v.tris[i] - cx; p[i + 1] = v.tris[i + 2]; p[i + 2] = -(v.tris[i + 1] - cy); }
+          g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+          g.computeBoundingBox();
+          const c = g.boundingBox.getCenter(new THREE.Vector3());
+          g.translate(-c.x, -c.y, -c.z);
+          g.computeVertexNormals();
+          const id = 'imp' + ++seq + '_' + Date.now();
+          ctx.cadGeos.set(id, g);
+          const role = v.role === 'part' ? undefined : v.role, slot = Math.min(4, v.extruder || o.extruder || 1);
+          // a solid's volume only has Orca's stock name, so the object's own name says more
+          const m = ctx.addPart({ type: 'mesh', cadId: id, name: (/^normal part \d+$/.test(v.name) ? o.name : v.name) || o.name, role, position: c.toArray(), color: slots[slot - 1].color,
+            orca: { slot, settings: role ? v.settings : { ...o.settings, ...v.settings }, paint: role ? undefined : paint.fromImport(v.paint, g) } }, false);
+          ctx.restoreLook(m);
+          count++;
+        }
+        if (empty && from.events.length) events.set(from.events);
       }
+      plates.show(home);
       ctx.pushHistory();
       const holes = plate.skipped ? `. Left out ${plate.skipped} negative part${plate.skipped === 1 ? '' : 's'} (J3D can’t cut holes with them)` : '';
       ctx.toast(`Imported ${count} volume${count === 1 ? '' : 's'} from 3MF${holes}`, holes ? 8000 : 4000);

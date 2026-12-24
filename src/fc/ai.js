@@ -7,8 +7,9 @@ import { PLAYBOOK } from '../cad.js';
 import * as brief from '../brief.js';
 import { ic } from './icons.js';
 
-const TOOLS = new Set(['add', 'set', 'boolean', 'fillet', 'sketch', 'extrude', 'delete', 'label', 'visible', 'color', 'exec']);
-const REF_KEYS = ['obj', 'sketch', 'cut_from'];
+const TOOLS = new Set(['add', 'set', 'boolean', 'fillet', 'sketch', 'extrude', 'delete', 'label', 'visible', 'color', 'exec',
+  'shell', 'case', 'hole', 'bolt', 'pattern', 'mirror', 'text', 'loft', 'sweep']);
+const REF_KEYS = ['obj', 'sketch', 'cut_from', 'profile', 'path'];
 const SHAPES = ['box', 'cylinder', 'sphere', 'cone', 'torus'];
 // "search the web for sizes" counts even with the box unticked
 const ASKS_FOR_SEARCH = /\b(search(ing)?\s+(the\s+)?(web|internet|online)|web\s*search|look\s+(it\s+|this\s+)?up|google\s+(it|the|for))\b/i;
@@ -41,8 +42,18 @@ Tools:
 - sketch {plane: "XY"|"XZ"|"YZ", offset?, entities: [{"t":"rect","x","y","w","h"}, {"t":"circle","cx","cy","r"}, {"t":"poly","pts":[[x,y],...]}], extrude?: {mode: "pad"|"pocket"|"revolve", length, reverse?, axis?, angle?, cut_from?}}  Sketch coordinates are (X,Y) on XY, (X,Z) on XZ, (Y,Z) on YZ. A circle or rectangle inside another one in the same sketch becomes a hole. Use mode "pocket" with cut_from to cut a profile into a solid.
 - extrude {sketch, mode, length, cut_from?}  Extrude a sketch that already exists.
 - delete {obj}   label {obj, label}   visible {obj, visible}   color {obj, color: [r,g,b] 0..1}
+- shell {obj, thickness?: 2, faces?: ["top"]}  Hollow a solid with that wall, leaving the named faces open. For a box, case, tray or cup use this (or case) instead of cutting an inner box.
+- case {size?: [x,y,z], thickness?: 2, pos?}  A new open-topped box in one step.
+- hole {obj, size: "M2"|"M2.5"|"M3"|"M4"|"M5"|"M6"|"M8", type?: "clearance"|"tapping"|"counterbore"|"countersink"|"thread", face?: "top", x?, y?, through?, depth?}  A screw hole with correct metric and FDM sizes. x and y are offsets in mm from the middle of the face (x to the right, y up or to the back, looking at the face). Through unless depth is given. Always use this for screw holes. type "thread" models a printable thread (best from M5 up).
+- bolt {size, length, head?: "hex"|"socket", pos?}  A printable bolt that fits a "thread" hole.
+- pattern {obj, type: "linear"|"polar", count, spacing?, dir?: "x"|"y"|"z", count2?, spacing2?, dir2?, angle?: 360, center?: [x,y,z], axis?: "x"|"y"|"z", what?: "feature"|"body"}  Repeat the latest hole, text or cut of obj ("feature", the default for those) or the whole solid ("body"). A polar pattern turns around the middle of the hole's face unless center is given, so place the first hole off the middle.
+- mirror {obj, plane: "YZ"|"XZ"|"XY", keep?: true, at?: "center"|"min"|"max"|number, what?: "feature"|"body"}  YZ mirrors left/right, XZ front/back, XY up/down. Features mirror about the middle of the part by default.
+- text {obj, text, face?: "top", size?: 8, raised?: false, depth?, x?, y?, angle?}  Engraved (or raised) text on a flat face; size is the letter height, x and y as for hole.
+- loft {sketches: [a, b, ...], ruled?}  A solid through closed one-outline sketches at different offsets, in order.
+- sweep {profile, path}  Run a closed outline sketch (cross-section) along an open path sketch; the cross-section is moved to the start of the path.
+face is "top" (+Z), "bottom", "front" (-Y), "back", "left" (-X) or "right". Each of these features makes a new solid: later steps use that step's "$N". To change one later use set with its listed param, e.g. "Tool.Size", "Tool.Count", "Tool.Text", "Wall".
 - exec {code}  Python run inside FreeCAD with doc, App, Part, Sketcher in scope. Use it only for what the tools above cannot do. Do not call recompute.
-References: wherever a tool takes an object (obj, objs, sketch, cut_from) give its "name" from the document listing, or "$N" for the first object that step N (1-based) created, "$N.2" for the second.
+References: wherever a tool takes an object (obj, objs, sketch, sketches, profile, path, cut_from) give its "name" from the document listing, or "$N" for the first object that step N (1-based) created, "$N.2" for the second.
 Rules:
 - Prefer editing what exists (set, boolean, fillet) over rebuilding. Keep the model parametric: real dimensions, a few well-named features.
 - At most 20 steps. A pad on the XZ plane grows toward -Y. A revolve without "axis" turns around the sketch's own vertical axis.
@@ -57,7 +68,7 @@ function docContext(sel) {
     const body = state.bodies.get(o.name), bb = body?.bbox;
     const params = Object.fromEntries(Object.entries(o.props).filter(([k]) => !/^(FullyConstrained|MakeInternals|_ExternalGeoVersion|Refine)$/.test(k)).map(([k, p]) => [k, typeof p.value === 'number' ? +p.value.toFixed(3) : p.value]));
     return { name: o.name, label: o.label, type: o.type.replace(/^Part::|Sketcher::/, ''), inputs: o.children, finalSolid: !!o.shape && !o.consumed && o.type !== 'Sketcher::SketchObject', params,
-      ...(bb ? { bbox: bb.map(v => +v.toFixed(2)) } : {}), ...(body?.volume ? { volume_mm3: Math.round(body.volume) } : {}) };
+      ...(o.role ? { feature: o.role } : {}), ...(bb ? { bbox: bb.map(v => +v.toFixed(2)) } : {}), ...(body?.volume ? { volume_mm3: Math.round(body.volume) } : {}) };
   });
   return JSON.stringify({ selected: sel, objects: objs }).slice(0, 12000);
 }
@@ -98,6 +109,7 @@ async function runPlan(plan, onStep, noExec, signal) {
       }
       for (const k of REF_KEYS) if (args[k] != null) args[k] = resolve(args[k], made);
       if (Array.isArray(args.objs)) args.objs = args.objs.map(r => resolve(r, made));
+      if (Array.isArray(args.sketches)) args.sketches = args.sketches.map(r => resolve(r, made));
       if (s.tool === 'extrude' || (s.tool === 'sketch' && args.extrude?.cut_from)) {
         const t = s.tool === 'sketch' ? args.extrude : args;
         if (t.cut_from) t.cut_from = resolve(t.cut_from, made);

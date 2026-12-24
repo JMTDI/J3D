@@ -1,6 +1,7 @@
 // Interface polish: status bar, shortcuts, empty state, remembered panel state.
 import { addMenu, initMenu, longPress } from './ctxmenu.js';
 import { printerOf } from './printers.js';
+import * as plates from './plates.js';
 
 const $ = id => document.getElementById(id);
 const PRINTERS = { download: 'Download only', octoprint: 'OctoPrint', moonraker: 'Moonraker', flashforge: 'Flashforge LAN' };
@@ -94,7 +95,8 @@ function contextMenu(ctx) {
   const objectItems = m => [
     ['Move', mode('translate'), 'W'], ['Rotate', mode('rotate'), 'E'], ['Scale', mode('scale'), 'R'], '-',
     ['Duplicate', click('duplicate'), 'Ctrl+D'], ['Drop to bed', click('drop'), 'G'], ['Focus on object', () => focus(m), 'F'], '-',
-    ...(m.userData.role ? [] : [['Add region here', click('ob-add-modifier')], ['Add support blocker', click('ob-add-blocker')], ['Add support enforcer', click('ob-add-enforcer')], '-']),
+    ...(m.userData.role ? [] : [['Auto-orient', click('orient')], ['Cut…', click('cut-open')], '-', ['Add region here', click('ob-add-modifier')], ['Add support blocker', click('ob-add-blocker')], ['Add support enforcer', click('ob-add-enforcer')], '-']),
+    ...plates.menuItems(m),
     ['Delete', click('delete'), 'Del', 'danger'],
   ];
   const plateItems = () => [
@@ -104,8 +106,9 @@ function contextMenu(ctx) {
   ];
 
   addMenu(e => {
-    if (document.body.dataset.ws !== 'prepare') return null;
-    const inView = e.target === canvas || (e.target.closest && e.target.closest('#viewport') && !e.target.closest('#tool-bar, #ai-dock, #navcube-wrap, #layer-ctl'));
+    // while painting, a held finger is a brush stroke, not a long-press
+    if (document.body.dataset.ws !== 'prepare' || document.body.classList.contains('painting')) return null;
+    const inView = e.target === canvas || (e.target.closest && e.target.closest('#viewport') && !e.target.closest('#tool-bar, #ai-dock, #navcube-wrap, #layer-ctl, #cut-panel'));
     if (!inView) return null;
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), ctx.camera);

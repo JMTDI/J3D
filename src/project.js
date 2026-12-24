@@ -38,9 +38,10 @@ export function setInfill(v) {
 const money = v => (Number.isFinite(v) ? v.toFixed(2) : '0.00');
 
 // Printed parts: identical objects (same name and volume) are grouped into one line with a quantity.
+// The parts list covers every plate.
 export function printedParts() {
   const groups = new Map();
-  for (const m of ctx.solids()) {
+  for (const m of ctx.allSolids()) {
     const t = worldTris(m), vol = volume(t), size = box(t).getSize(new ctx.THREE.Vector3());
     const key = `${m.userData.name}|${Math.round(vol)}`;
     const g = groups.get(key) || { name: m.userData.name || 'Part', qty: 0, vol, size };
@@ -77,7 +78,7 @@ function describe() {
 
 async function suggest() {
   const c = ctx.cfg(), status = $('bom-status');
-  if (!ctx.solids().length) return ctx.toast('Add or generate a model first');
+  if (!ctx.allSolids().length) return ctx.toast('Add or generate a model first');
   let items;
   if (!c.aiUrl) return void (status.textContent = 'Connect an AI model in Settings to get a hardware list, or add rows by hand.');
   else {
@@ -230,7 +231,7 @@ function shot() {
 }
 
 async function openGuide(ai) {
-  if (!ctx.solids().length) return ctx.toast('Add or generate a model first');
+  if (!ctx.allSolids().length) return ctx.toast('Add or generate a model first');
   const title = ($('guide-title').value || 'Assembly').trim();
   $('guide-dlg').showModal();
   if (!ai) { $('guide-md').value = offlineGuide(title); return void ($('guide-status').textContent = 'Built from your parts, mates and parts list. Edit freely.'); }
@@ -248,7 +249,7 @@ export function init(c) {
     $(id).oninput = () => { bom[key] = num ? +$(id).value || 0 : $(id).value; save(); renderBom(); };
   };
   bind('bom-mat', 'material'); bind('bom-infill', 'infill', true); bind('bom-spool', 'spool', true); bind('bom-spares', 'spares', true);
-  $('p-bom').onclick = () => { if (!ctx.solids().length && !bom.rows.length) return ctx.toast('Add or generate a model first'); renderBom(); $('bom-status').textContent = ''; $('bom-dlg').showModal(); };
+  $('p-bom').onclick = () => { if (!ctx.allSolids().length && !bom.rows.length) return ctx.toast('Add or generate a model first'); renderBom(); $('bom-status').textContent = ''; $('bom-dlg').showModal(); };
   $('bom-add').onclick = () => { bom.rows.push({ name: '', part: '', supplier: '', url: '', price: 0, qty: 1, note: '' }); save(); renderBom(); };
   $('bom-suggest').onclick = suggest;
   $('bom-csv').onclick = () => download(bomCsv(), 'parts-list.csv', 'text/csv');

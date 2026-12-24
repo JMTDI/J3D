@@ -8,8 +8,11 @@ import * as copilot from './fc/ai.js';
 import { download as saveFile } from './print.js';
 import { importBuffer } from './library.js';
 import * as prepare from './prepare.js';
-import { addMenu, longPress } from './ctxmenu.js';
+import * as plates from './plates.js';
+import { addMenu, longPress, showMenu } from './ctxmenu.js';
 import { pickFile } from './pick.js';
+import * as analysis from './fc/analysis.js';
+import { createFeatures } from './fc/features.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -19,16 +22,23 @@ const KINDS = {
   'Part::Torus': ['Torus', 'torus'], 'Part::Cut': ['Cut', 'cut'], 'Part::MultiFuse': ['Union', 'union'], 'Part::MultiCommon': ['Intersect', 'common'],
   'Part::Fuse': ['Union', 'union'], 'Part::Common': ['Intersect', 'common'], 'Part::Fillet': ['Fillet', 'fillet'], 'Part::Chamfer': ['Chamfer', 'chamfer'],
   'Sketcher::SketchObject': ['Sketch', 'sketch'], 'Part::Extrusion': ['Pad', 'pad'], 'Part::Revolution': ['Revolve', 'revolve'], 'Part::Feature': ['Imported', 'box'],
+  'Part::Thickness': ['Shell', 'shell'], 'Part::Loft': ['Loft', 'loft'], 'Part::Sweep': ['Sweep', 'sweep'], 'Part::Mirroring': ['Mirror', 'mirror'],
 };
+// objects the features in fc/features.js make, by their J3DRole
+const ROLES = { hole: ['Hole', 'hole'], text: ['Text', 'text'], bolt: ['Bolt', 'bolt'], linear: ['Pattern', 'pattern'], polar: ['Pattern', 'pattern'], mirror: ['Mirror', 'mirror'] };
 const HIDE = new Set(['FullyConstrained', 'MakeInternals', '_ExternalGeoVersion', 'Refine', 'FirstAngle', 'SecondAngle', 'TaperAngleRev', 'Symmetric', 'Reversed']);
 const ROT = { 'Placement.roll': 'Rotate X', 'Placement.pitch': 'Rotate Y', 'Placement.yaw': 'Rotate Z' };
 
-let ctx, view, sk, skui, sel = [], multi = false;
+let ctx, view, sk, skui, feats, sel = [], multi = false;
 const expanded = new Set();
 let sentMeshes = [];
 
 const toast = (m, ms) => ctx.toast(m, ms);
-const kind = o => KINDS[o.type] || [o.type.split('::').pop(), 'box'];
+const kind = o => {
+  // a solid with a hole or text on it shows that feature's icon
+  if (o.role === 'feature') return ROLES[byName(o.children[1])?.role] || ['Feature', 'cut'];
+  return ROLES[o.role] || KINDS[o.type] || [o.type.split('::').pop(), 'box'];
+};
 const primary = () => byName(sel[sel.length - 1]);
 const leafSolids = () => state.objects.filter(o => o.shape && !o.consumed && o.type !== 'Sketcher::SketchObject');
 
@@ -83,35 +93,63 @@ function build() {
   $('fc-scrim').onclick = () => { root.dataset.sheet = ''; };
 
   toolbar();
+  feats = createFeatures({ stage: $('fc-stage'), view, call, state, byName, leafSolids, toast, setSel, getSel: () => sel });
+  // the toolbar wraps onto more rows on narrow screens; what hangs below it moves down with it
+  new ResizeObserver(() => $('fc-stage').style.setProperty('--fc-tb', $('fc-toolbar').offsetHeight + 'px')).observe($('fc-toolbar'));
   copilot.init({ root: $('fc-ai'), ctx, getSel: () => sel, setSel, toast, fit: () => view.fit() });
+  analysis.init({ view, sk, toast, setSel, getSel: () => sel, stage: $('fc-stage') });
 }
 
 // ---------- toolbar ----------
 const ADD = [['box', 'Box'], ['cylinder', 'Cylinder'], ['sphere', 'Sphere'], ['cone', 'Cone'], ['torus', 'Torus']];
+// Only the tools that fit the selection are shown (updateToolbar); the rarer ones sit in the More and Check menus.
 function toolbar() {
   const b = (id, icon, label, title) => `<button id="${id}" title="${esc(title || label)}">${ic(icon)}<span>${label}</span></button>`;
-  $('fc-toolbar').innerHTML = `
-    <div class="fc-group"><em>Add</em><div>${ADD.map(([k, l]) => `<button data-add="${k}" title="Add ${l}">${ic(k)}<span>${l}</span></button>`).join('')}</div></div>
-    <div class="fc-group"><em>Sketch</em><div>${b('t-sketch', 'sketch', 'Sketch', 'Draw a 2D outline, then extrude it')}${b('t-pad', 'pad', 'Pad', 'Extrude the selected sketch')}${b('t-pocket', 'pocket', 'Pocket', 'Cut the selected sketch into the solid below it')}${b('t-rev', 'revolve', 'Revolve', 'Revolve the selected sketch')}</div></div>
-    <div class="fc-group"><em>Combine</em><div>${b('t-union', 'union', 'Union', 'Select 2+ objects')}${b('t-cut', 'cut', 'Cut', 'Select the solid, then the cutter')}${b('t-common', 'common', 'Intersect', 'Select 2+ objects')}</div></div>
-    <div class="fc-group"><em>Modify</em><div>${b('t-fillet', 'fillet', 'Fillet')}${b('t-chamfer', 'chamfer', 'Chamfer')}${b('t-dup', 'copy', 'Copy')}${b('t-del', 'trash', 'Delete')}</div></div>
-    <div class="fc-group"><em>Print</em><div>${b('t-prep', 'layers', 'Prepare', 'Send to Prepare and slice')}</div></div>`;
+  const group = (...buttons) => `<div class="fc-group">${buttons.join('')}</div>`;
+  $('fc-toolbar').innerHTML = [
+    group(...ADD.slice(0, 2).map(([k, l]) => `<button data-add="${k}" title="Add ${l}">${ic(k)}<span>${l}</span></button>`), b('t-more', 'plus', 'More', 'Sphere, cone, torus, case and bolt')),
+    group(b('t-sketch', 'sketch', 'Sketch', 'Draw a 2D outline, then extrude it'), b('t-pad', 'pad', 'Pad', 'Extrude the selected sketch'), b('t-pocket', 'pocket', 'Pocket', 'Cut the selected sketch into the solid below it'), b('t-rev', 'revolve', 'Revolve', 'Revolve the selected sketch'), b('t-loft', 'loft', 'Loft', 'Join two or more outlines into a solid'), b('t-sweep', 'sweep', 'Sweep', 'Run a cross-section along a path')),
+    group(b('t-union', 'union', 'Union', 'Join the selected objects'), b('t-cut', 'cut', 'Cut', 'Select the solid, then the cutter'), b('t-common', 'common', 'Intersect', 'Keep where the selected objects overlap')),
+    group(b('t-hole', 'hole', 'Hole', 'Screw hole or thread on a flat face'), b('t-shell', 'shell', 'Shell', 'Hollow a solid'), b('t-text', 'text', 'Text', 'Raised or engraved text on a flat face'), b('t-repeat', 'pattern', 'Repeat', 'Row, circle or mirror'), b('t-fillet', 'fillet', 'Fillet'), b('t-chamfer', 'chamfer', 'Chamfer')),
+    group(b('t-check', 'search', 'Check', 'Measure, section, mate, drawing and stress test')),
+  ].join('');
   $('fc-toolbar').onclick = e => {
     const btn = e.target.closest('button');
     if (!btn) return;
+    feats.close();
     if (btn.dataset.add) return add(btn.dataset.add);
+    const menu = { 't-more': moreMenu, 't-repeat': repeatMenu, 't-check': analysis.menu }[btn.id];
+    if (menu) {
+      const r = btn.getBoundingClientRect();
+      return showMenu(r.left, r.bottom + 4, menu());
+    }
     ({ 't-sketch': startSketch, 't-pad': () => extrude('pad'), 't-pocket': () => extrude('pocket'), 't-rev': () => extrude('revolve'),
       't-union': () => combine('fuse'), 't-cut': () => combine('cut'), 't-common': () => combine('common'),
-      't-fillet': () => fillet(false), 't-chamfer': () => fillet(true), 't-dup': duplicate, 't-del': del, 't-prep': toPrepare })[btn.id]?.();
+      't-loft': feats.loft, 't-sweep': feats.sweep,
+      't-hole': () => feats.hole(), 't-shell': () => feats.shell(), 't-text': () => feats.text(),
+      't-fillet': () => fillet(false), 't-chamfer': () => fillet(true) })[btn.id]?.();
   };
+}
+
+const moreMenu = () => [...ADD.slice(2).map(([k, l]) => [l, () => add(k)]), '-', ['Case (open box)', addCase], ['Printable bolt…', feats.bolt]];
+const repeatMenu = () => [['Row or grid…', feats.linear], ['Circle…', feats.polar], ['Mirror…', feats.mirror]];
+
+async function addCase() {
+  const [x, y] = placeFor('box');
+  const r = await act(() => call('case', { pos: [x - 30, y - 20, 0] }));
+  if (r?.created) setSel([r.created[0]]);
 }
 
 function updateToolbar() {
   const p = primary(), solid = p && p.shape && p.type !== 'Sketcher::SketchObject', sketch = p?.type === 'Sketcher::SketchObject';
-  const en = (id, v) => { const el = $(id); if (el) el.disabled = !v; };
-  en('t-pad', sketch); en('t-pocket', sketch && leafSolids().length); en('t-rev', sketch);
-  en('t-union', sel.length >= 2); en('t-cut', sel.length >= 2); en('t-common', sel.length >= 2);
-  en('t-fillet', solid); en('t-chamfer', solid); en('t-dup', !!p); en('t-del', !!p); en('t-prep', leafSolids().length);
+  const en = (id, v) => { const el = $(id); if (el) el.hidden = !v; };
+  const outlines = sketch && leafSolids().length, many = sel.length >= 2 && !sel.some(n => byName(n)?.type === 'Sketcher::SketchObject');
+  en('t-pad', sketch); en('t-pocket', outlines); en('t-rev', sketch); en('t-loft', sketch); en('t-sweep', sketch);
+  en('t-union', many); en('t-cut', many); en('t-common', many);
+  en('t-fillet', solid); en('t-chamfer', solid);
+  en('t-hole', leafSolids().length); en('t-shell', leafSolids().length); en('t-text', leafSolids().length); en('t-repeat', leafSolids().length);
+  en('t-check', leafSolids().length);
+  for (const g of document.querySelectorAll('#fc-toolbar .fc-group')) g.hidden = [...g.children].every(x => x.hidden);
   $('fc-toolbar').hidden = sk.active;
   if (sk.active) {
     $('fc').dataset.sk = '1';
@@ -164,6 +202,10 @@ for o in new:
         o.Base = o.Base + App.Vector(25, 0, 0)
     if not o.OutList and hasattr(o, 'Placement'):
         pl = o.Placement; pl.Base.x += 25; o.Placement = pl
+    if getattr(o, 'J3DRole', '') == 'polar':
+        o.Center = o.Center + App.Vector(25, 0, 0)
+    if o.TypeId == 'Part::Mirroring' and abs(o.Normal.x) > 0.5:
+        o.Base = o.Base + App.Vector(25, 0, 0)
 for o in new:
     if not o.InList:
         o.Visibility = True
@@ -187,7 +229,7 @@ async function toPrepare() {
   if (!solids.length) return toast('Nothing to print yet. Add a shape first.');
   try {
     const buf = await download('stl');
-    for (const m of sentMeshes) if (ctx.meshes.includes(m)) ctx.removeMesh(m);
+    for (const m of sentMeshes) if (ctx.meshes.includes(m)) ctx.removeMesh(m); else plates.discard(m);
     const before = ctx.meshes.length;
     await importBuffer(buf, (state.doc || 'cad') + '.stl');
     sentMeshes = ctx.meshes.slice(before);
@@ -198,6 +240,8 @@ async function toPrepare() {
 
 // ---------- selection ----------
 function pick(name, e) {
+  // a tool panel that wants a face takes the tap
+  if (feats.picking) return void feats.tap(e);
   if (!name) return multi ? undefined : setSel([]);
   if (multi || e?.shiftKey || e?.ctrlKey || e?.metaKey) return setSel(sel.includes(name) ? sel.filter(n => n !== name) : [...sel, name]);
   setSel([name]);
@@ -241,16 +285,27 @@ function bindTree() {
 const fmt = v => Number.isInteger(v) ? String(v) : String(+Number(v).toFixed(4));
 const stepOf = (v, t) => t === 'App::PropertyInteger' ? 1 : /angle|rot|yaw|pitch|roll/i.test(t) ? 5 : Math.abs(v) >= 100 ? 10 : Math.abs(v) >= 10 ? 1 : 0.5;
 
-const nice = prop => { const n = prop.replace('Placement.', '').replace('Constraints.', '').replace(/([a-z])([A-Z])/g, '$1 $2'); return n[0].toUpperCase() + n.slice(1); };
+const nice = prop => { const n = prop.replace(/^.*(Tool|Src|Placement|Constraints)\./, '').replace(/([a-z])([A-Z])/g, '$1 $2'); return n[0].toUpperCase() + n.slice(1); };
 
 function field(o, prop, p) {
-  const label = ROT[prop] || (prop.startsWith('Placement.') ? 'Position ' + prop.slice(-1).toUpperCase() : nice(prop));
-  if (typeof p.value === 'boolean') return `<label class="fc-fld"><span>${esc(label)}</span><input type="checkbox" class="fc-sw" data-obj="${esc(o.name)}" data-prop="${esc(prop)}" ${p.value ? 'checked' : ''}></label>`;
+  const label = p.label || ROT[prop] || (prop.startsWith('Placement.') ? 'Position ' + prop.slice(-1).toUpperCase() : nice(prop));
+  const at = `data-obj="${esc(o.name)}" data-prop="${esc(prop)}"`;
+  if (p.type === 'faces') return `<button data-act="faces">${ic('shell')}Change open faces</button>`;
+  if (p.type === 'enum') return `<label class="fc-fld"><span>${esc(label)}</span><select ${at}>${p.choices.map((c, i) => `<option value="${esc(c)}"${c === p.value ? ' selected' : ''}>${esc(p.names?.[i] || c)}</option>`).join('')}</select></label>`;
+  if (p.type === 'string') return `<label class="fc-fld"><span>${esc(label)}</span><input type="text" class="fc-str" ${at} value="${esc(p.value)}"></label>`;
+  if (typeof p.value === 'boolean') return `<label class="fc-fld"><span>${esc(label)}</span><input type="checkbox" class="fc-sw" ${at} ${p.value ? 'checked' : ''}></label>`;
   const unit = /angle|yaw|pitch|roll/i.test(prop + p.type) ? '°' : /Integer|Float$/.test(p.type) && !/Constraints/.test(prop) ? '' : 'mm';
   return `<div class="fc-fld"><span>${esc(label)}</span><div class="fc-num">
     <button data-step="-1" tabindex="-1">${ic('minus')}</button>
-    <input inputmode="decimal" value="${fmt(p.value)}" data-obj="${esc(o.name)}" data-prop="${esc(prop)}" data-type="${esc(p.type)}"><i>${unit}</i>
+    <input inputmode="decimal" value="${fmt(p.value)}" ${at} data-type="${esc(p.type)}"><i>${unit}</i>
     <button data-step="1" tabindex="-1">${ic('plus')}</button></div></div>`;
+}
+
+// one section per part of a feature (the pattern, the hole in it...), then the plain dimensions
+function sections(o, props) {
+  const by = new Map();
+  for (const [k, p] of props) by.set(p.group || 'Dimensions', [...(by.get(p.group || 'Dimensions') || []), [k, p]]);
+  return [...by].map(([title, list]) => `<section><h4>${esc(title)}</h4>${list.map(([k, p]) => field(o, k, p)).join('')}</section>`).join('');
 }
 
 function renderInspector() {
@@ -274,7 +329,7 @@ function renderInspector() {
     ${bb ? `<div class="fc-chips"><span>${size}</span>${body.volume ? `<span>${(body.volume / 1000).toFixed(2)} cm³</span>` : ''}</div>` : ''}
     ${sel.length > 1 ? `<div class="fc-note">${sel.length} objects selected. Union, Cut and Intersect are ready. For Cut the first one tapped is the solid, the second is the cutter.</div>` : ''}
     ${state.errors.find(x => x.name === o.name) ? `<div class="fc-err">${esc(state.errors.find(x => x.name === o.name).error)}</div>` : ''}
-    ${dims.length ? `<section><h4>Dimensions</h4>${dims.map(([k, p]) => field(o, k, p)).join('')}</section>` : ''}
+    ${dims.length ? sections(o, dims) : ''}
     ${placeSorted.length ? `<section><h4>Position &amp; rotation</h4>${placeSorted.map(([k, p]) => field(o, k, p)).join('')}</section>` : ''}
     ${o.shape ? `<section><h4>Colour</h4><div class="fc-swatches">${swatches}</div></section>` : ''}
     <section class="fc-actions">${o.type === 'Sketcher::SketchObject' ? `<button data-act="edit" class="primary">${ic('pencil')}Edit sketch</button>` : ''}<button data-act="dup">${ic('copy')}Copy</button><button data-act="del" class="danger">${ic('trash')}Delete</button></section>`;
@@ -284,7 +339,16 @@ async function commit(input) {
   const o = byName(input.dataset.obj);
   if (!o) return;
   if (input.classList.contains('fc-name')) { if (input.value.trim() && input.value !== o.label) await act(() => call('label', { obj: o.name, label: input.value.trim() })); return; }
-  if (input.type === 'checkbox') return act(() => call('set', { obj: o.name, prop: input.dataset.prop, value: input.checked }));
+  if (input.type === 'checkbox') {
+    const r = await act(() => call('set', { obj: o.name, prop: input.dataset.prop, value: input.checked }));
+    if (r?.created) setSel(r.created);
+    return;
+  }
+  if (input.matches('select, .fc-str')) {
+    if (input.value === o.props[input.dataset.prop]?.value) return;
+    if (!(await act(() => call('set', { obj: o.name, prop: input.dataset.prop, value: input.value })))) renderInspector();
+    return;
+  }
   const v = Number(String(input.value).replace(',', '.'));
   if (!Number.isFinite(v)) { renderInspector(); return toast('Enter a number'); }
   const cur = o.props[input.dataset.prop]?.value;
@@ -296,7 +360,7 @@ async function commit(input) {
 
 function bindInspector() {
   const el = $('fc-insp');
-  el.addEventListener('change', e => { if (e.target.matches('input[data-obj]')) commit(e.target); });
+  el.addEventListener('change', e => { if (e.target.matches('input[data-obj], select[data-obj]')) commit(e.target); });
   el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input')) e.target.blur(); });
   el.addEventListener('focusin', e => { if (e.target.matches('.fc-num input')) e.target.select(); });
   el.addEventListener('click', async e => {
@@ -308,18 +372,21 @@ function bindInspector() {
       return commit(input);
     }
     if (c) { const h = c.dataset.color, rgb = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255); return act(() => call('color', { obj: primary().name, color: rgb })); }
+    if (a?.dataset.act === 'faces') return feats.shell(null, primary());
     if (a) return a.dataset.act === 'del' ? del() : a.dataset.act === 'edit' ? editSketch(primary().name) : duplicate();
   });
 }
 
 // ---------- sketching ----------
 async function startSketch() {
+  feats.close();
   setSel([]);
   await skui.begin();
 }
 
 async function editSketch(name) {
   if (sk.active) return toast('Finish this sketch first');
+  feats.close();
   setSel([]);
   await skui.edit(name);
 }
@@ -330,14 +397,21 @@ async function rename(name) {
   if (v && v !== o.label) await act(() => call('label', { obj: name, label: v }));
 }
 
-function objectMenu(name) {
+function objectMenu(name, hit) {
   const o = byName(name);
   if (!o) return null;
   if (!sel.includes(name)) setSel([name]);
   const sketch = o.type === 'Sketcher::SketchObject', solid = o.shape && !sketch, many = sel.length > 1;
+  // from the 3D view we know which face was under the pointer
+  const onFace = hit && !o.consumed ? hit : null;
+  const sketchCount = sel.filter(n => byName(n)?.type === 'Sketcher::SketchObject').length;
   return [
-    ...(sketch ? [['Edit sketch', () => editSketch(name), 'Dbl-click'], ['Pad…', () => extrude('pad')], ['Pocket…', () => extrude('pocket'), '', leafSolids().length ? '' : 'off'], ['Revolve…', () => extrude('revolve')], '-'] : []),
-    ...(solid && !many ? [['Fillet', () => fillet(false)], ['Chamfer', () => fillet(true)], '-'] : []),
+    ...(sketch ? [['Edit sketch', () => editSketch(name), 'Dbl-click'], ['Pad…', () => extrude('pad')], ['Pocket…', () => extrude('pocket'), '', leafSolids().length ? '' : 'off'], ['Revolve…', () => extrude('revolve')],
+      ['Loft…', feats.loft], ['Sweep…', feats.sweep], '-'] : []),
+    ...(sketchCount >= 2 && !sketch ? [['Loft…', feats.loft], ['Sweep…', feats.sweep], '-'] : []),
+    ...(solid && !many && !o.consumed ? [[onFace ? 'Screw hole here…' : 'Screw hole…', () => feats.hole(onFace)], [onFace ? 'Text here…' : 'Text…', () => feats.text(onFace)],
+      [onFace ? 'Shell, open this face…' : 'Shell…', () => feats.shell(onFace)], ['Make into a box (open top)', () => feats.quickCase(name)],
+      ['Repeat in a row…', feats.linear], ['Repeat in a circle…', feats.polar], ['Mirror…', feats.mirror], '-', ['Fillet', () => fillet(false)], ['Chamfer', () => fillet(true)], '-'] : []),
     ...(many ? ['Combine selected', ['Union', () => combine('fuse')], ['Cut (first minus the rest)', () => combine('cut')], ['Intersect', () => combine('common')], '-'] : []),
     ...(many ? [] : [['Copy', duplicate], ['Rename…', () => rename(name)]]),
     [o.visible ? 'Hide' : 'Show', () => act(() => call('visible', { obj: name, visible: !o.visible }))],
@@ -351,7 +425,7 @@ function objectMenu(name) {
 function emptyMenu() {
   setSel([]);
   return [
-    'Add', ...ADD.map(([k, l]) => [l, () => add(k)]), ['New sketch', startSketch], '-',
+    'Add', ...ADD.map(([k, l]) => [l, () => add(k)]), ['Case (open box)', addCase], ['Printable bolt…', feats.bolt], ['New sketch', startSketch], '-',
     'View', ['Fit all', () => view.fit(), 'F'], ['Isometric', () => view.setView('iso')], ['Top', () => view.setView('top')], ['Front', () => view.setView('front')], ['Right', () => view.setView('right')], '-',
     ['Undo', () => act(() => call('undo')), 'Ctrl+Z', state.undo ? '' : 'off'], ['Redo', () => act(() => call('redo')), 'Ctrl+Shift+Z', state.redo ? '' : 'off'], '-',
     ['Project…', projectDialog], ['Send to Prepare', toPrepare, '', leafSolids().length ? '' : 'off'],
@@ -380,7 +454,7 @@ function bindMenu() {
     if (t !== view.el) return null;
     if (sk.active) return sketchMenu();
     const name = view.nameAt(e);
-    return name ? objectMenu(name) : emptyMenu();
+    return name ? objectMenu(name, view.hitAt(e)) : emptyMenu();
   });
 }
 
@@ -409,10 +483,11 @@ async function projectDialog() {
     if (b.dataset.open) {
       if (state.objects.length && !confirm(`Open "${b.dataset.open}"? Unsaved changes to the current document are lost.`)) return;
       close();
+      feats.close();
       const r = await act(() => call('open', { name: b.dataset.open }));
       if (r) { setSel([]); view.fit(); toast('Opened ' + b.dataset.open); }
     }
-    else if (b.dataset.p === 'new') { if (!state.objects.length || confirm('Start a new empty document? Unsaved work in this one is lost.')) { close(); await act(() => call('new')); await act(refresh); setSel([]); } }
+    else if (b.dataset.p === 'new') { if (!state.objects.length || confirm('Start a new empty document? Unsaved work in this one is lost.')) { close(); feats.close(); await act(() => call('new')); await act(refresh); setSel([]); } }
     else if (b.dataset.p === 'save') { close(); saveProject(true); }
     else if (b.dataset.p === 'import') {
       pickFile('.step,.stp,.iges,.igs,.brep,.stl,.fcstd', async file => {
@@ -467,7 +542,7 @@ function hookHeader() {
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.stopImmediatePropagation(); act(() => call(e.shiftKey ? 'redo' : 'undo')); }
     else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); act(() => call('redo')); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { if (sel.length) { e.preventDefault(); del(); } }
-    else if (e.key === 'Escape') setSel([]);
+    else if (e.key === 'Escape') feats.open ? feats.close() : setSel([]);
     else if (e.key === 'f') view.fit(sel.length ? sel : undefined);
   }, true);
 }

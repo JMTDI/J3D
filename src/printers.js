@@ -14,6 +14,12 @@ export const PRINTERS = {
 };
 export const printerOf = id => (Object.hasOwn(PRINTERS, id) ? PRINTERS[id] : PRINTERS.ad5x);
 
+// Where OrcaSlicer puts plate i of n in a project: a grid running right and towards the front, a fifth of a bed apart.
+export const plateOrigin = (i, n, [w, d]) => {
+  const cols = Math.ceil(Math.sqrt(n));
+  return [(i % cols) * w * 1.2, -Math.floor(i / cols) * d * 1.2];
+};
+
 // which presets are the printer's own (rather than imported by the user)
 export const isStock = printer => name => (printer.profiles ? printer.profiles.test(name) : !!printer.system?.filament.includes(name));
 

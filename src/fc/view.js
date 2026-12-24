@@ -8,7 +8,7 @@ const PALETTE = ['#6ea8ff', '#ff9f6e', '#7ee2a8', '#e58cff', '#ffd36e', '#6ee0e0
 const ACCENT = new THREE.Color('#37d67a');
 
 export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true, stencil: true }); // stencil: section caps
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   container.prepend(renderer.domElement);
   const scene = new THREE.Scene();
@@ -169,11 +169,20 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
     onPick(nameAt(e), e);
   });
   function nameAt(e) {
+    return rayHit(e)?.object.userData.name || null;
+  }
+  function rayHit(e, only) {
     ray.setFromCamera(ndc(e), camera);
     const targets = [];
-    for (const g of items.values()) if (g.visible) g.traverse(n => { if ((n.isMesh || n.isLineSegments) && n.userData.name) targets.push(n); });
-    const hit = ray.intersectObjects(targets, false).find(h => h.object.isMesh || h.object.userData.name);
-    return hit ? hit.object.userData.name : null;
+    for (const [name, g] of items) if (g.visible && (!only || only(name))) g.traverse(n => { if ((n.isMesh || n.isLineSegments) && n.userData.name) targets.push(n); });
+    return ray.intersectObjects(targets, false).find(h => h.object.isMesh || h.object.userData.name);
+  }
+  // where on a solid the pointer is, for tools that need the face: `only` filters by object name
+  function hitAt(e, only) {
+    const h = rayHit(e, only);
+    if (!h?.face) return null;
+    const n = h.face.normal;
+    return { name: h.object.userData.name, point: h.point.toArray(), normal: (n.dot(ray.ray.direction) > 0 ? n.clone().negate() : n).toArray() };
   }
 
   let framed = false;
@@ -199,7 +208,7 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
   })();
 
   return {
-    THREE, scene, camera, controls, renderer, el, world, items, sync, select, fit, setView, buildPlate, resize, ndc, nameAt,
+    THREE, scene, camera, controls, renderer, el, world, items, sync, select, fit, setView, buildPlate, resize, ndc, nameAt, hitAt,
     setActive(v) { active = v; if (v) resize(); },
     setPicking(v) { picking = v; },
     setDeco(v) { deco.visible = v; },

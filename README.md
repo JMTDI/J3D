@@ -38,7 +38,8 @@ The **CAD** tab is the default. It drives a persistent, real FreeCAD document (h
 - The model tree and the property inspector (steppers, named sketch dimensions, placement) edit the real FreeCAD properties; the model recomputes and updates live. Undo/redo are FreeCAD's own.
 - **Project** menu: new, save (to `~/J3D-projects`, override with `J3D_PROJECTS`), open, import STEP/STL/FCStd, export STEP/STL/FCStd. The document is autosaved and restored on restart.
 - **AI co-designer** (bar at the bottom): describes what you want; the model sees the live document (objects, parameters, sizes) and answers with a list of FreeCAD operations (including raw Python for anything else). The plan runs as one undo group; a failed or invalid plan is rolled back and the model repairs it (twice at most). Result checks (build volume, below the plate) are reported and **Undo this** reverts the whole edit. Tick *Search the web* in the chat (or just ask for it, e.g. "search the web for sizes") and J3D searches, then **reads the pages and PDFs** it finds; a link you paste is always read. The answer lists the sources. Pages that refuse automated reading only give their search summary, and many parts simply have no published sizes, so measure the real part. The Python (`exec`) operation is off for requests that used web pages, so a page can't make the AI run code. Web search uses the same provider as the Sculpt chat (see *Web search for the AI*). Uses the AI endpoint from Settings; calls go through the server, so `localhost` means the computer running the model, also when you use an iPad. For a model on your own network (localhost, a private or Tailscale address, a `.local` name) J3D switches the model's thinking off, so it answers faster and can't use up the reply limit before writing anything.
-- **Prepare / Slice & Print:** *Prepare* in the toolbar exports the solids as STL into the Prepare workspace, where the real OrcaSlicer engine slices and the Flashforge bridge sends the print.
+- **Prepare / Slice & Print:** **Slice & Print** at the top exports the solids as STL into the Prepare workspace, where the real OrcaSlicer engine slices and the Flashforge bridge sends the print.
+- The toolbar only shows the tools that fit what is selected: select a sketch for Pad, Pocket, Revolve, Loft and Sweep, two or more solids for Union, Cut and Intersect, and a solid for Fillet and Chamfer. **More** has the other shapes; Copy and Delete are in Properties, the right-click menu and the Del key.
 
 **Use it from an iPad (or any device on your network):** start the server on the computer with `npm run lan` and open the printed URL (or `http://3d.local:6978/`) in Safari. There is no PIN: any device on your home network (private address ranges only, and a matching `Host` header) can use it, so only run it on a network you trust. Requests made by other websites are refused. The FreeCAD `exec` step runs Python as you. Slicing, FreeCAD and the printer connection all stay on that computer. Choose Share → Add to Home Screen for a full-screen app; the status bar is opaque so the header is never covered (re-add the icon after changing this).
 
@@ -52,19 +53,41 @@ Environment: `J3D_FREECAD` (AppImage), `J3D_FREECAD_ROOT` / `J3D_FREECADCMD` (an
 
 ## Advanced FreeCAD / Orca integration
 
-**FreeCAD (real engine):** multi-body assemblies with placement and mates, constrained sketches (the real Sketcher solver),
-TechDraw-style drawing sheets (SVG), and CalculiX FEM stress tests (pressure loads, region fixtures) coloured onto the model.
+**FreeCAD (real engine):** every tool below is a FreeCAD operation in the live document.
 
 **OrcaSlicer (real engine, J3D's own UI):** J3D has no embedded Orca window: the Prepare workspace is J3D's own UI, and slicing runs the real OrcaSlicer binary headless (flatpak `com.orcaslicer.OrcaSlicer` or `orca-slicer`; Orca's settings schema comes from its source), so G-code and the Flashforge `.gcode.3mf` are Orca's own output.
-- *Per-object settings* — Design → Slicer settings: any Orca process key (`key = value`) applied to one object.
+- *Per-object settings* — Prepare → Slicer settings: any Orca process key (`key = value`) applied to one object.
 - *Per-region settings* — "+ Region" adds a modifier box; its settings apply only inside it.
-- *Support control* — "+ Blocker" / "+ Enforcer" boxes (Orca's volumes; a box approximation of painted supports).
+- *Support control* — "+ Blocker" / "+ Enforcer" boxes (Orca's volumes), or paint supports straight onto the model (see below).
 - *Multi-colour* — four filament slots (Prepare → Filament); assign objects to slots. Orca rejects mixes with incompatible
   nozzle temperatures (e.g. PLA + PETG). Sending to the AD5X material station is best-effort and unverified on hardware.
-- *3MF projects* — Save/Open 3MF in Orca's native layout (objects, parts, modifiers, per-object settings).
+- *3MF projects* — Save/Open 3MF in Orca's native layout (objects, parts, modifiers, per-object settings, plates, pauses and paint).
 
-Limits: TechDraw has bbox dimensions only;
-FEM is pressure-only on a coarse mesh.
+## CAD tools: screw holes, shells, text, patterns, curves
+
+- **Hole**: tap a flat face, pick M2–M8 and the kind: clearance, tapping, counterbore, countersink or printed thread (with a matching bolt).
+- **Shell**: hollow a solid with the faces you tap left open. **More → Case** makes a box with 2 mm walls and an open top.
+- **More → Printable bolt**: an M2–M8 bolt with a hex or socket head.
+- **Text**: raised or engraved on a flat face.
+- **Repeat**: a row or grid, a circle, or a mirror, of a hole, a cut or a whole part.
+- **Loft** joins two or more sketches at different heights; **Sweep** runs a cross-section sketch along a path sketch.
+
+## CAD checks: measure, section, mate, drawing, stress
+
+The **Check** menu in the CAD toolbar:
+
+- **Measure** corners, edges, circles and faces, or the distance and angle between two of them.
+- **Section** cuts the view open to show the inside; the model is not changed.
+- **Mate** moves one part onto another: face to face, centred on a face, or hole to hole. It is placed once and does not follow later size changes.
+- **Drawing** makes an A4 sheet with front, top, right and isometric views, overall sizes and a hole table; print it or save it as SVG.
+- **Stress**: tap the faces that are held and the faces the force pushes on; a PLA, PETG or ABS result is coloured onto the model (CalculiX, needs one solid piece). It is a rough guide: it assumes a solid part that is equally stiff in every direction, and real prints are weaker.
+
+## Plates, cutting, orienting and pauses
+
+- **Plates**: **+** at the bottom of Prepare adds a plate; each has its own objects, pauses and slice. Move a part with **Object → Move to plate**.
+- **Orient** turns the selected part (or all parts) to the position that needs the least support.
+- **Cut** splits a part along X, Y or Z, optionally with pegs and matching holes, and lays the halves flat.
+- **Pauses & colour changes**: after slicing, add a pause or a change to another filament slot at any layer. On a single-extruder printer (Ender-3 V3 SE) a colour change is a pause.
 
 ## Web search for the AI
 
@@ -108,6 +131,17 @@ The **Library** tab.
 
 Imported models land on the bed; CAD formats open in CAD. "Add & slice" jumps to Prepare. Check each model's license.
 
+## Painting colours, supports and seams
+
+Prepare → **Paint** (in the toolbar over the plate) paints straight onto models, like OrcaSlicer's paint tools. **Done** or Esc leaves it.
+
+- **Colour**: pick filament 1–4 (the colours of the filament slots). **Supports** and **Seam**: **Enforce** (green) or **Block** (red). **Erase** removes paint.
+- **Brush**: drag on the model; set its radius with the slider or `[` `]`. Large triangles are split under the brush, so flat parts can be painted finely. **Fill face** paints a whole face, stopping at edges sharper than the angle you set. **Clear all** removes the current kind of paint from the plate.
+- Drag beside the model (or right-drag) to turn and pan the view; two fingers zoom on touch screens. Undo/redo works per stroke.
+- Painted supports only work with supports on, so if they are off J3D turns on manual supports for that object when slicing (painted areas only).
+- Paint is kept in scene files and 3MF projects (Orca's `paint_color`, `paint_supports`, `paint_seam`; opening a 3MF reads it back, PrusaSlicer's too). Colours above filament 4 become filament 4.
+- Paint belongs to a model's triangles: cutting a model, or replacing its shape from CAD, drops it. STL/OBJ/GLB exports carry no paint.
+
 ## AI print profiles
 
 Prepare → Process → **✨ Create with AI…**: pick any filament OrcaSlicer knows (**brand**, then **filament**: about 1,060 from 69 brands including Bambu Lab's catalogue; ones your printer has no preset to start from are greyed out), or fill in **brand**, **material** and **kind** yourself (e.g. `Sunlu` / `PLA` / `Silk`), describe the print you want (or tap Strong, Smooth & detailed, Fast draft, Fuzzy texture or Vase mode) and press **Create**. CF, GF, Glow and similar filled filaments need a hardened nozzle.
@@ -122,7 +156,26 @@ Web values are read by an AI and can be wrong: compare temperatures with the spo
 
 ## Importing OrcaSlicer profiles
 
-Prepare → Process → **Import profiles (Orca JSON / bundle)…** accepts exported Orca presets (`.json`) and bundles (`.orca_filament`, `.zip`; Bambu Studio `.bbsflmt`/`.bbscfg` too). Imported profiles join the filament and print-profile lists (a × button removes them) and are stored in `~/.cache/j3d/profiles`. Printer/machine profiles are ignored, since J3D slices for the printer model picked in Settings, so a profile made for another printer keeps its speeds and accelerations. Check them before printing.
+Prepare → Process → **Import…** accepts exported Orca presets (`.json`) and bundles (`.orca_filament`, `.zip`; Bambu Studio `.bbsflmt`/`.bbscfg` too). Imported profiles join the filament and print-profile lists (a × button removes them) and are stored in `~/.cache/j3d/profiles`. Printer/machine profiles are ignored, since J3D slices for the printer model picked in Settings, so a profile made for another printer keeps its speeds and accelerations. Check them before printing.
+
+## Calibrating a filament
+
+Prepare → Filament → **Calibrate…** makes a test for the selected printer and the filament in slot 1:
+
+- **Temperature**: a tower with one labelled 8 mm block per temperature (posts, bridge, overhang).
+- **Flow**: nine labelled tiles, each with its own flow ratio (±20 %, ±8 % or ±4 %).
+- **Pressure advance**: a one-wall tower that changes the value every 6 mm (`SET_PRESSURE_ADVANCE` on Klipper, `M900` on Marlin).
+
+The test goes on the plate (on a new *Calibration* plate if you have other work there). Slice and print it, open **Calibrate…** again and tap the value that looked best: it is saved into a new filament profile (`… cal`), which gets selected. Do temperature first, then flow, then pressure advance, so each builds on the last.
+
+## Photo to print
+
+Prepare → Plate → **Photo to print…** turns a PNG or JPG into:
+
+- a **lithophane**, flat or curved, that prints standing up (100 % infill and a brim are set for it);
+- a **keychain** with a hole, or a flat **sign** with optional screw holes, as two colours or a raised relief. Two colours use a change to filament 2 at the right height (AD5X), or a pause to swap the spool (Ender-3 V3 SE), and go on their own plate if the current one isn't empty.
+
+HEIC photos only work in browsers that can read them (Safari); otherwise save them as JPG first.
 
 ## Fix slice errors with AI
 
@@ -131,3 +184,14 @@ When slicing fails, the error appears under the Slice button with a **Fix with A
 ## Sending to a Flashforge printer
 
 Like Orca-Flashforge, J3D sends a `.3mf` package (G-code, thumbnails, slice info) to the printer, produced by OrcaSlicer itself. If the printer rejects it, J3D sends plain G-code instead. Change this under Settings → Printer → Send format. **Export .gcode.3mf** in Prepare saves the same package.
+
+## Alerts, print watcher, spools and history
+
+All in the **Device** tab. Monitoring runs on the computer hosting J3D, so it works with every browser closed (the J3D server must be running). It covers Flashforge printers only.
+
+- **Phone alerts** (Device → Alerts, off by default): finished, stopped, error and paused, sent through [ntfy](https://ntfy.sh). Install the ntfy app on your phone, subscribe to the topic J3D shows (random; anyone who knows it can read it), tick the box and press **Test**. A message holds only the printer name, file name and status. Your own ntfy server works too. Browser notifications while J3D is open need https or localhost.
+- **AI print watcher** (off by default): every few minutes during a print, a camera picture goes to the AI model from Settings, which must read images (**Test AI with a picture**). Two "failed" answers in a row raise an alert; the print is paused only if you tick that. It is not a safety device: it can miss failures or raise false ones.
+- **Spools**: name, material, colour, grams and price per kg; load them into printer slots. J3D warns before sending a print that needs more than is left and deducts the slicer's estimate when a print is started (a stopped print returns the unprinted share, estimated from its progress). For printers without a network (Ender-3 V3 SE), **Print plate** counts as printed.
+- **History**: every print sent from J3D, with time, grams, cost, outcome, notes and **Print again** (same printer model only, asks first). The sliced files of the newest 20 are kept (500 MB at most). Outcomes are filled in by polling the printer while a print from J3D runs; turn that off under Device → Alerts.
+
+Data is stored in `~/.cache/j3d/` (`monitor.json`, `spools.json`, `history.json`, `history/`), not in the synced settings.
