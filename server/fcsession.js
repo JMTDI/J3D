@@ -92,7 +92,9 @@ async function start() {
     status = { state: 'starting', freecad: null, error: null };
     const b = await binary();
     status.state = 'starting';
-    const env = { ...process.env, ...(process.platform === 'linux' ? { QT_QPA_PLATFORM: 'offscreen' } : {}), ...b.env, J3D_FORGE: join(SERVICE, '..'), J3D_WORK: join(CACHE, 'work') };
+    const env = { ...process.env, ...(process.platform === 'linux' ? { QT_QPA_PLATFORM: 'offscreen' } : {}), ...b.env, J3D_FORGE: join(SERVICE, '..'), J3D_WORK: join(CACHE, 'work'),
+      // no cache files inside the program's folder: in the desktop app it is read-only or signed
+      PYTHONDONTWRITEBYTECODE: '1' };
     // without a UTF-8 locale, a non-ASCII label crashes FreeCAD
     if (!/utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || '')) env.LC_ALL = 'C.UTF-8';
     const child = spawn(b.cmd, [...b.args, '-c', `exec(open(${JSON.stringify(SERVICE)}).read())`], { env, stdio: ['pipe', 'pipe', 'pipe'] });
