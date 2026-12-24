@@ -224,6 +224,17 @@ async function extrude(mode) {
   if (r?.created) setSel([r.created[r.created.length - 1]]);
 }
 
+// What the part is called on the plate, and so in file names and the print history. A shape nobody named
+// ("Box", "Fusion001") gets its size, or every print would look the same.
+function sendName(solids) {
+  if (current.name) return current.name;
+  const plain = /^(box|cylinder|sphere|cone|torus|fuse|fusion|cut|common|fillet|chamfer|pad|pocket|revolve|loft|sweep|shell|case|extrude|sketch)\d*$/i;
+  const named = solids.find(o => !plain.test(o.label)) || solids[0];
+  const bbox = state.bodies.get(named.name)?.bbox;
+  const size = plain.test(named.label) && bbox ? ` ${[0, 1, 2].map(i => Math.round(bbox[i + 3] - bbox[i])).join('x')}` : '';
+  return `${named.label}${size}${solids.length > 1 ? ` +${solids.length - 1}` : ''}`.replace(/[\\/:*?"<>|]/g, '_');
+}
+
 async function toPrepare() {
   const solids = leafSolids();
   if (!solids.length) return toast('Nothing to print yet. Add a shape first.');
@@ -231,7 +242,7 @@ async function toPrepare() {
     const buf = await download('stl');
     for (const m of sentMeshes) if (ctx.meshes.includes(m)) ctx.removeMesh(m); else plates.discard(m);
     const before = ctx.meshes.length;
-    await importBuffer(buf, (state.doc || 'cad') + '.stl');
+    await importBuffer(buf, sendName(solids) + '.stl');
     sentMeshes = ctx.meshes.slice(before);
     ctx.pushHistory();
     prepare.setWorkspace('prepare');
