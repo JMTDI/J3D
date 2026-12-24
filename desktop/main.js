@@ -1,0 +1,186 @@
+// J3D as a desktop app: its own window on this computer's J3D, or on one running on another computer.
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, utilityProcess } from 'electron';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PORT, addresses, discover, hello, normalize } from './discover.js';
+
+const here = name => fileURLToPath(new URL(name, import.meta.url));
+const settingsFile = () => join(app.getPath('userData'), 'desktop.json');
+const settings = { share: false, remote: '' };
+let win, picker, child, localUrl, external = false, shown = '', quitting = false, busy = Promise.resolve();
+
+const load = () => { try { Object.assign(settings, JSON.parse(readFileSync(settingsFile(), 'utf8'))); } catch { /* first start */ } };
+const save = () => writeFileSync(settingsFile(), JSON.stringify(settings));
+const originOf = url => { try { return new URL(url).origin; } catch { return ''; } };
+
+// ---- the local server ----
+async function startServer() {
+  if (child || external) return localUrl;
+  // J3D already running here (a service, or `npm run lan`) is used as it is: two servers must not share the data
+  for (const host of ['127.0.0.1', '[::1]']) {
+    if (await hello(`http://${host}:${PORT}`)) { external = true; return (localUrl = `http://${host}:${PORT}`); }
+  }
+  const proc = utilityProcess.fork(here('server-process.js'), [], { env: { ...process.env, J3D_LAN: settings.share ? '1' : '' }, serviceName: 'J3D server' });
+  const port = await new Promise((ok, no) => {
+    proc.once('message', m => (m.port ? ok(m.port) : no(new Error(m.error))));
+    proc.once('exit', code => no(new Error(`the server stopped (${code})`)));
+  });
+  child = proc;
+  proc.once('exit', () => {
+    if (child !== proc) return;
+    child = null;
+    if (!quitting) dialog.showErrorBox('J3D', 'The J3D server stopped unexpectedly. Restart J3D.');
+  });
+  return (localUrl = `http://127.0.0.1:${port}`);
+}
+
+function stopServer() {
+  const proc = child;
+  child = null; external = false;
+  if (!proc) return Promise.resolve();
+  return new Promise(done => {
+    const force = setTimeout(() => proc.kill(), 10000);
+    proc.once('exit', () => { clearTimeout(force); done(); });
+    proc.postMessage('stop');
+  });
+}
+
+// ---- the window ----
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1400, height: 900, minWidth: 420, minHeight: 500, backgroundColor: '#12111b', title: 'J3D', icon: here('../build/icon.png'),
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.on('closed', () => { win = null; });
+  win.on('page-title-updated', (e, title) => { if (settings.remote) { e.preventDefault(); win.setTitle(`${title} — on ${new URL(settings.remote).hostname}`); } });
+  const web = url => /^https?:\/\//i.test(url);
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    // the assembly guide prints from an empty window of its own
+    if (url === '' || url === 'about:blank') return { action: 'allow' };
+    if (web(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (originOf(url) === shown) return;
+    e.preventDefault();
+    if (web(url)) shell.openExternal(url);
+  });
+}
+
+// shows whichever J3D is chosen, starting or stopping the local server to suit
+function open() {
+  return (busy = busy.then(show, show).catch(e => dialog.showErrorBox('J3D could not start', e.message)));
+}
+
+async function show() {
+  if (!win) createWindow();
+  if (settings.remote && !await hello(settings.remote, 4000)) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning', message: `J3D at ${settings.remote} isn't answering`, detail: 'Check that the other computer is on, J3D is running there and sharing is turned on.',
+      buttons: ['Try again', 'Use this computer', 'Choose another…'], cancelId: 1,
+    });
+    if (response === 0) return show();
+    if (response === 1) { settings.remote = ''; save(); }
+    else choose();
+  }
+  let url = settings.remote;
+  if (!url || settings.share) {
+    const local = await startServer();
+    url ||= local;
+  } else await stopServer();
+  shown = originOf(url);
+  buildMenu();
+  if (win) await win.loadURL(url).catch(e => { if (e.code !== 'ERR_ABORTED') throw e; });
+}
+
+// ---- network ----
+async function setShare(on) {
+  if (on) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question', message: 'Share J3D with your home network?',
+      detail: 'Other computers, tablets and phones on this network will be able to use J3D here, including your printers. Set a password in Settings → Password unless you trust everyone on the network.',
+      buttons: ['Share', 'Cancel'], cancelId: 1,
+    });
+    if (response !== 0) return buildMenu();
+  }
+  settings.share = on;
+  save();
+  await busy;
+  await stopServer();
+  await open();
+  if (on) showAddresses();
+}
+
+function showAddresses() {
+  const port = new URL(localUrl).port, list = addresses().map(a => `http://${a}:${port}/`);
+  dialog.showMessageBox(win, {
+    message: list.length ? 'Open J3D from another device' : 'This computer has no home-network address',
+    detail: list.length ? `In J3D on another computer choose Network → Use J3D on another computer, or open one of these in a browser:\n\n${list.join('\n')}\n\nIf it doesn't connect, allow J3D through this computer's firewall (port ${port}).` : 'Connect it to your Wi-Fi or router first.',
+  });
+}
+
+function choose() {
+  if (picker) return picker.focus();
+  picker = new BrowserWindow({
+    width: 460, height: 520, parent: win || undefined, backgroundColor: '#12111b', title: 'Use J3D on another computer', autoHideMenuBar: true, minimizable: false,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: here('connect-preload.cjs') },
+  });
+  picker.removeMenu();
+  picker.on('closed', () => { picker = null; });
+  picker.loadFile(here('connect.html'));
+}
+
+// only the picker's own page may ask these
+const fromPicker = e => picker && e.sender === picker.webContents && e.senderFrame.url.startsWith('file:');
+ipcMain.handle('discover', e => (fromPicker(e) ? discover() : []));
+ipcMain.handle('connect', async (e, address) => {
+  if (!fromPicker(e)) return 'not allowed';
+  const url = normalize(address);
+  if (!url) return 'That is not an address. Try something like 192.168.1.20';
+  if (!await hello(url, 5000)) return `No J3D answers at ${url}. Check that sharing is turned on there.`;
+  settings.remote = url;
+  save();
+  picker.close();
+  open();
+  return '';
+});
+
+function buildMenu() {
+  const useHere = () => { settings.remote = ''; save(); open(); };
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : [{ label: 'File', submenu: [{ role: 'quit' }] }]),
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { label: 'Network', submenu: [
+      external
+        ? { label: 'Sharing is set by the J3D already running on this computer', enabled: false }
+        : { label: 'Share with other computers on this network', type: 'checkbox', checked: settings.share, click: item => setShare(item.checked) },
+      { label: 'Addresses for other devices…', enabled: !!localUrl && (settings.share || external), click: showAddresses },
+      { type: 'separator' },
+      { label: 'Use J3D on another computer…', click: choose },
+      { label: 'Use J3D on this computer', enabled: !!settings.remote, click: useHere },
+    ] },
+  ]));
+}
+
+// ---- app ----
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => { if (!win) return open(); if (win.isMinimized()) win.restore(); win.focus(); });
+  app.whenReady().then(() => {
+    load();
+    const allowed = new Set(['notifications', 'clipboard-sanitized-write', 'fullscreen']);
+    session.defaultSession.setPermissionRequestHandler((wc, permission, done) => done(allowed.has(permission) && originOf(wc.getURL()) === shown));
+    open();
+    app.on('activate', () => { if (!win) open(); });
+  });
+  // macOS apps stay in the dock (and keep sharing) with their window closed
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+  app.on('before-quit', e => {
+    quitting = true;
+    if (!child) return;
+    e.preventDefault();
+    stopServer().then(() => app.quit());
+  });
+}

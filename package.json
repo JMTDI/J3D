@@ -3,21 +3,43 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "description": "Design, prepare and print 3D models",
+  "author": "JMTDI <JMTDI@users.noreply.github.com>",
+  "homepage": "https://github.com/JMTDI/J3D",
+  "main": "desktop/main.js",
+  "desktopName": "j3d.desktop",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "lan": "J3D_LAN=1 vite",
     "serve": "node server/serve.js",
+    "desktop": "vite build && electron .",
+    "dist": "vite build && electron-builder --publish never",
     "profiles": "node scripts/profiles.mjs",
     "test": "node --test --test-concurrency=1 'tests/*.test.js'"
   },
+  "build": {
+    "appId": "io.github.jmtdi.j3d",
+    "productName": "J3D",
+    "artifactName": "J3D-${version}-${os}-${arch}.${ext}",
+    "directories": { "output": "release", "buildResources": "build" },
+    "files": ["desktop/**", "server/**", "src/**", "dist/**", "forge/freecad/**", "build/icon.png", "package.json", "!**/__pycache__"],
+    "asar": false,
+    "npmRebuild": false,
+    "linux": { "target": ["AppImage", "deb"], "category": "Graphics", "executableName": "j3d", "syncDesktopName": true },
+    "win": { "target": "nsis" },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true },
+    "mac": { "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }], "category": "public.app-category.graphics-design", "identity": "-", "hardenedRuntime": false }
+  },
   "dependencies": {
-    "manifold-3d": "^4.0.0",
-    "multicast-dns": "^7.2.5",
-    "three": "^0.188.0"
+    "multicast-dns": "^7.2.5"
   },
   "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "manifold-3d": "^4.0.0",
+    "three": "^0.188.0",
     "vite": "^8.4.5"
   }
 }

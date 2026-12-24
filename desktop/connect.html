@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+  <title>Use J3D on another computer</title>
+  <style>
+    body { margin: 0; padding: 18px; background: #12111b; color: #edebf7; font: 14px/1.45 system-ui, sans-serif; }
+    h1 { margin: 0 0 4px; font-size: 17px; }
+    p { margin: 0 0 12px; color: #a3a0bf; }
+    button, input { font: inherit; color: inherit; background: #252337; border: 1px solid #322f49; border-radius: 8px; padding: 8px 12px; }
+    button { cursor: pointer; }
+    button.primary { background: #6d4aff; border-color: #6d4aff; color: #fff; }
+    #found { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; }
+    #found button { text-align: left; }
+    #found small { display: block; color: #a3a0bf; }
+    form { display: flex; gap: 8px; margin-top: 10px; }
+    input { flex: 1; min-width: 0; }
+    #error { min-height: 1.4em; margin-top: 10px; color: #ff6b6b; }
+  </style>
+</head>
+<body>
+  <h1>Use J3D on another computer</h1>
+  <p>On that computer, turn on Network → Share with other computers on this network.</p>
+  <p id="status">Looking on your network…</p>
+  <div id="found"></div>
+  <button id="again">Search again</button>
+  <form>
+    <input id="address" placeholder="Or type its address, e.g. 192.168.1.20" aria-label="Address">
+    <button class="primary">Connect</button>
+  </form>
+  <p id="error" role="alert"></p>
+  <script src="connect.js"></script>
+</body>
+</html>

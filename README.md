@@ -21,6 +21,23 @@ npm install
 npm run dev
 ```
 
+## Desktop app (Windows, Linux, macOS)
+
+The same J3D in its own window, with no terminal: `J3D-…-win-x64.exe` (Windows), `.AppImage` or `.deb` (Linux), `.dmg` (macOS; `arm64` for Apple chips, `x64` for Intel). GitHub builds them from the **Desktop installers** workflow (Actions tab → latest run → *Artifacts*; a sign-in to the repository is needed). `npm run dist` builds the ones for the computer you are on into `release/`; `npm run desktop` runs the app without packaging it.
+
+The installers are not signed, so the system warns the first time: on Windows choose *More info → Run anyway*; on macOS open it once, then *System Settings → Privacy & Security → Open Anyway*. For the AppImage, make it executable (`chmod +x`).
+
+The app does not include OrcaSlicer or FreeCAD. Install [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer/releases) to slice and [FreeCAD](https://www.freecad.org/downloads.php) 1.0 or newer for the CAD tab (on Linux, the FreeCAD AppImage as `~/AppImages/freecad.appimage`). Downloading profiles for printers beyond the built-in ones also needs `git`. **Windows and macOS builds are new and have not been tried on real machines.**
+
+**Other computers on the same network** (the app's **Network** menu):
+
+- *Share with other computers on this network* lets other computers, tablets and phones use this computer's J3D: its printers, slicer and FreeCAD. *Addresses for other devices…* lists what to open. Allow J3D through the firewall if asked, and set a password (Settings → Password) unless you trust everyone on the network.
+- *Use J3D on another computer…* finds computers that are sharing (or takes a typed address) and shows their J3D in this window. Slicing and printing then happen there. *Use J3D on this computer* switches back.
+
+If J3D is already running on the computer (for example as a service), the app shows that one.
+
+**Your plate is kept:** what is on the Prepare plates is saved in the browser or app and comes back after a reload or restart. **Clear all** empties it. Colours can be changed in Settings → *Colour theme*.
+
 
 **Plan, check and document a design** (Prepare → *Project* and *Print quality*):
 - **Ask first:** before building on an empty CAD document, the AI asks up to five questions that change the geometry (what it holds, how it is fixed, size, environment) and says when an off-the-shelf part is the better choice (*Make it anyway* continues). Answers are added to the prompt; follow-up edits don't ask again. Untick *Ask first* to turn it off. The CAD prompts also carry a condensed FDM playbook (minimum walls, hole clearances, overhangs).

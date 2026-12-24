@@ -945,5 +945,7 @@ body:not(:has(#objects li, .plate-tab + .plate-tab)) #clear-all { display: none;
 .theme-pick button[data-theme=orange]::before { background: #c2470a; }
 .theme-pick button[data-theme=teal]::before { background: #0f7c6e; }
 body.dragging::after { content: 'Drop to import'; position: fixed; inset: 10px; z-index: 500; display: grid; place-items: center; pointer-events: none; font-size: 22px; font-weight: 700; background: color-mix(in srgb, var(--bg) 82%, transparent); border: 3px dashed var(--accent-text); }
+dialog.ask { width: min(360px, calc(100vw - 28px)); padding: 16px; background: var(--panel); color: var(--text); border: 1px solid var(--line2); }
+dialog.ask label { margin-bottom: 12px; }
 /* bars, panels and dividers run edge to edge */
 header, #status, #left, #right, .hgroup, .tgroup, .fc-group, #fc .fc-panel { border-radius: 0 !important; }

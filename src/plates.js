@@ -2,6 +2,7 @@
 // and events.js; the others keep their meshes out of the scene. Undo, scene files and 3MF cover all of them.
 import * as THREE from 'three';
 import * as events from './events.js';
+import { askText } from './ask.js';
 import { addMenu, longPress } from './ctxmenu.js';
 
 const $ = id => document.getElementById(id);
@@ -118,9 +119,10 @@ export function remove(id) {
   render();
 }
 
-function rename(id) {
-  const p = list[indexOf(id)], name = prompt('Plate name', label(id));
-  if (name === null) return;
+async function rename(id) {
+  const p = list[indexOf(id)], name = await askText('Plate name', label(id));
+  // the plate may have been deleted while the dialog was open
+  if (name === null || !list.includes(p)) return;
   p.name = name.trim().slice(0, 40);
   ctx.pushHistory();
   render();

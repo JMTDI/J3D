@@ -11,6 +11,7 @@ import * as prepare from './prepare.js';
 import * as plates from './plates.js';
 import { addMenu, longPress, showMenu } from './ctxmenu.js';
 import { pickFile } from './pick.js';
+import { askText } from './ask.js';
 import * as analysis from './fc/analysis.js';
 import { createFeatures } from './fc/features.js';
 
@@ -404,7 +405,7 @@ async function editSketch(name) {
 
 // ---------- right-click / long-press menu ----------
 async function rename(name) {
-  const o = byName(name), v = o && (prompt('Name', o.label) || '').trim();
+  const o = byName(name), v = o && (await askText('Name', o.label) || '').trim();
   if (v && v !== o.label) await act(() => call('label', { obj: name, label: v }));
 }
 
@@ -514,7 +515,7 @@ async function projectDialog() {
 async function saveProject(ask) {
   let name = current.name;
   if (ask || !name) {
-    name = (prompt('Project name', name || 'my-design') || '').trim();
+    name = (await askText('Project name', name || 'my-design') || '').trim();
     if (!name) return;
     const saved = (await act(() => call('projects')))?.projects || [];
     if (name !== current.name && saved.some(p => p.name === name) && !confirm(`Replace the saved project "${name}"?`)) return;

@@ -162,6 +162,31 @@ describe('the app', { skip, timeout: 600000 }, () => {
     assert.deepEqual(errors, []);
   });
 
+  test('the plate is still there after a reload, and Clear all can be undone', async () => {
+    const plate = () => run(`[...document.querySelectorAll('#objects li')].map(l => l.textContent).join()`);
+    const tabs = () => run(`document.querySelectorAll('.plate-tab').length`);
+    const reload = async () => {
+      await send('Page.reload');
+      await sleep(1000);
+      await waitFor(() => run(`!!window.__fc && window.__fc.state.ready`), 180);
+      await run(`document.querySelector('#tabs button[data-ws=prepare]').click()`);
+    };
+    await run(`document.querySelector('#tabs button[data-ws=prepare]').click()`);
+    const [before, plates] = [await plate(), await tabs()];
+    assert.ok(before);
+    await sleep(1000);
+    await reload();
+    // the imported shapes come back too, not just their names
+    await waitFor(async () => await plate() === before, 30);
+    assert.equal(await tabs(), plates);
+    assert.ok(await run(`import('/src/orca.js').then(m => m.buildPlate().plate.objects[0].volumes[0].tris.length > 100)`));
+    await run(`window.confirm = () => true; document.getElementById('clear-all').click()`);
+    assert.equal(await plate(), '');
+    await run(`document.getElementById('undo').click()`);
+    assert.equal(await plate(), before);
+    assert.deepEqual(errors, []);
+  });
+
   test('an idle view is not redrawn all the time', async () => {
     await run(`document.querySelector('#tabs button[data-ws=prepare]').click()`);
     await sleep(2000);

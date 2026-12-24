@@ -115,16 +115,22 @@ async function start() {
 
 // Queued like any other request, and only ever saves the document that is loaded: a restarted FreeCAD is still
 // empty until it has reopened the autosave. Not pushed back by further edits, so it can't be postponed forever.
+function autosave() {
+  const job = queue.then(async () => {
+    await mkdir(join(AUTOSAVE, '..'), { recursive: true });
+    return proc && send('save', { path: AUTOSAVE }, 180000);
+  });
+  return queue = job.catch(() => {});
+}
+
 function scheduleAutosave() {
-  if (autosaveTimer) return;
-  autosaveTimer = setTimeout(() => {
-    autosaveTimer = null;
-    const job = queue.then(async () => {
-      await mkdir(join(AUTOSAVE, '..'), { recursive: true });
-      return proc && send('save', { path: AUTOSAVE }, 180000);
-    });
-    queue = job.catch(() => {});
-  }, 2500);
+  autosaveTimer ||= setTimeout(() => { autosaveTimer = null; autosave(); }, 2500);
+}
+
+// saves what is still waiting, before the desktop app quits
+export async function flushFreecad() {
+  if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; autosave(); }
+  await queue;
 }
 
 const safeName = n => String(n || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '').slice(0, 80);
