@@ -16,6 +16,7 @@ const lan = !!process.env.J3D_LAN;
 export default {
   plugins: [plugin()],
   // .ts.net is this computer's Tailscale name, used with `tailscale serve`
-  server: { host: lan ? true : 'localhost', allowedHosts: lan ? true : ['.ts.net'] },
-  preview: { host: lan ? true : 'localhost', allowedHosts: lan ? true : ['.ts.net'] },
+  // the desktop app and other computers look for J3D on 6978, however it was started
+  server: { port: 6978, host: lan ? true : 'localhost', allowedHosts: lan ? true : ['.ts.net'] },
+  preview: { port: 6978, host: lan ? true : 'localhost', allowedHosts: lan ? true : ['.ts.net'] },
 };

@@ -199,6 +199,20 @@ describe('the app', { skip, timeout: 600000 }, () => {
     assert.deepEqual(errors, []);
   });
 
+  test('a change made just before the page closes is saved', async () => {
+    const count = () => run(`document.getElementById('objects').children.length`);
+    await run(`document.querySelector('#tabs button[data-ws=prepare]').click()`);
+    for (let round = 0; round < 3; round++) {
+      const before = await count();
+      // no time for the delayed save
+      await run(`document.querySelector('#objects li').click(); document.getElementById('duplicate').click(); setTimeout(() => location.reload())`);
+      await sleep(1000);
+      await waitFor(() => run(`!!window.__fc && window.__fc.state.ready`), 180);
+      await waitFor(async () => await count() === before + 1, 20);
+    }
+    assert.deepEqual(errors, []);
+  });
+
   test('an idle view is not redrawn all the time', async () => {
     await run(`document.querySelector('#tabs button[data-ws=prepare]').click()`);
     await sleep(2000);
