@@ -96,13 +96,14 @@ export function bestDown(tris, extra = () => 0) {
 
 const centre = m => new THREE.Box3().setFromObject(m, true).getCenter(new THREE.Vector3());
 
-// Turns a mesh (and the region boxes and blockers inside it) so it rests on its best face. True if it moved.
-export function orientMesh(m, extra) {
+// Turns a mesh (and the region boxes and blockers inside it, or those given) so it rests on its best face.
+// True if it moved.
+export function orientMesh(m, extra, own) {
   const { down, turn } = bestDown(worldTris(m), extra);
   if (turn < 1e-3) return false;
   const q = new THREE.Quaternion().setFromUnitVectors(down, DOWN);
   const before = new THREE.Box3().setFromObject(m, true), pivot = before.getCenter(new THREE.Vector3());
-  const helpers = m.userData.role ? [] : ctx.meshes.filter(h => h.userData.role && before.containsPoint(centre(h)));
+  const helpers = own ?? (m.userData.role ? [] : ctx.meshes.filter(h => h.userData.role && before.containsPoint(centre(h))));
   const turnAbout = o => {
     o.position.sub(pivot).applyQuaternion(q).add(pivot);
     o.quaternion.premultiply(q);

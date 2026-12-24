@@ -236,10 +236,12 @@ function bridge() {
   };
   // the print monitor's timer follows the server, so restarts never leave one behind
   const watchPrinters = s => { s.httpServer?.once('listening', monitor.start); s.httpServer?.once('close', monitor.stop); };
+  // the live-reload websocket never reaches the middleware, yet it can read the app's files: same password rule
+  const guardSocket = s => s.httpServer?.prependListener('upgrade', (req, socket) => { if (!auth.allowed(req)) socket.destroy(); });
   return {
     name: 'j3d-bridge',
-    configureServer(s) { prepareData(); s.middlewares.use(handler); startDownloads(); watchPrinters(s); s.httpServer?.once('listening', () => announce(s.config.server.port)); s.httpServer?.once('close', stopFreecad); },
-    configurePreviewServer(s) { prepareData(); s.middlewares.use(handler); startDownloads(); watchPrinters(s); s.httpServer?.once('listening', () => announce(s.config.preview.port)); s.httpServer?.once('close', stopFreecad); },
+    configureServer(s) { prepareData(); guardSocket(s); s.middlewares.use(handler); startDownloads(); watchPrinters(s); s.httpServer?.once('listening', () => announce(s.config.server.port)); s.httpServer?.once('close', stopFreecad); },
+    configurePreviewServer(s) { prepareData(); guardSocket(s); s.middlewares.use(handler); startDownloads(); watchPrinters(s); s.httpServer?.once('listening', () => announce(s.config.preview.port)); s.httpServer?.once('close', stopFreecad); },
   };
 }
 

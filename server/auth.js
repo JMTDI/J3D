@@ -39,20 +39,25 @@ function signedIn(req) {
   return !!mac && +expires > Date.now() / 1000 && same(Buffer.from(mac, 'hex'), Buffer.from(sign(expires), 'hex'));
 }
 
-// wrong guesses from one address: five a minute
-const failures = new Map();
-const who = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim();
-const recent = address => (failures.get(address) || []).filter(t => Date.now() - t < 60000);
+const loopback = a => /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(a || '');
+// only a proxy on this computer (tailscale serve) may say whom it is asking for; anyone else could make it up
+const who = req => {
+  const from = req.socket.remoteAddress, via = loopback(from) && req.headers['x-forwarded-for'];
+  return String(via || from).split(',').pop().trim();
+};
+// wrong guesses: five a minute from one address, thirty from all of them together
+let tries = [];
 
 async function login(req, res, password) {
-  const address = who(req), tries = recent(address);
-  if (tries.length >= 5) return reply(res, 429, { error: 'Too many tries. Wait a minute.' });
+  const address = who(req);
+  tries = tries.filter(t => Date.now() - t.at < 60000);
+  if (tries.length >= 30 || tries.filter(t => t.address === address).length >= 5) return reply(res, 429, { error: 'Too many tries. Wait a minute.' });
   // counted before the slow hash, so a burst can't all get in
-  failures.set(address, [...tries, Date.now()]);
+  tries.push({ address, at: Date.now() });
   if (!saved.hash || !same(await derive(String(password).slice(0, 200), saved.salt, 32), Buffer.from(saved.hash, 'hex'))) {
     return reply(res, 401, { error: 'Wrong password' });
   }
-  failures.delete(address);
+  tries = tries.filter(t => t.address !== address);
   const expires = Math.floor(Date.now() / 1000) + AGE;
   const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE}=${expires}.${sign(expires)}; Path=/; Max-Age=${AGE}; HttpOnly; SameSite=Strict${secure}`);
@@ -82,9 +87,11 @@ if(r.ok)location.reload();else document.querySelector('p').textContent=(await r.
 // icons and the manifest are fetched without the cookie, and say nothing
 const PUBLIC = /^\/(favicon\.svg|apple-touch-icon\.png|icon-\d+\.png|manifest\.webmanifest)$/;
 
+export const allowed = req => !enabled() || here(req) || signedIn(req);
+
 // Runs before everything else the server does. Returns true when it has answered the request.
 export async function gate(req, res, pathname) {
-  if (!enabled() || PUBLIC.test(pathname) || here(req) || signedIn(req)) return false;
+  if (PUBLIC.test(pathname) || allowed(req)) return false;
   if (pathname === '/api/login' && req.method === 'POST') {
     try { await login(req, res, JSON.parse(await readBody(req)).password); } catch { if (!res.writableEnded) reply(res, 400, { error: 'bad request' }); }
     return true;

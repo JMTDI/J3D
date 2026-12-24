@@ -111,6 +111,36 @@ function addHalf(source, printer, name) {
   return ctx.addPart({ type: 'mesh', cadId: id, name, position: c.toArray(), color: '#' + source.material.color.getHexString(), orca }, false);
 }
 
+const box = o => new THREE.Box3().setFromObject(o, true);
+const middle = o => box(o).getCenter(new THREE.Vector3());
+const shift = (objects, by) => { for (const o of objects) { o.position.add(by); o.updateMatrixWorld(true); } };
+
+// Region boxes and blockers in the cut part go with the halves; one that crosses the cut becomes one for each.
+// Called while the halves are still where the part was. Returns [lower's, upper's].
+function shareRegions(regions, halves, plane) {
+  const { world: k, sign } = AXES[axis], mine = [[], []];
+  // the stretch of the cut axis each half is on; along Y the printer and the screen run opposite ways
+  const sides = sign > 0 ? [[-Infinity, plane], [plane, Infinity]] : [[plane, Infinity], [-Infinity, plane]];
+  for (const r of regions) {
+    const b = box(r), reaches = sides.map(([from, to]) => Math.min(b.max.getComponent(k), to) - Math.max(b.min.getComponent(k), from) > 0.05);
+    let kept = false;
+    halves.forEach((half, i) => {
+      if (!reaches[i]) return;
+      const whole = box(half);
+      if (!reaches[1 - i] && whole.containsPoint(middle(r))) { mine[i].push(r); kept = true; return; }
+      // a region only counts when its middle is inside the part, so it is trimmed to this half
+      const piece = b.clone().intersect(whole);
+      piece.min.setComponent(k, Math.max(piece.min.getComponent(k), sides[i][0]));
+      piece.max.setComponent(k, Math.min(piece.max.getComponent(k), sides[i][1]));
+      const size = piece.getSize(new THREE.Vector3());
+      if (piece.isEmpty() || Math.min(size.x, size.y, size.z) < 0.5) return;
+      mine[i].push(ctx.addPart({ type: 'box', name: r.userData.name, role: r.userData.role, position: piece.getCenter(new THREE.Vector3()).toArray(), size: size.toArray(), color: '#ffffff', orca: structuredClone(r.userData.orca) }, false));
+    });
+    if (!kept) ctx.removeMesh(r);
+  }
+  return mine;
+}
+
 async function cut() {
   const m = target;
   if (!m || working) return;
@@ -125,28 +155,37 @@ async function cut() {
     if (target !== m) return;
     const result = splitSolid(wasm, toPrinter(worldTris(m)), { axis, at, pegs });
     const name = m.userData.name;
+    // the ones the slicer would give to this part
+    const solids = ctx.solids(), boxes = solids.map(box);
+    const inside = ctx.meshes.filter(h => h.userData.role && solids[boxes.findIndex(b => b.containsPoint(middle(h)))] === m);
+    const { world: k, sign } = AXES[axis], plane = sign > 0 ? box(m).min.getComponent(k) + at : box(m).max.getComponent(k) - at;
     const lower = addHalf(m, result.lower, `${name} ${halves[0]}`), upper = addHalf(m, result.upper, `${name} ${halves[1]}`);
     for (const half of [lower, upper]) paint.transfer(m, half);
     close();
+    const regions = shareRegions(inside, [lower, upper], plane);
     ctx.removeMesh(m);
+    const start = [lower, upper].map(h => h.position.clone());
     // pull the halves apart so both can be seen and printed
-    const box = o => new THREE.Box3().setFromObject(o, true);
     if (axis === 'z') upper.position.x += box(upper).getSize(new THREE.Vector3()).x + 6;
     else {
-      const k = AXES[axis].world, apart = (result.pegs ? pegs.length : 0) / 2 + 4;
-      lower.position.setComponent(k, lower.position.getComponent(k) - apart * AXES[axis].sign);
-      upper.position.setComponent(k, upper.position.getComponent(k) + apart * AXES[axis].sign);
+      const apart = (result.pegs ? pegs.length : 0) / 2 + 4;
+      lower.position.setComponent(k, lower.position.getComponent(k) - apart * sign);
+      upper.position.setComponent(k, upper.position.getComponent(k) + apart * sign);
     }
-    // from the lower half towards the upper one, which is where the pegs point
-    const up = new THREE.Vector3().setComponent(AXES[axis].world, AXES[axis].sign);
-    // pegs print best standing straight up, and can't print at all pointing into the bed
-    const upright = d => (d.dot(up) < -0.99 ? 0 : d.dot(up) > 0.5 ? 1 : 0.2);
-    for (const half of [lower, upper]) {
+    [lower, upper].forEach((half, i) => {
       half.updateMatrixWorld(true);
       half.position.y -= box(half).min.y;
       half.updateMatrixWorld(true);
-      if ($('cut-lay').checked) orientMesh(half, half === lower && result.pegs ? upright : undefined);
-    }
+      shift(regions[i], half.position.clone().sub(start[i]));
+    });
+    // from the lower half towards the upper one, which is where the pegs point
+    const up = new THREE.Vector3().setComponent(k, sign);
+    // pegs print best standing straight up, and can't print at all pointing into the bed
+    const upright = d => (d.dot(up) < -0.99 ? 0 : d.dot(up) > 0.5 ? 1 : 0.2);
+    if ($('cut-lay').checked) [lower, upper].forEach((half, i) => orientMesh(half, i === 0 && result.pegs ? upright : undefined, regions[i]));
+    // laid flat they can reach into each other, which would mix up whose regions are whose
+    const a = box(lower), b = box(upper);
+    if (a.min.x < b.max.x && a.max.x > b.min.x && a.min.z < b.max.z && a.max.z > b.min.z) shift([upper, ...regions[1]], new THREE.Vector3(a.max.x + 6 - b.min.x, 0, 0));
     ctx.select(lower);
     if (crowded()) $('arrange').click(); else ctx.pushHistory();
     const notes = [

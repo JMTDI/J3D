@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
+import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 import { sandbox } from './helpers.js';
 
@@ -52,6 +53,20 @@ test('with a password other devices sign in first; this computer does not', asyn
 test('guessing is slowed down', async () => {
   for (let i = 0; i < 5; i++) assert.equal((await login('nope', '10.1.1.1')).status, 401);
   assert.equal((await login('another one', '10.1.1.1')).status, 429);
+});
+
+test('a forged proxy header does not reset the guess limit', async () => {
+  // another device on the network, claiming to be a different one every time
+  const guess = i => new Promise(done => {
+    const req = Object.assign(Readable.from([JSON.stringify({ password: 'nope' })]), {
+      method: 'POST', socket: { remoteAddress: '192.168.1.50' }, headers: { host: 'pc.local', 'x-forwarded-for': `10.2.0.${i}` },
+    });
+    const res = { setHeader() {}, end() { done(res.statusCode); } };
+    auth.gate(req, res, '/api/login');
+  });
+  const answers = [];
+  for (let i = 0; i < 6; i++) answers.push(await guess(i));
+  assert.deepEqual(answers, [401, 401, 401, 401, 401, 429]);
 });
 
 test('removing the password opens it again', async () => {

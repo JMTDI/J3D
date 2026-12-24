@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { ROOT, freecadRoot, hasFreecad, sandbox, sleep, waitFor } from './helpers.js';
+import { ROOT, box, freecadRoot, hasFreecad, sandbox, sleep, waitFor } from './helpers.js';
 
 const browser = process.env.J3D_BROWSER || ['chromium', 'chromium-browser', 'google-chrome', 'brave-browser']
   .find(b => { try { execFileSync(b, ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } });
@@ -26,7 +27,7 @@ after(async () => {
 });
 
 describe('the app', { skip, timeout: 600000 }, () => {
-  let run, send, chooser;
+  let run, send, chooser, port;
   const errors = [];
 
   test('loads without errors', async () => {
@@ -39,7 +40,7 @@ describe('the app', { skip, timeout: 600000 }, () => {
     let log = '';
     server.stdout.on('data', d => { log += d; });
     server.stderr.on('data', d => { log += d; });
-    const port = await waitFor(() => /127\.0\.0\.1:(\d+)/.exec(log.replace(/\x1b\[[0-9;]*m/g, ''))?.[1], 60)
+    port = await waitFor(() => /127\.0\.0\.1:(\d+)/.exec(log.replace(/\x1b\[[0-9;]*m/g, ''))?.[1], 60)
       .catch(e => { throw new Error(`the server did not start: ${log.slice(-600) || e.message}`); });
 
     const profile = join(home, 'browser');
@@ -104,6 +105,60 @@ describe('the app', { skip, timeout: 600000 }, () => {
     await send('DOM.setFileInputFiles', { files: [file], backendNodeId });
     await waitFor(() => run(`/part/.test(document.getElementById('objects').textContent)`), 20);
     assert.equal(await run(`document.body.dataset.ws`), 'prepare');
+    assert.deepEqual(errors, []);
+  });
+
+  test('with a password, the live-reload websocket is closed to other devices', async () => {
+    // a raw handshake, as a device that never signed in would send it
+    const answer = from => new Promise(done => {
+      const socket = connect(Number(port), '127.0.0.1', () => socket.write([
+        'GET / HTTP/1.1', `Host: 127.0.0.1:${port}`, 'Upgrade: websocket', 'Connection: Upgrade', 'Sec-WebSocket-Version: 13',
+        `Sec-WebSocket-Key: ${Buffer.alloc(16, 1).toString('base64')}`, 'Sec-WebSocket-Protocol: vite-hmr', ...from, '', '',
+      ].join('\r\n')));
+      let text = '';
+      socket.setTimeout(5000, () => socket.destroy());
+      socket.on('data', d => { text += d; socket.destroy(); }).on('error', () => {}).on('close', () => done(text.split('\r\n')[0]));
+    });
+    const password = p => run(`fetch('/api/password', { method: 'POST', body: JSON.stringify({ password: '${p}' }) }).then(r => r.status)`);
+    assert.equal(await password('correct horse'), 200);
+    try {
+      assert.equal(await answer(['X-Forwarded-For: 10.1.1.1']), '');
+      assert.match(await answer([]), /101/);
+    } finally {
+      await password('');
+    }
+  });
+
+  // imports a tall block with two regions in it, cuts it, and returns what each half would be sliced with
+  async function cutWithRegions(regions, axis, at) {
+    const { build3mf } = await import('../server/threemf.js');
+    const volume = ([role, size, pos]) => ({ name: role, role, tris: box(size, pos), settings: {} });
+    const file = join(home, `regions-${axis}.3mf`);
+    writeFileSync(file, build3mf({ bed: { printable_area: ['0x0', '220x0', '220x220', '0x220'], printable_height: '220' }, objects: [{ name: 'tower', volumes: [
+      { name: 'tower', tris: box([20, 20, 40], [100, 100, 0]) }, ...regions.map(volume),
+    ] }] }));
+    await run(`(() => { window.confirm = () => true; document.getElementById('toast').textContent = ''; document.getElementById('vp-model').click();
+      const list = document.getElementById('objects');
+      while (list.children.length) { list.firstElementChild.click(); document.getElementById('delete').click(); } })()`);
+    chooser = null;
+    await send('Runtime.evaluate', { expression: `document.getElementById('ob-open3mf').click()`, userGesture: true });
+    const { backendNodeId } = await waitFor(() => chooser, 10);
+    await send('DOM.setFileInputFiles', { files: [file], backendNodeId });
+    await waitFor(() => run(`document.getElementById('objects').children.length === 3`), 30);
+    await run(`[...document.getElementById('objects').children].find(li => /tower/.test(li.textContent)).click(); document.getElementById('cut-open').click()`);
+    await run(`(() => { document.querySelector('#cut-axis [data-a=${axis}]').click(); const at = document.getElementById('cut-at'); at.value = ${at}; at.dispatchEvent(new Event('input')); document.getElementById('cut-go').click(); })()`);
+    await waitFor(() => run(`/Cut into two parts/.test(document.getElementById('toast').textContent)`), 60);
+    return run(`import('/src/orca.js').then(m => { const { plate, orphans } = m.buildPlate();
+      return { orphans, parts: Object.fromEntries(plate.objects.map(o => [o.name, o.volumes.map(v => v.role).sort().join()])) }; })`);
+  }
+
+  test('cutting a part takes its regions with the halves', async () => {
+    // a blocker across the cut goes to both halves, a modifier above it to the top one
+    assert.deepEqual(await cutWithRegions([['blocker', [10, 10, 10], [105, 105, 15]], ['modifier', [10, 10, 6], [105, 105, 30]]], 'z', 20),
+      { orphans: 0, parts: { 'tower bottom': 'blocker,part', 'tower top': 'blocker,modifier,part' } });
+    // front to back runs the other way on screen
+    assert.deepEqual(await cutWithRegions([['blocker', [10, 4, 10], [105, 101, 15]], ['modifier', [10, 5, 10], [105, 113, 15]]], 'y', 10),
+      { orphans: 0, parts: { 'tower front': 'blocker,part', 'tower back': 'modifier,part' } });
     assert.deepEqual(errors, []);
   });
 

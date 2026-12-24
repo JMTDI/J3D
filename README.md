@@ -88,7 +88,7 @@ The **Check** menu in the CAD toolbar:
 
 - **Plates**: **+** at the bottom of Prepare adds a plate; each has its own objects, pauses and slice. Move a part with **Object → Move to plate**.
 - **Orient** turns the selected part (or all parts) to the position that needs the least support.
-- **Cut** splits a part along X, Y or Z, optionally with pegs and matching holes, and lays the halves flat.
+- **Cut** splits a part along X, Y or Z, optionally with pegs and matching holes, and lays the halves flat. Its modifier and blocker regions go with them; one that crosses the cut is split into a box on each side.
 - **Pauses & colour changes**: after slicing, add a pause or a change to another filament slot at any layer. On a single-extruder printer (Ender-3 V3 SE) a colour change is a pause.
 
 ## Testing
