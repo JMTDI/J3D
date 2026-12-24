@@ -1,37 +1,66 @@
 name: Desktop installers
 
+# Each run downloads and packs several GB on four machines, so it only runs when asked for: push the
+# `installers` branch or a v* tag (or start it from the Actions tab).
 on:
   push:
-    branches: [desktop-app]
+    branches: [installers]
     tags: ['v*']
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
+  # the installers are too big for workflow artifacts; they go to a draft release, which only you can see
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        run: |
+          tag="desktop-v$(node -p 'require("./package.json").version')"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --draft --target "$GITHUB_SHA" --title "J3D desktop ${tag#desktop-v}" \
+            --notes "Installers with OrcaSlicer and FreeCAD inside. Their licences and source links are in the app's tools folder."
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: release
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, name: linux, files: "release/*.AppImage\nrelease/*.deb" }
+          - { os: ubuntu-24.04, name: linux, files: "release/*.AppImage release/*.deb" }
           - { os: windows-latest, name: windows, files: "release/*.exe" }
-          - { os: macos-latest, name: macos, files: "release/*.dmg" }
+          - { os: macos-latest, name: mac-apple, files: "release/*.dmg" }
+          - { os: macos-15-intel, name: mac-intel, files: "release/*.dmg" }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+      # room for the unpacked programs, and the libraries OrcaSlicer's Linux build expects (copied into the app)
+      - if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-0 libopengl0 libegl1 libglx0 libgl1 libsecret-1-0 libmspack0 libsm6 libice6 libwayland-server0 libwayland-egl1 libxkbcommon0
       - run: npm ci
+      - run: npm run tools && rm -rf vendor-tools/downloads
       - run: npm run dist
       - run: node scripts/smoke-desktop.mjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: J3D-${{ matrix.name }}
-          path: ${{ matrix.files }}
-          if-no-files-found: error
+      - run: ls -l release && gh release upload "${{ needs.release.outputs.tag }}" ${{ matrix.files }} --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

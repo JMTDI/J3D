@@ -23,7 +23,9 @@ async function startServer() {
   for (const host of ['127.0.0.1', '[::1]']) {
     if (await hello(`http://${host}:${PORT}`)) { external = true; return (localUrl = `http://${host}:${PORT}`); }
   }
-  const proc = utilityProcess.fork(here('server-process.js'), [], { env: { ...process.env, J3D_LAN: settings.share ? '1' : '' }, serviceName: 'J3D server' });
+  // OrcaSlicer, FreeCAD and the printer profiles travel inside the app (scripts/fetch-tools.mjs)
+  const tools = app.isPackaged ? join(process.resourcesPath, 'tools') : here(`../vendor-tools/${{ win32: 'win', darwin: 'mac' }[process.platform] || 'linux'}-${process.arch}`);
+  const proc = utilityProcess.fork(here('server-process.js'), [], { env: { J3D_TOOLS: tools, ...process.env, J3D_LAN: settings.share ? '1' : '' }, serviceName: 'J3D server' });
   const port = await new Promise((ok, no) => {
     proc.once('message', m => (m.port ? ok(m.port) : no(new Error(m.error))));
     proc.once('exit', code => no(new Error(`the server stopped (${code})`)));

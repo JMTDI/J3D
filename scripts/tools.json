@@ -1,0 +1,30 @@
+{
+  "orca": {
+    "name": "OrcaSlicer",
+    "version": "2.5.4",
+    "license": "AGPL-3.0",
+    "licenseUrl": "https://raw.githubusercontent.com/OrcaSlicer/OrcaSlicer/v2.5.4/LICENSE.txt",
+    "source": "https://github.com/OrcaSlicer/OrcaSlicer/tree/v2.5.4",
+    "base": "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.4/",
+    "files": {
+      "linux-x64": ["OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.4.AppImage", "aea86c5739040cec064a9e39b60ed3ac2eaa9e8955d2f5a72a2dc021cb91f594"],
+      "win-x64": ["OrcaSlicer_Windows_V2.5.4_x64_portable.zip", "8378dc73f1915dd7bb7dae8fcb6c660e6e8aa875e47cdc4ba5340d344bebcf2d"],
+      "mac-x64": ["OrcaSlicer_Mac_universal_V2.5.4.dmg", "f66f3cc9879bdbc829a813a7e7890c62b163a28606b17742aa93426630cc7c64"],
+      "mac-arm64": ["OrcaSlicer_Mac_universal_V2.5.4.dmg", "f66f3cc9879bdbc829a813a7e7890c62b163a28606b17742aa93426630cc7c64"]
+    }
+  },
+  "freecad": {
+    "name": "FreeCAD",
+    "version": "1.1.4",
+    "license": "LGPL-2.1-or-later",
+    "licenseUrl": "https://raw.githubusercontent.com/FreeCAD/FreeCAD/1.1.4/LICENSE",
+    "source": "https://github.com/FreeCAD/FreeCAD/tree/1.1.4",
+    "base": "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/",
+    "files": {
+      "linux-x64": ["FreeCAD_1.1.4-Linux-x86_64-py311.AppImage", "f6dc6ba676e5ac96a565ebc8d657232f94c6158e85b4352141bd1a46f6b43434"],
+      "win-x64": ["FreeCAD_1.1.4-Windows-x86_64-py311.7z", "4828741fc91ee37fafcdb97a1abacb18b04ba451ac4372d9ff7a7349b36f4d6d"],
+      "mac-x64": ["FreeCAD_1.1.4-macOS-x86_64-py311.dmg", "e173d0dcf47a5166b59cbb33adccf54cd751eb9ceaa2c86486230d0d079648c1"],
+      "mac-arm64": ["FreeCAD_1.1.4-macOS-arm64-py311.dmg", "071343b4abb70492b75c973f41eaf1d2528f9b9c7ea018d22a4f46ae14d27ac0"]
+    }
+  }
+}

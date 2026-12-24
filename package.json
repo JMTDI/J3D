@@ -1,6 +1,6 @@
 {
   "name": "j3d",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Design, prepare and print 3D models",
@@ -15,6 +15,7 @@
     "lan": "J3D_LAN=1 vite",
     "serve": "node server/serve.js",
     "desktop": "vite build && electron .",
+    "tools": "node scripts/fetch-tools.mjs",
     "dist": "vite build && electron-builder --publish never",
     "profiles": "node scripts/profiles.mjs",
     "test": "node --test --test-concurrency=1 'tests/*.test.js'"
@@ -23,14 +24,53 @@
     "appId": "io.github.jmtdi.j3d",
     "productName": "J3D",
     "artifactName": "J3D-${version}-${os}-${arch}.${ext}",
-    "directories": { "output": "release", "buildResources": "build" },
-    "files": ["desktop/**", "server/**", "src/**", "dist/**", "forge/freecad/**", "build/icon.png", "package.json", "!**/__pycache__"],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "desktop/**",
+      "server/**",
+      "src/**",
+      "dist/**",
+      "forge/freecad/**",
+      "build/icon.png",
+      "package.json",
+      "!**/__pycache__"
+    ],
     "asar": false,
     "npmRebuild": false,
-    "linux": { "target": ["AppImage", "deb"], "category": "Graphics", "executableName": "j3d", "syncDesktopName": true },
-    "win": { "target": "nsis" },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true },
-    "mac": { "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }], "category": "public.app-category.graphics-design", "identity": "-", "hardenedRuntime": false }
+    "extraResources": [
+      {
+        "from": "vendor-tools/${os}-${arch}",
+        "to": "tools"
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Graphics",
+      "executableName": "j3d",
+      "syncDesktopName": true
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.graphics-design",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "signIgnore": [
+        "/Contents/Resources/tools/"
+      ]
+    }
   },
   "dependencies": {
     "multicast-dns": "^7.2.5"

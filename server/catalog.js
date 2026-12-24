@@ -1,13 +1,13 @@
 // Every printer OrcaSlicer has profiles for. OrcaSlicer 2.5 ships them packed, so their JSON is downloaded once
 // (the matching version from its repository) into ~/.cache/j3d/vendor.
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { cpSync, existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { PRINTERS } from '../src/printers.js';
-import { configHome } from './platform.js';
+import { bundled, configHome } from './platform.js';
 
 const run = promisify(execFile);
 const REPO = 'https://github.com/OrcaSlicer/OrcaSlicer.git', FALLBACK = 'v2.5.4';
@@ -30,14 +30,13 @@ function orcaVersion() {
   return FALLBACK;
 }
 
-export async function download() {
-  await mkdir(ROOT, { recursive: true });
-  const tmp = await mkdtemp(join(ROOT, 'download-'));
+export async function download(version = orcaVersion(), into = VENDORS) {
+  await mkdir(dirname(into), { recursive: true });
+  const tmp = await mkdtemp(join(dirname(into), 'download-'));
   try {
     const repo = join(tmp, 'repo'), out = join(tmp, 'vendor');
     const git = (...args) => run('git', args, { timeout: 900000, maxBuffer: 1e7 });
     const clone = v => git('clone', '-q', '--depth', '1', '--branch', v, '--filter=blob:none', '--no-checkout', REPO, repo);
-    let version = orcaVersion();
     try { await clone(version); } catch (e) {
       if (version === FALLBACK) throw e;
       await rm(repo, { recursive: true, force: true });
@@ -62,11 +61,17 @@ export async function download() {
     }
     if (!vendors) throw new Error('the download held no printer profiles');
     await writeFile(join(out, 'version'), version);
-    await rm(VENDORS, { recursive: true, force: true });
-    await rename(out, VENDORS);
+    await rm(into, { recursive: true, force: true });
+    await rename(out, into);
     index = null;
     return { vendors, version };
   } finally { await rm(tmp, { recursive: true, force: true }); }
+}
+
+// the desktop app carries the profiles, so nothing has to be downloaded on first use
+export function seed() {
+  const from = bundled('profiles');
+  if (from && !installed()) cpSync(from, VENDORS, { recursive: true });
 }
 
 let failedAt = 0;

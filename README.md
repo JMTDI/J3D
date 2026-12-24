@@ -23,11 +23,13 @@ npm run dev
 
 ## Desktop app (Windows, Linux, macOS)
 
-The same J3D in its own window, with no terminal: `J3D-…-win-x64.exe` (Windows), `.AppImage` or `.deb` (Linux), `.dmg` (macOS; `arm64` for Apple chips, `x64` for Intel). GitHub builds them from the **Desktop installers** workflow (Actions tab → latest run → *Artifacts*; a sign-in to the repository is needed). `npm run dist` builds the ones for the computer you are on into `release/`; `npm run desktop` runs the app without packaging it.
+The same J3D in its own window, with no terminal and nothing else to install: `J3D-…-win-x64.exe` (Windows), `.AppImage` or `.deb` (Linux), `.dmg` (macOS; `arm64` for Apple chips, `x64` for Intel). **OrcaSlicer and FreeCAD are inside the app**, with the printer profiles. They are not installed separately, so they get no menu entries or shortcuts of their own, and any copy you already have is left alone. This makes the installers large (around 1 GB).
 
-The installers are not signed, so the system warns the first time: on Windows choose *More info → Run anyway*; on macOS open it once, then *System Settings → Privacy & Security → Open Anyway*. For the AppImage, make it executable (`chmod +x`).
+To build them: push the `installers` branch (or run the **Desktop installers** workflow); GitHub puts them on a draft release, visible to you only. For the computer you are on, `npm run tools` fetches what goes inside (official releases, checked against the checksums in `scripts/tools.json`) and `npm run dist` builds into `release/`. `npm run desktop` runs the app without packaging it.
 
-The app does not include OrcaSlicer or FreeCAD. Install [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer/releases) to slice and [FreeCAD](https://www.freecad.org/downloads.php) 1.0 or newer for the CAD tab (on Linux, the FreeCAD AppImage as `~/AppImages/freecad.appimage`). Downloading profiles for printers beyond the built-in ones also needs `git`. **Windows and macOS builds are new and have not been tried on real machines.**
+The installers are not signed, so the system warns the first time: on Windows choose *More info → Run anyway*; on macOS open it once, then *System Settings → Privacy & Security → Open Anyway*. For the AppImage, make it executable (`chmod +x`). The Linux builds need Ubuntu 24.04 or an equally new system.
+
+OrcaSlicer (AGPL-3.0) and FreeCAD (LGPL-2.1+) run as separate programs inside the app. Their licence texts and source links are in the app's `tools` folder; keep them with any copy you pass on.
 
 **Other computers on the same network** (the app's **Network** menu):
 

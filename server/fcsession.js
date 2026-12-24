@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATA } from './paths.js';
-import { freecadProgram } from './platform.js';
+import { bundled, freecadProgram } from './platform.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const SERVICE = join(here, '..', 'forge', 'freecad', 'j3d_service.py');
@@ -31,8 +31,8 @@ let status = { state: 'idle', freecad: null, error: null };
 
 const sh = (cmd, args, opts = {}) => new Promise((ok, no) => execFile(cmd, args, { maxBuffer: 1 << 24, ...opts }, (e, out, err) => e ? no(new Error(String(err || e.message).slice(-400))) : ok(out)));
 
-// Where FreeCAD lives: an installed copy on Windows and macOS; on Linux an unpacked AppImage (fast to start; extracted
-// once); anywhere, a custom build via J3D_FREECAD_ROOT / J3D_FREECADCMD.
+// Where FreeCAD lives: inside the desktop app; else an installed copy on Windows and macOS, or on Linux an unpacked
+// AppImage (fast to start; extracted once); anywhere, a custom build via J3D_FREECAD_ROOT / J3D_FREECADCMD.
 async function binary() {
   if (process.env.J3D_FREECADCMD) return { cmd: process.env.J3D_FREECADCMD, args: [], env: {} };
   if (process.platform !== 'linux') {
@@ -40,7 +40,7 @@ async function binary() {
     if (!cmd) throw new Error('FreeCAD not found. Install FreeCAD 1.0 or newer, or set J3D_FREECADCMD to its freecadcmd program');
     return { cmd, args: [], env: {} };
   }
-  const root = process.env.J3D_FREECAD_ROOT || join(CACHE, 'squashfs-root');
+  const root = process.env.J3D_FREECAD_ROOT || bundled('freecad') || join(CACHE, 'squashfs-root');
   if (!existsSync(join(root, 'AppRun'))) {
     const app = APPIMAGE();
     if (!app) throw new Error('FreeCAD not found. Put the AppImage at ~/AppImages/freecad.appimage or set J3D_FREECAD / J3D_FREECAD_ROOT / J3D_FREECADCMD');
@@ -214,6 +214,6 @@ export async function meshFile(name, data) {
 }
 
 export const fcStatus = () => ({ ...status, service: existsSync(SERVICE), installed: !!process.env.J3D_FREECADCMD || (process.platform === 'linux'
-  ? existsSync(join(process.env.J3D_FREECAD_ROOT || join(CACHE, 'squashfs-root'), 'AppRun')) || !!APPIMAGE() : !!freecadProgram()) });
+  ? existsSync(join(process.env.J3D_FREECAD_ROOT || bundled('freecad') || join(CACHE, 'squashfs-root'), 'AppRun')) || !!APPIMAGE() : !!freecadProgram()) });
 
 export function stopFreecad() { clearTimeout(autosaveTimer); autosaveTimer = null; proc?.kill(); }
