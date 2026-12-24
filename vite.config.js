@@ -7,6 +7,7 @@ import { lookup, research } from './server/research.js';
 import * as catalog from './server/catalog.js';
 import { exportFile, fcStatus, importFile, meshFile, rpc, stopFreecad } from './server/fcsession.js';
 import { access, announce } from './server/access.js';
+import * as auth from './server/auth.js';
 import { isLocal, startDownloads, subscribe, take } from './server/downloads.js';
 import { readPrefs, writePrefs } from './server/prefs.js';
 import * as printjobs from './server/printjobs.js';
@@ -30,11 +31,20 @@ function bridge() {
     // parsed against a fixed origin: a path starting with // would otherwise be read as a host, and throw
     let url;
     try { url = new URL('http://x' + req.url); } catch { return next(); }
+    // with a password set, nothing at all is served to another device that hasn't given it
+    if (await auth.gate(req, res, url.pathname)) return;
     if (!url.pathname.startsWith('/api/')) return next();
     // These endpoints run local programs: this machine is trusted; other devices on the home network (an iPad) need J3D_LAN=1.
     const gate = access(req);
     if (gate) return json(res, gate.code, gate.body);
     try {
+      if (url.pathname === '/api/password') {
+        if (req.method === 'POST') {
+          if (!auth.here(req)) return json(res, 403, { error: 'Set the password on the computer running J3D' });
+          await auth.setPassword(String(JSON.parse((await body(req)).toString() || '{}').password || ''));
+        }
+        return json(res, 200, { on: auth.enabled(), here: auth.here(req) });
+      }
       // alerts and print watcher, spools, print history
       if (await printjobs.handle(url, req, res, { body, json })) return;
       if (url.pathname === '/api/prefs') {

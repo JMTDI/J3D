@@ -17,6 +17,7 @@ import { detectLocal, listModels } from './ai.js';
 import { webSearch } from './websearch.js';
 import { autoName, bounds, download, flashforgeDetail, sendFlashforge, toGLB, toOBJ, toSTL } from './print.js';
 import { frameGate } from './redraw.js';
+import * as password from './password.js';
 import { PRINTERS, fetchPrinter, printerOf } from './printers.js';
 import * as transform from './transform.js';
 import * as fleet from './fleet.js';
@@ -463,7 +464,8 @@ $('send-gcode').onclick = () => {
     } catch (e) { toast('Printer error: ' + e.message, 6000); }
   });
 };
-$('settings').onclick = () => $('settings-dlg').showModal();
+$('settings').onclick = () => { $('settings-dlg').showModal(); password.show(); };
+password.init(toast);
 $('settings-dlg').addEventListener('close', () => {
   saveSettings();
   if ($('ai-url').value.trim() && localStorage.getItem('j3d-offline') !== '1') $('model-refresh').click();

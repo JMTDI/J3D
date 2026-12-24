@@ -354,6 +354,10 @@
       <label>Model <input id="ai-model" list="ai-model-list" placeholder="(server default)" /></label>
       <datalist id="ai-model-list"></datalist>
       <p class="muted" id="ai-msg">Settings are saved on the computer running J3D and shared with your other devices. Leave the URL blank to turn AI off.</p>
+      <h4>Password</h4>
+      <label>Password for other devices <input id="pw-new" type="password" autocomplete="new-password" maxlength="200" placeholder="at least 6 characters" /></label>
+      <div class="two"><button id="pw-set" type="button">Set password</button><button id="pw-remove" type="button" class="danger" hidden>Remove</button></div>
+      <p class="muted" id="pw-msg"></p>
       <h4>Web search</h4>
       <label>Serper.dev API key <input id="search-key" type="password" autocomplete="off" placeholder="(uses SERPER_API_KEY from the server if blank)" /></label>
       <div class="two"><button id="search-test" type="button">Test search</button><span></span></div>

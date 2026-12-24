@@ -1,6 +1,7 @@
-// Who may call /api/*: this machine always; other devices on the home network when J3D_LAN=1 (no PIN); your own
-// devices through `tailscale serve`, which forwards to localhost. The endpoints run local programs, so requests from
-// outside private address ranges, or carrying a foreign Host header (DNS rebinding), are still refused.
+// Who may call /api/*: this machine always; other devices on the home network when J3D_LAN=1; your own devices
+// through `tailscale serve`, which forwards to localhost. A password, if one is set, is checked first (auth.js).
+// The endpoints run local programs, so requests from outside private address ranges, or carrying a foreign Host
+// header (DNS rebinding), are still refused.
 import { publish } from './mdns.js';
 import { networkInterfaces } from 'node:os';
 

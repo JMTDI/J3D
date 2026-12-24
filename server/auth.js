@@ -1,0 +1,103 @@
+// Optional password for other devices. Off until one is set, and only the computer running J3D can set or remove it,
+// so forgetting it never locks you out: that computer is not asked.
+import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { isLocal } from './downloads.js';
+import { writeAtomic } from './jsonfile.js';
+import { DATA } from './paths.js';
+
+const FILE = join(DATA, 'auth.json');
+const COOKIE = 'j3d_session', AGE = 365 * 86400;
+const derive = promisify(scrypt);
+let saved = null;
+try { saved = JSON.parse(readFileSync(FILE, 'utf8')); } catch (e) {
+  // a damaged file must not silently drop the password
+  if (e.code !== 'ENOENT') saved = { salt: '', hash: '', secret: randomBytes(32).toString('hex') };
+}
+
+export const enabled = () => !!saved;
+// this computer itself; a proxy on it (tailscale serve) is someone else
+export const here = req => isLocal(req) && !/\.ts\.net(:\d+)?$/i.test(req.headers.host || '');
+
+export async function setPassword(password) {
+  if (!password) { saved = null; return rm(FILE, { force: true }); }
+  if (password.length < 6 || password.length > 200) throw new Error('Use a password of 6 to 200 characters');
+  const salt = randomBytes(16).toString('hex');
+  // a new secret signs out every device
+  saved = { salt, hash: (await derive(password, salt, 32)).toString('hex'), secret: randomBytes(32).toString('hex') };
+  await writeAtomic(FILE, JSON.stringify(saved));
+}
+
+const same = (a, b) => a.length === b.length && timingSafeEqual(a, b);
+const sign = expires => createHmac('sha256', saved.secret).update(String(expires)).digest('hex');
+
+function signedIn(req) {
+  const [, expires, mac] = new RegExp(`(?:^|;\\s*)${COOKIE}=(\\d+)\\.([0-9a-f]{64})`).exec(req.headers.cookie || '') || [];
+  return !!mac && +expires > Date.now() / 1000 && same(Buffer.from(mac, 'hex'), Buffer.from(sign(expires), 'hex'));
+}
+
+// wrong guesses from one address: five a minute
+const failures = new Map();
+const who = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim();
+const recent = address => (failures.get(address) || []).filter(t => Date.now() - t < 60000);
+
+async function login(req, res, password) {
+  const address = who(req), tries = recent(address);
+  if (tries.length >= 5) return reply(res, 429, { error: 'Too many tries. Wait a minute.' });
+  // counted before the slow hash, so a burst can't all get in
+  failures.set(address, [...tries, Date.now()]);
+  if (!saved.hash || !same(await derive(String(password).slice(0, 200), saved.salt, 32), Buffer.from(saved.hash, 'hex'))) {
+    return reply(res, 401, { error: 'Wrong password' });
+  }
+  failures.delete(address);
+  const expires = Math.floor(Date.now() / 1000) + AGE;
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${COOKIE}=${expires}.${sign(expires)}; Path=/; Max-Age=${AGE}; HttpOnly; SameSite=Strict${secure}`);
+  reply(res, 200, { ok: true });
+}
+
+function reply(res, code, data) {
+  res.statusCode = code;
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(data));
+}
+
+const readBody = req => new Promise((done, fail) => {
+  let text = '';
+  req.on('data', d => { text += d; if (text.length > 2000) { req.destroy(); fail(new Error('too long')); } }).on('end', () => done(text)).on('error', fail);
+});
+
+const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>J3D</title>
+<style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#1a1a1a;color:#e4e4e4;font:15px system-ui,sans-serif}
+form{width:min(300px,calc(100vw - 40px));display:flex;flex-direction:column;gap:10px}h1{margin:0;font-size:20px}
+input,button{font:inherit;font-size:16px;padding:10px;border-radius:3px;border:1px solid #3a3a3a;background:#262626;color:inherit}
+button{background:#107a6c;border-color:#107a6c;color:#fff}p{margin:0;color:#e5534b;min-height:1.3em}</style>
+<form><h1>J3D</h1><input type="password" name="password" placeholder="Password" autocomplete="current-password" required autofocus><button>Sign in</button><p></p></form>
+<script>document.querySelector('form').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:e.target.password.value})});
+if(r.ok)location.reload();else document.querySelector('p').textContent=(await r.json().catch(()=>({}))).error||'Could not sign in'}</script></html>`;
+
+// icons and the manifest are fetched without the cookie, and say nothing
+const PUBLIC = /^\/(favicon\.svg|apple-touch-icon\.png|icon-\d+\.png|manifest\.webmanifest)$/;
+
+// Runs before everything else the server does. Returns true when it has answered the request.
+export async function gate(req, res, pathname) {
+  if (!enabled() || PUBLIC.test(pathname) || here(req) || signedIn(req)) return false;
+  if (pathname === '/api/login' && req.method === 'POST') {
+    try { await login(req, res, JSON.parse(await readBody(req)).password); } catch { if (!res.writableEnded) reply(res, 400, { error: 'bad request' }); }
+    return true;
+  }
+  if (req.method === 'GET' && !pathname.startsWith('/api/') && /text\/html/.test(req.headers.accept || '')) {
+    res.statusCode = 401;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(PAGE);
+  } else {
+    // tells an app that is already open to show the sign-in page
+    res.setHeader('X-J3D-Signin', '1');
+    reply(res, 401, { error: 'sign in to use J3D' });
+  }
+  return true;
+}
