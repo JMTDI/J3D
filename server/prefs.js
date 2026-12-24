@@ -3,8 +3,9 @@
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { DATA } from './paths.js';
 
-const FILE = join(homedir(), '.cache', 'j3d', 'prefs.json');
+const FILE = join(DATA, 'prefs.json');
 let state = null, loading = null, queue = Promise.resolve();
 
 // read once: two first requests reading separately would each get their own copy, and one write would be lost
@@ -63,7 +64,8 @@ export function writePrefs({ set = {}, del = [], base = {} }) {
     if (changed) {
       s.rev++;
       await mkdir(join(FILE, '..'), { recursive: true });
-      await writeFile(FILE + '.tmp', JSON.stringify(s));
+      // holds API keys and printer codes
+      await writeFile(FILE + '.tmp', JSON.stringify(s), { mode: 0o600 });
       await rename(FILE + '.tmp', FILE);
     }
     return { rev: s.rev };

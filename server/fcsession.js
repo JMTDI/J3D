@@ -5,12 +5,13 @@ import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { DATA } from './paths.js';
 
 const here = new URL('.', import.meta.url).pathname;
 const SERVICE = join(here, '..', 'forge', 'freecad', 'j3d_service.py');
 const CACHE = join(homedir(), '.cache', 'j3d', 'freecad');
 export const PROJECTS = process.env.J3D_PROJECTS || join(homedir(), 'J3D-projects');
-const AUTOSAVE = join(CACHE, 'autosave.FCStd');
+const AUTOSAVE = join(DATA, 'cad', 'autosave.FCStd');
 const APPIMAGE = () => [process.env.J3D_FREECAD, join(homedir(), 'AppImages/freecad.appimage')].filter(Boolean).find(p => existsSync(p) && /appimage$/i.test(p));
 const MUTATING = new Set(['add', 'boolean', 'fillet', 'sketch', 'extrude', 'set', 'label', 'visible', 'color', 'delete', 'exec', 'undo', 'redo', 'import', 'new']);
 const METHODS = new Set([...MUTATING, 'ping', 'state', 'tree', 'mesh', 'recompute', 'params', 'sketch_solve', 'sketch_load', 'faces']);
@@ -110,7 +111,10 @@ function scheduleAutosave() {
   if (autosaveTimer) return;
   autosaveTimer = setTimeout(() => {
     autosaveTimer = null;
-    const job = queue.then(() => proc && send('save', { path: AUTOSAVE }, 180000));
+    const job = queue.then(async () => {
+      await mkdir(join(AUTOSAVE, '..'), { recursive: true });
+      return proc && send('save', { path: AUTOSAVE }, 180000);
+    });
     queue = job.catch(() => {});
   }, 2500);
 }

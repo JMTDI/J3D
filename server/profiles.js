@@ -2,9 +2,10 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { unzip } from './threemf.js';
+import { DATA } from './paths.js';
 
-// Profiles imported from OrcaSlicer (or Bambu Studio) live next to J3D's other cache files.
-const ROOT = join(homedir(), '.cache', 'j3d', 'profiles');
+// Profiles imported from OrcaSlicer (or Bambu Studio), made by the AI or by calibration.
+const ROOT = join(DATA, 'profiles');
 export const userDir = kind => join(ROOT, kind);
 // Presets saved in the computer's real OrcaSlicer (~/.config/OrcaSlicer/user/<account>/<kind>) are used as they are.
 const ORCA_USER = join(homedir(), '.config', 'OrcaSlicer', 'user');

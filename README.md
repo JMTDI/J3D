@@ -43,13 +43,15 @@ The **CAD** tab is the default. It drives a persistent, real FreeCAD document (h
 
 **Use it from an iPad (or any device on your network):** start the server on the computer with `npm run lan` and open the printed URL (or `http://3d.local:6978/`) in Safari. There is no PIN: any device on your home network (private address ranges only, and a matching `Host` header) can use it, so only run it on a network you trust. Requests made by other websites are refused. The FreeCAD `exec` step runs Python as you. Slicing, FreeCAD and the printer connection all stay on that computer. Choose Share → Add to Home Screen for a full-screen app; the status bar is opaque so the header is never covered (re-add the icon after changing this).
 
-**Settings sync:** printer address / serial / key, slicer edits, filament slots, API keys, parts list and the other saved settings are stored on the computer (`~/.cache/j3d/prefs.json`) and shared by every device. A device that was changed elsewhere shows a Reload bar. Layout choices (AI panel open, navigation style, open sections) stay per device. Printer fields that are still empty are filled from the printer preset in the computer's real OrcaSlicer, and the filament and process presets saved in real OrcaSlicer (`~/.config/OrcaSlicer/user`) appear in the slicer pickers.
+**Settings sync:** printer address / serial / key, slicer edits, filament slots, API keys, parts list and the other saved settings are stored on the computer (`prefs.json` in the data folder, below) and shared by every device. A device that was changed elsewhere shows a Reload bar. Layout choices (AI panel open, navigation style, open sections) stay per device. Printer fields that are still empty are filled from the printer preset in the computer's real OrcaSlicer, and the filament and process presets saved in real OrcaSlicer (`~/.config/OrcaSlicer/user`) appear in the slicer pickers.
 
 With `npm run lan` the server also announces itself as `3d.local` (override with `J3D_HOST`), so `http://3d.local:6978/` works on an iPad or Mac without knowing the IP; the raw IP is printed too. To start it automatically at login: put a user unit like `~/.config/systemd/user/j3d.service` (`J3D_LAN=1`, `node node_modules/vite/bin/vite.js --port 6978 --strictPort`, working directory = this repo) and run `systemctl --user enable --now j3d`. Give the computer a fixed address (router DHCP reservation, or `nmcli con mod <wifi> ipv4.method manual ipv4.addresses <ip>/24 ipv4.gateway <router> ipv4.dns <router>`) so the IP fallback keeps working.
 
 **Tailscale** (private, encrypted access from your own devices, at home or away): run `sudo tailscale up` and sign in, then `sudo tailscale serve --bg 6978`, which prints an `https://<computer>.<tailnet>.ts.net` address. Install Tailscale on each device with the same account. J3D has no PIN, so anyone on your tailnet can use it; don't use `tailscale funnel`, which would expose it to the internet. Start J3D without `J3D_LAN=1` to close plain home-network access and keep only this computer and Tailscale.
 
-Environment: `J3D_FREECAD` (AppImage), `J3D_FREECAD_ROOT` / `J3D_FREECADCMD` (an extracted or installed FreeCAD), `J3D_LAN=1`, `J3D_PROJECTS`. The AppImage is extracted once to `~/.cache/j3d/freecad`.
+Environment: `J3D_FREECAD` (AppImage), `J3D_FREECAD_ROOT` / `J3D_FREECADCMD` (an extracted or installed FreeCAD), `J3D_LAN=1`, `J3D_PROJECTS`, `J3D_DATA`. The AppImage is extracted once to `~/.cache/j3d/freecad`.
+
+**Where your data is:** `~/.local/share/j3d` (or `J3D_DATA`) holds settings and API keys, imported and calibrated profiles, spools, print history, alert settings, the password and the CAD autosave. Back up that folder and `~/J3D-projects`. `~/.cache/j3d` only holds things J3D can rebuild. Data from older versions, which was kept in the cache folder, is moved over on first start.
 
 ## Advanced FreeCAD / Orca integration
 
@@ -156,7 +158,7 @@ Web values are read by an AI and can be wrong: compare temperatures with the spo
 
 ## Importing OrcaSlicer profiles
 
-Prepare → Process → **Import…** accepts exported Orca presets (`.json`) and bundles (`.orca_filament`, `.zip`; Bambu Studio `.bbsflmt`/`.bbscfg` too). Imported profiles join the filament and print-profile lists (a × button removes them) and are stored in `~/.cache/j3d/profiles`. Printer/machine profiles are ignored, since J3D slices for the printer model picked in Settings, so a profile made for another printer keeps its speeds and accelerations. Check them before printing.
+Prepare → Process → **Import…** accepts exported Orca presets (`.json`) and bundles (`.orca_filament`, `.zip`; Bambu Studio `.bbsflmt`/`.bbscfg` too). Imported profiles join the filament and print-profile lists (a × button removes them) and are stored in `profiles/` in the data folder. Printer/machine profiles are ignored, since J3D slices for the printer model picked in Settings, so a profile made for another printer keeps its speeds and accelerations. Check them before printing.
 
 ## Calibrating a filament
 
@@ -194,4 +196,4 @@ All in the **Device** tab. Monitoring runs on the computer hosting J3D, so it wo
 - **Spools**: name, material, colour, grams and price per kg; load them into printer slots. J3D warns before sending a print that needs more than is left and deducts the slicer's estimate when a print is started (a stopped print returns the unprinted share, estimated from its progress). For printers without a network (Ender-3 V3 SE), **Print plate** counts as printed.
 - **History**: every print sent from J3D, with time, grams, cost, outcome, notes and **Print again** (same printer model only, asks first). The sliced files of the newest 20 are kept (500 MB at most). Outcomes are filled in by polling the printer while a print from J3D runs; turn that off under Device → Alerts.
 
-Data is stored in `~/.cache/j3d/` (`monitor.json`, `spools.json`, `history.json`, `history/`), not in the synced settings.
+Data is stored in the data folder (`monitor.json`, `spools.json`, `history.json`, `history/`), not in the synced settings.

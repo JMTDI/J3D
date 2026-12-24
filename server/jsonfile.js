@@ -1,9 +1,9 @@
-// Small JSON files under ~/.cache/j3d, written atomically and one change at a time.
+// Small JSON files in the data folder, written atomically and one change at a time.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DATA as DIR } from './paths.js';
 
-export const DIR = join(homedir(), '.cache', 'j3d');
+export { DIR };
 
 export async function writeAtomic(file, data) {
   await mkdir(dirname(file), { recursive: true });

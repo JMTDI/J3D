@@ -1,4 +1,4 @@
-// Filament rolls and which printer slot each one is loaded in (~/.cache/j3d/spools.json). Kept apart from the
+// Filament rolls and which printer slot each one is loaded in (spools.json in the data folder). Kept apart from the
 // synced settings because the server changes the remaining weight itself.
 import { randomBytes } from 'node:crypto';
 import { jsonFile } from './jsonfile.js';

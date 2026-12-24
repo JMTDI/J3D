@@ -1,5 +1,5 @@
-// Every print sent from J3D (~/.cache/j3d/history.json), with the sliced file of the newest ones kept in
-// ~/.cache/j3d/history/ for "Print again".
+// Every print sent from J3D (history.json in the data folder), with the sliced file of the newest ones kept in
+// history/ beside it for "Print again".
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
