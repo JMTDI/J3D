@@ -1,9 +1,9 @@
 // Settings shared by every device that opens J3D (computer, iPad, phone): the browser keeps its j3d-* keys in
 // localStorage, and src/sync.js mirrors them here so they follow you everywhere.
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DATA } from './paths.js';
+import { configHome } from './platform.js';
 
 const FILE = join(DATA, 'prefs.json');
 let state = null, loading = null, queue = Promise.resolve();
@@ -17,7 +17,7 @@ const load = () => (loading ??= (async () => {
 
 // The printer connection saved in the computer's real OrcaSlicer (user machine preset), used to pre-fill empty fields.
 async function orcaPrinter() {
-  const root = join(homedir(), '.config', 'OrcaSlicer', 'user');
+  const root = join(configHome(), 'OrcaSlicer', 'user');
   for (const u of await readdir(root).catch(() => [])) {
     const dir = join(root, u, 'machine');
     for (const f of (await readdir(dir).catch(() => [])).filter(f => f.endsWith('.json'))) {

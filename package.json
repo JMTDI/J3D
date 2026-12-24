@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "lan": "J3D_LAN=1 vite",
+    "serve": "node server/serve.js",
     "profiles": "node scripts/profiles.mjs",
     "test": "node --test --test-concurrency=1 'tests/*.test.js'"
   },

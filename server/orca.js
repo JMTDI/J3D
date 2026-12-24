@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { build3mf } from './threemf.js';
 import { existsSync, renameSync, rmSync } from 'node:fs';
@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { importProfiles, listUser, userDir, userDirs } from './profiles.js';
 import { LIBRARY, VENDORS, libraryFilaments, use } from './catalog.js';
+import { configHome, orcaProgram } from './platform.js';
 import { printerOf } from '../src/printers.js';
 
 export const SCHEMA = JSON.parse(await readFile(new URL('./orca-schema.json', import.meta.url), 'utf8'));
@@ -18,16 +19,11 @@ for (const [kind, pages] of Object.entries(SCHEMA.tabs)) for (const p of pages) 
 // (the .../system/Flashforge folder). The flatpak can only read under $HOME, so work files live in ~/.cache/j3d.
 export function orcaConfig(model) {
   const printer = printerOf(model);
-  let cmd = process.env.J3D_ORCA;
-  if (!cmd) {
-    try { execFileSync('flatpak', ['info', 'com.orcaslicer.OrcaSlicer'], { stdio: 'ignore' }); cmd = 'flatpak run --command=orca-slicer com.orcaslicer.OrcaSlicer'; }
-    catch { cmd = 'orca-slicer'; }
-  }
   const flashforge = printer.vendor === 'Flashforge'
-    ? [process.env.J3D_ORCA_PROFILES, join(homedir(), '.config/Orca-Flashforge/system/Flashforge')]
+    ? [process.env.J3D_ORCA_PROFILES, join(configHome(), 'Orca-Flashforge', 'system', 'Flashforge')]
     : [];
-  const dirs = [...flashforge, printer.dir, join(homedir(), '.config/OrcaSlicer/system', printer.vendor), join(VENDORS, printer.vendor)];
-  return { cmd: cmd.split(/\s+/), profiles: dirs.filter(Boolean).find(d => existsSync(join(d, 'machine', printer.machine + '.json'))) };
+  const dirs = [...flashforge, printer.dir, join(configHome(), 'OrcaSlicer', 'system', printer.vendor), join(VENDORS, printer.vendor)];
+  return { cmd: orcaProgram(), profiles: dirs.filter(Boolean).find(d => existsSync(join(d, 'machine', printer.machine + '.json'))) };
 }
 
 export const LAST_3MF = join(homedir(), '.cache', 'j3d', 'last.gcode.3mf');
@@ -48,7 +44,7 @@ export const listProfiles = async (dir, kind, model) => {
 // Imported profiles first, then the printer's set, then any other installed vendor so inherited parents resolve.
 async function chainDirs(profiles, kind) {
   const roots = [join(profiles, '..')];
-  for (const base of [join(homedir(), '.config/OrcaSlicer/system'), join(homedir(), '.config/Orca-Flashforge/system')]) {
+  for (const base of [join(configHome(), 'OrcaSlicer', 'system'), join(configHome(), 'Orca-Flashforge', 'system')]) {
     for (const v of await readdir(base).catch(() => [])) roots.push(join(base, v));
   }
   const dirs = roots.map(r => join(r, kind)), library = join(VENDORS, LIBRARY, kind);

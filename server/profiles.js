@@ -1,14 +1,14 @@
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { unzip } from './threemf.js';
 import { DATA } from './paths.js';
+import { configHome } from './platform.js';
 
 // Profiles imported from OrcaSlicer (or Bambu Studio), made by the AI or by calibration.
 const ROOT = join(DATA, 'profiles');
 export const userDir = kind => join(ROOT, kind);
 // Presets saved in the computer's real OrcaSlicer (~/.config/OrcaSlicer/user/<account>/<kind>) are used as they are.
-const ORCA_USER = join(homedir(), '.config', 'OrcaSlicer', 'user');
+const ORCA_USER = join(configHome(), 'OrcaSlicer', 'user');
 export async function orcaUserDirs(kind) {
   return (await readdir(ORCA_USER).catch(() => [])).map(u => join(ORCA_USER, u, kind));
 }

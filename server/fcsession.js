@@ -5,9 +5,11 @@ import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DATA } from './paths.js';
+import { freecadProgram } from './platform.js';
 
-const here = new URL('.', import.meta.url).pathname;
+const here = fileURLToPath(new URL('.', import.meta.url));
 const SERVICE = join(here, '..', 'forge', 'freecad', 'j3d_service.py');
 const CACHE = join(homedir(), '.cache', 'j3d', 'freecad');
 export const PROJECTS = process.env.J3D_PROJECTS || join(homedir(), 'J3D-projects');
@@ -29,9 +31,15 @@ let status = { state: 'idle', freecad: null, error: null };
 
 const sh = (cmd, args, opts = {}) => new Promise((ok, no) => execFile(cmd, args, { maxBuffer: 1 << 24, ...opts }, (e, out, err) => e ? no(new Error(String(err || e.message).slice(-400))) : ok(out)));
 
-// Where FreeCAD lives: an unpacked AppImage (fast to start; extracted once), or a custom build via J3D_FREECAD_ROOT / J3D_FREECADCMD.
+// Where FreeCAD lives: an installed copy on Windows and macOS; on Linux an unpacked AppImage (fast to start; extracted
+// once); anywhere, a custom build via J3D_FREECAD_ROOT / J3D_FREECADCMD.
 async function binary() {
   if (process.env.J3D_FREECADCMD) return { cmd: process.env.J3D_FREECADCMD, args: [], env: {} };
+  if (process.platform !== 'linux') {
+    const cmd = freecadProgram();
+    if (!cmd) throw new Error('FreeCAD not found. Install FreeCAD 1.0 or newer, or set J3D_FREECADCMD to its freecadcmd program');
+    return { cmd, args: [], env: {} };
+  }
   const root = process.env.J3D_FREECAD_ROOT || join(CACHE, 'squashfs-root');
   if (!existsSync(join(root, 'AppRun'))) {
     const app = APPIMAGE();
@@ -84,7 +92,7 @@ async function start() {
     status = { state: 'starting', freecad: null, error: null };
     const b = await binary();
     status.state = 'starting';
-    const env = { ...process.env, QT_QPA_PLATFORM: 'offscreen', ...b.env, J3D_FORGE: join(SERVICE, '..'), J3D_WORK: join(CACHE, 'work') };
+    const env = { ...process.env, ...(process.platform === 'linux' ? { QT_QPA_PLATFORM: 'offscreen' } : {}), ...b.env, J3D_FORGE: join(SERVICE, '..'), J3D_WORK: join(CACHE, 'work') };
     // without a UTF-8 locale, a non-ASCII label crashes FreeCAD
     if (!/utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || '')) env.LC_ALL = 'C.UTF-8';
     const child = spawn(b.cmd, [...b.args, '-c', `exec(open(${JSON.stringify(SERVICE)}).read())`], { env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -199,6 +207,7 @@ export async function meshFile(name, data) {
   try { return await job; } finally { rm(dir, { recursive: true, force: true }); }
 }
 
-export const fcStatus = () => ({ ...status, service: existsSync(SERVICE), installed: existsSync(join(process.env.J3D_FREECAD_ROOT || join(CACHE, 'squashfs-root'), 'AppRun')) || !!process.env.J3D_FREECADCMD || !!APPIMAGE() });
+export const fcStatus = () => ({ ...status, service: existsSync(SERVICE), installed: !!process.env.J3D_FREECADCMD || (process.platform === 'linux'
+  ? existsSync(join(process.env.J3D_FREECAD_ROOT || join(CACHE, 'squashfs-root'), 'AppRun')) || !!APPIMAGE() : !!freecadProgram()) });
 
 export function stopFreecad() { clearTimeout(autosaveTimer); autosaveTimer = null; proc?.kill(); }

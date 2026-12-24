@@ -11,16 +11,23 @@ const v4 = a => (a || '').replace(/^::ffff:/, '');
 const privateAddr = a => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|fe80:|f[cd][0-9a-f]{2}:)/i.test(v4(a));
 const hostOk = h => { const n = (h || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, ''); return /^(localhost|[\w-]+\.local|[\w-]+\.[\w-]+\.ts\.net|\d+\.\d+\.\d+\.\d+|[0-9a-f:]+)$/i.test(n); };
 
-export function access(req) {
+// why this request may not reach J3D at all, or null
+export function reachable(req) {
   if (!hostOk(req.headers.host)) return { code: 403, body: { error: 'unexpected Host header' } };
+  if (loopback(req.socket.remoteAddress)) return null;
+  if (!LAN) return { code: 403, body: { error: 'local access only (start with J3D_LAN=1 to use another device)' } };
+  return privateAddr(req.socket.remoteAddress) ? null : { code: 403, body: { error: 'only devices on your home network may connect' } };
+}
+
+export function access(req) {
+  const no = reachable(req);
+  if (no) return no;
   // A web page on another site must not be able to drive this API: it runs programs and holds API keys.
   const origin = req.headers.origin;
   let from = origin;
   try { from = new URL(origin).host; } catch { /* no Origin, or "null" */ }
   if ((origin && from !== req.headers.host) || req.headers['sec-fetch-site'] === 'cross-site') return { code: 403, body: { error: 'cross-site request refused' } };
-  if (loopback(req.socket.remoteAddress)) return null;
-  if (!LAN) return { code: 403, body: { error: 'local access only (start with J3D_LAN=1 to use another device)' } };
-  return privateAddr(req.socket.remoteAddress) ? null : { code: 403, body: { error: 'only devices on your home network may connect' } };
+  return null;
 }
 
 let mdnsHandle;

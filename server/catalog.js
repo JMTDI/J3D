@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { PRINTERS } from '../src/printers.js';
+import { configHome } from './platform.js';
 
 const run = promisify(execFile);
 const REPO = 'https://github.com/OrcaSlicer/OrcaSlicer.git', FALLBACK = 'v2.5.4';
@@ -183,7 +184,7 @@ async function build() {
   presetCache.clear();
   named = null;
   const dirs = vendorDirs = new Map();
-  for (const base of [VENDORS, join(homedir(), '.config/OrcaSlicer/system'), join(homedir(), '.config/Orca-Flashforge/system')]) {
+  for (const base of [VENDORS, join(configHome(), 'OrcaSlicer', 'system'), join(configHome(), 'Orca-Flashforge', 'system')]) {
     for (const v of await readdir(base).catch(() => [])) if (!v.includes('.') && !dirs.has(v)) dirs.set(v, join(base, v));
   }
   const list = [], shorts = new Set();
