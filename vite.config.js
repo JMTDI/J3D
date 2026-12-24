@@ -8,6 +8,7 @@ import * as catalog from './server/catalog.js';
 import { exportFile, fcStatus, importFile, meshFile, rpc, stopFreecad } from './server/fcsession.js';
 import { access, announce } from './server/access.js';
 import * as auth from './server/auth.js';
+import { prepareData } from './server/paths.js';
 import { isLocal, startDownloads, subscribe, take } from './server/downloads.js';
 import { readPrefs, writePrefs } from './server/prefs.js';
 import * as printjobs from './server/printjobs.js';
@@ -237,8 +238,8 @@ function bridge() {
   const watchPrinters = s => { s.httpServer?.once('listening', monitor.start); s.httpServer?.once('close', monitor.stop); };
   return {
     name: 'j3d-bridge',
-    configureServer(s) { s.middlewares.use(handler); startDownloads(); watchPrinters(s); s.httpServer?.once('listening', () => announce(s.config.server.port)); s.httpServer?.once('close', stopFreecad); },
-    configurePreviewServer(s) { s.middlewares.use(handler); startDownloads(); watchPrinters(s); s.httpServer?.once('listening', () => announce(s.config.preview.port)); s.httpServer?.once('close', stopFreecad); },
+    configureServer(s) { prepareData(); s.middlewares.use(handler); startDownloads(); watchPrinters(s); s.httpServer?.once('listening', () => announce(s.config.server.port)); s.httpServer?.once('close', stopFreecad); },
+    configurePreviewServer(s) { prepareData(); s.middlewares.use(handler); startDownloads(); watchPrinters(s); s.httpServer?.once('listening', () => announce(s.config.preview.port)); s.httpServer?.once('close', stopFreecad); },
   };
 }
 

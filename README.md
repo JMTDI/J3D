@@ -91,6 +91,10 @@ The **Check** menu in the CAD toolbar:
 - **Cut** splits a part along X, Y or Z, optionally with pegs and matching holes, and lays the halves flat.
 - **Pauses & colour changes**: after slicing, add a pause or a change to another filament slot at any layer. On a single-extruder printer (Ender-3 V3 SE) a colour change is a pause.
 
+## Testing
+
+`npm test` runs the tests in `tests/`, in a throwaway home folder, so your settings, projects and printers are never touched. They cover the server (data, password, alerts against a stand-in printer), 3MF and cutting, and, when installed, real OrcaSlicer, real FreeCAD and the app in a headless Chromium-based browser (`J3D_BROWSER` picks one); what isn't installed is skipped. They don't replace a test print.
+
 ## Web search for the AI
 
 The chat has a **Search web** toggle: the dev server looks your request up and gives the top results to the model (dimensions, reference details). Endpoint: `GET /api/search?q=…` (local access only). Provider, by priority:

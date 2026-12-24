@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "lan": "J3D_LAN=1 vite",
-    "profiles": "node scripts/profiles.mjs"
+    "profiles": "node scripts/profiles.mjs",
+    "test": "node --test --test-concurrency=1 'tests/*.test.js'"
   },
   "dependencies": {
     "manifold-3d": "^4.0.0",

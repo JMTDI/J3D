@@ -26,7 +26,10 @@ export function migrate(from, to) {
   return moved;
 }
 
-mkdirSync(DATA, { recursive: true, mode: 0o700 });
-chmodSync(DATA, 0o700);
-// a data folder chosen by hand (and every test) starts from what it holds
-if (!process.env.J3D_DATA) migrate(CACHE, DATA);
+// Run when a server starts, never on import: a build or a test must not move anyone's files.
+export function prepareData() {
+  mkdirSync(DATA, { recursive: true, mode: 0o700 });
+  chmodSync(DATA, 0o700);
+  // a data folder chosen by hand starts from what it holds
+  if (!process.env.J3D_DATA) migrate(CACHE, DATA);
+}

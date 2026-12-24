@@ -1,0 +1,41 @@
+// Real FreeCAD: each tool has to give a solid of a sensible size.
+import assert from 'node:assert/strict';
+import { after, describe, test } from 'node:test';
+import { freecadRoot, hasFreecad, sandbox } from './helpers.js';
+
+const skip = !hasFreecad() && 'FreeCAD is not installed (start J3D once to unpack it)';
+process.env.J3D_FREECAD_ROOT = freecadRoot();
+const { cleanup } = sandbox();
+const fc = await import('../server/fcsession.js');
+after(() => { fc.stopFreecad(); cleanup(); });
+
+describe('CAD tools', { skip, timeout: 600000 }, () => {
+  const call = (method, params = {}) => fc.rpc(method, params);
+  const volume = async name => (await call('mesh', { objs: [name] })).bodies[0].volume;
+  const fresh = async (L = 60, W = 40, H = 10) => {
+    await call('new');
+    return (await call('add', { kind: 'box', params: { Length: L, Width: W, Height: H }, pos: [0, 0, 0] })).created[0];
+  };
+  const made = async (r, low, high) => {
+    const v = await volume(r.created[0]);
+    assert.ok(v > low && v < high, `volume ${v} is not between ${low} and ${high}`);
+  };
+
+  test('shell', async () => made(await call('shell', { obj: await fresh(), faces: ['top'], thickness: 2 }), 5000, 12000));
+  test('screw hole', async () => made(await call('hole', { obj: await fresh(), face: 'Face6', size: 'M5', type: 'clearance', through: true, x: 0, y: 0 }), 23500, 23900));
+  test('bolt', async () => { await call('new'); await made(await call('bolt', { size: 'M6', length: 16 }), 300, 1200); });
+  test('text', async () => made(await call('text', { obj: await fresh(), face: 'Face6', text: 'J3D', size: 8, depth: 1, raised: true, x: 0, y: 0, angle: 0 }), 24010, 24200));
+  test('pattern', async () => made(await call('pattern', { obj: await fresh(10, 10, 10), type: 'linear', what: 'body', count: 3, spacing: 20, dir: 'x' }), 2999, 3001));
+  test('loft', async () => {
+    await call('new');
+    const sketches = [];
+    for (const [r, offset] of [[20, 0], [10, 30]]) sketches.push((await call('sketch', { plane: 'XY', offset, entities: [{ t: 'circle', cx: 0, cy: 0, r }] })).created[0]);
+    await made(await call('loft', { sketches }), 20000, 24000);
+  });
+  test('drawing sheet and measure', async () => {
+    const obj = await fresh();
+    assert.match((await call('drawing', { objs: [obj] })).svg, /^<svg[\s\S]*60/);
+    const top = (await call('topo', { objs: [obj] })).topo[0].faces.find(f => f.n?.[2] > 0.99);
+    assert.ok(Math.abs((await call('measure', { a: { obj, sub: top.id } })).a.area - 2400) < 0.1);
+  });
+});

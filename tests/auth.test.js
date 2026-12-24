@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { createServer, request } from 'node:http';
+import { after, test } from 'node:test';
+import { sandbox } from './helpers.js';
+
+const { cleanup } = sandbox();
+const auth = await import('../server/auth.js');
+const server = createServer(async (req, res) => {
+  if (!await auth.gate(req, res, new URL(req.url, 'http://x').pathname)) res.end('served');
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+after(() => { server.close(); cleanup(); });
+
+// a proxy header makes a request from this computer count as another device's
+const call = (path, { from = '10.9.8.7', host = 'localhost', method = 'GET', body, cookie, accept } = {}) => new Promise((done, fail) => {
+  const headers = { host, ...(from && { 'x-forwarded-for': from }), ...(cookie && { cookie }), ...(accept && { accept }) };
+  const req = request({ port: server.address().port, path, method, headers }, res => {
+    let text = '';
+    res.on('data', d => { text += d; }).on('end', () => done({ status: res.statusCode, text, cookie: res.headers['set-cookie']?.[0] }));
+  });
+  req.on('error', fail).end(body);
+});
+const login = (password, from) => call('/api/login', { method: 'POST', body: JSON.stringify({ password }), from });
+
+test('without a password everyone is served', async () => {
+  assert.equal((await call('/api/prefs')).text, 'served');
+});
+
+test('with a password other devices sign in first; this computer does not', async () => {
+  await assert.rejects(auth.setPassword('short'));
+  await auth.setPassword('correct horse');
+  assert.equal((await call('/api/prefs')).status, 401);
+  assert.match((await call('/', { accept: 'text/html' })).text, /type="password"/);
+  assert.equal((await call('/src/main.js')).status, 401);
+  assert.equal((await call('/favicon.svg')).text, 'served');
+  assert.equal((await call('/api/prefs', { from: '' })).text, 'served');
+  // tailscale serve connects from this computer on someone else's behalf
+  assert.equal((await call('/api/prefs', { from: '', host: 'pc.tail1.ts.net' })).status, 401);
+
+  assert.equal((await login('wrong')).status, 401);
+  const ok = await login('correct horse');
+  assert.equal(ok.status, 200);
+  assert.match(ok.cookie, /HttpOnly; SameSite=Strict/);
+  const cookie = ok.cookie.split(';')[0];
+  assert.equal((await call('/api/prefs', { cookie })).text, 'served');
+  assert.equal((await call('/api/prefs', { cookie: cookie.slice(0, -1) + (cookie.endsWith('0') ? '1' : '0') })).status, 401);
+
+  await auth.setPassword('another one');
+  assert.equal((await call('/api/prefs', { cookie })).status, 401, 'a new password signs everyone out');
+});
+
+test('guessing is slowed down', async () => {
+  for (let i = 0; i < 5; i++) assert.equal((await login('nope', '10.1.1.1')).status, 401);
+  assert.equal((await login('another one', '10.1.1.1')).status, 429);
+});
+
+test('removing the password opens it again', async () => {
+  await auth.setPassword('');
+  assert.equal((await call('/api/prefs')).text, 'served');
+});
