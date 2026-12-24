@@ -213,6 +213,43 @@ describe('the app', { skip, timeout: 600000 }, () => {
     assert.deepEqual(errors, []);
   });
 
+  test('earlier versions bring back a plate and a CAD document that were cleared', async () => {
+    const count = () => run(`document.getElementById('objects').children.length`);
+    const restoreNewest = async () => {
+      await waitFor(() => run(`!!document.querySelector('dialog.versions li button')`), 20);
+      await run(`document.querySelector('dialog.versions li button').click()`);
+    };
+    await run(`document.querySelector('#tabs button[data-ws=prepare]').click()`);
+    const before = await count();
+    // removed one at a time, then gone for good after a reload: undo can't help
+    await run(`(async () => { const list = document.getElementById('objects');
+      while (list.children.length) { list.firstElementChild.click(); document.getElementById('delete').click(); await new Promise(r => setTimeout(r, 500)); } })()`);
+    await sleep(1000);
+    await send('Page.reload');
+    await sleep(1000);
+    await waitFor(() => run(`!!window.__fc && window.__fc.state.ready`), 180);
+    await run(`document.querySelector('#tabs button[data-ws=prepare]').click()`);
+    await sleep(1000);
+    assert.equal(await count(), 0);
+    await run(`document.getElementById('earlier').click()`);
+    await restoreNewest();
+    await waitFor(async () => await count() === before, 20);
+
+    await run(`document.querySelector('#tabs button[data-ws=cad]').click()`);
+    const names = () => run(`window.__fc.state.objects.map(o => o.label).join()`);
+    await run(`window.__fc.call('add', { kind: 'sphere', params: { Radius: 5 }, pos: [0, 0, 0] })`);
+    const drawn = await names();
+    assert.ok(drawn);
+    await run(`(async () => { for (const o of [...window.__fc.state.objects]) if (window.__fc.state.objects.some(x => x.name === o.name)) await window.__fc.call('delete', { obj: o.name }); })()`);
+    assert.equal(await names(), '');
+    await run(`document.querySelector('#load').click()`);
+    await waitFor(() => run(`!!document.querySelector('[data-p=versions]')`), 20);
+    await run(`document.querySelector('[data-p=versions]').click()`);
+    await restoreNewest();
+    await waitFor(async () => await names() === drawn, 30);
+    assert.deepEqual(errors, []);
+  });
+
   test('an idle view is not redrawn all the time', async () => {
     await run(`document.querySelector('#tabs button[data-ws=prepare]').click()`);
     await sleep(2000);

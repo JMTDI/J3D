@@ -24,6 +24,7 @@ import * as fleet from './fleet.js';
 import * as plates from './plates.js';
 import * as autosave from './autosave.js';
 import * as theme from './theme.js';
+import { showVersions } from './versions.js';
 import { dropOrphans } from './meshgen.js';
 import * as orient from './orient.js';
 import * as cuttool from './cuttool.js';
@@ -286,9 +287,23 @@ async function resume() {
   plates.onSwitch(autosave.changed);
 }
 
+$('earlier').onclick = async () => {
+  showVersions('Earlier plate versions', await autosave.versions(), async id => {
+    if (plates.isBusy()) return toast('Wait for the slice to finish first');
+    const v = await autosave.version(id);
+    if (!v) return toast('That version is no longer kept');
+    // the plates as they are now become a version too
+    autosave.keepNow();
+    for (const [key, positions] of v.geometries) if (!cadGeos.has(key)) cadGeos.set(key, geometryFrom(positions));
+    restore(v.json, [v.plate]);
+    pushHistory();
+    toast('Brought back that version');
+  });
+};
+
 $('clear-all').onclick = () => {
   if (!meshes.length && plates.count() === 1) return;
-  if (!confirm('Remove everything from all plates? Undo brings it back.')) return;
+  if (!confirm('Remove everything from all plates? Undo or Earlier versions brings it back.')) return;
   restore(JSON.stringify({ parts: [], events: [] }), [1]);
   pushHistory();
 };

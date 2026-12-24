@@ -12,6 +12,7 @@ import * as plates from './plates.js';
 import { addMenu, longPress, showMenu } from './ctxmenu.js';
 import { pickFile } from './pick.js';
 import { askText } from './ask.js';
+import { showVersions } from './versions.js';
 import * as analysis from './fc/analysis.js';
 import { createFeatures } from './fc/features.js';
 
@@ -477,7 +478,8 @@ async function projectDialog() {
     <div class="fc-proj-actions">
       <button type="button" data-p="new">${ic('plus')}New</button>
       <button type="button" data-p="save">${ic('download')}Save as…</button>
-      <button type="button" data-p="import">${ic('upload')}Import STEP / STL / FCStd…</button></div>
+      <button type="button" data-p="import">${ic('upload')}Import STEP / STL / FCStd…</button>
+      <button type="button" data-p="versions">${ic('undo')}Earlier versions…</button></div>
     <h4>Saved on this computer</h4>
     <div class="fc-projlist">${list.length ? list.map(p => `<button type="button" data-open="${esc(p.name)}">${ic('folder')}<b>${esc(p.name)}</b><span>${new Date(p.mtime).toLocaleString()}</span></button>`).join('') : '<p class="muted">No saved projects yet.</p>'}</div>
     <h4>Export the current model</h4>
@@ -499,6 +501,7 @@ async function projectDialog() {
     }
     else if (b.dataset.p === 'new') { if (!state.objects.length || confirm('Start a new empty document? Unsaved work in this one is lost.')) { close(); feats.close(); await act(() => call('new')); await act(refresh); setSel([]); } }
     else if (b.dataset.p === 'save') { close(); saveProject(true); }
+    else if (b.dataset.p === 'versions') { close(); earlierVersions(); }
     else if (b.dataset.p === 'import') {
       pickFile('.step,.stp,.iges,.igs,.brep,.stl,.fcstd', async file => {
         close();
@@ -508,6 +511,14 @@ async function projectDialog() {
       try { saveFile(new Blob([await download(b.dataset.x)]), `${current.name || state.doc || 'model'}.${b.dataset.x === 'fcstd' ? 'FCStd' : b.dataset.x}`); } catch (er) { toast(er.message, 6000); }
     }
   };
+}
+
+async function earlierVersions() {
+  const list = (await act(() => call('versions')))?.versions;
+  if (list) showVersions('Earlier CAD versions', list, async id => {
+    feats.close();
+    if (await act(() => call('restore', { id }))) { setSel([]); view.fit(); toast('Brought back that version'); }
+  });
 }
 
 async function saveProject(ask) {

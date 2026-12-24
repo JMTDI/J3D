@@ -40,6 +40,8 @@ If J3D is already running on the computer (for example as a service), the app sh
 
 **Your plate is kept:** what is on the Prepare plates is saved in the browser or app and comes back after a reload or restart. **Clear all** empties it. Colours can be changed in Settings → *Colour theme*.
 
+**Earlier versions:** if something gets removed, bring it back from **Earlier versions…** (under the plate list in Prepare, or in CAD's **Project** menu). A version is kept just before something is removed, and every 10 minutes while you work; the newest 20 are kept. Restoring keeps what you had, so you can switch back. Plate versions are kept by each browser or app; CAD versions are on the computer running J3D (`cad/versions` in the data folder).
+
 
 **Plan, check and document a design** (Prepare → *Project* and *Print quality*):
 - **Ask first:** before building on an empty CAD document, the AI asks up to five questions that change the geometry (what it holds, how it is fixed, size, environment) and says when an off-the-shelf part is the better choice (*Make it anyway* continues). Answers are added to the prompt; follow-up edits don't ask again. Untick *Ask first* to turn it off. The CAD prompts also carry a condensed FDM playbook (minimum walls, hole clearances, overhangs).

@@ -28,16 +28,17 @@ export function call(method, params = {}) {
   const run = async () => {
     busy.n++; busyListeners.forEach(f => f(busy.n));
     try {
-      if (method === 'open' || method === 'new') swapCheck();
+      if (method === 'open' || method === 'new' || method === 'restore') swapCheck();
       const have = Object.fromEntries([...state.bodies].map(([k, b]) => [k, b.sig]));
       const res = await fetch('/api/fc/rpc', { method: 'POST', body: JSON.stringify({ method, params: { ...params, have } }) });
       const r = await res.json();
       if (r.error) throw new Error(r.error);
       // counts documents swapped in, so a stale "undo" can tell it is looking at another one
-      if (method === 'open' || method === 'new') state.opened++;
+      if (method === 'open' || method === 'new' || method === 'restore') state.opened++;
       if (method === 'open') project.name = params.name;
       else if (method === 'save') project.name = r.name;
-      else if (method === 'new') project.name = '';
+      // a restored version isn't a saved project yet, so Save asks for a name
+      else if (method === 'new' || method === 'restore') project.name = '';
       const s = r.state || (r.objects && r.sigs ? r : null);
       if (s) { apply(s); emit(); }
       return r;

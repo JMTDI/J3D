@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATA } from './paths.js';
 import { bundled, freecadProgram } from './platform.js';
+import * as versions from './cadversions.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const SERVICE = join(here, '..', 'forge', 'freecad', 'j3d_service.py');
@@ -129,6 +130,23 @@ function scheduleAutosave() {
   autosaveTimer ||= setTimeout(() => { autosaveTimer = null; autosave(); }, 2500);
 }
 
+// Before a change: keeps the document as it is when something is about to be removed (once for a run of deletions),
+// and otherwise every ten minutes. `CLEARING` methods take things away; exec runs any Python.
+const CLEARING = new Set(['delete', 'new', 'open', 'exec', 'restore']);
+const IN_RUNS = new Set(['delete', 'exec']);
+const EVERY = 10 * 60 * 1000;
+let running = false;
+async function keepVersion(method) {
+  const before = running;
+  running = IN_RUNS.has(method);
+  const due = (CLEARING.has(method) && !(running && before)) || Date.now() - await versions.newest() > EVERY;
+  if (!due) return;
+  // the autosave file is copied, so it has to be up to date first
+  if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; await send('save', { path: AUTOSAVE }, 180000); }
+  // a version that can't be kept must not stop the change itself
+  if (existsSync(AUTOSAVE)) await versions.keep(AUTOSAVE).catch(e => console.warn('[versions]', e.message));
+}
+
 // saves what is still waiting, before the desktop app quits
 export async function flushFreecad() {
   if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; autosave(); }
@@ -140,8 +158,9 @@ const safeName = n => String(n || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').rep
 // Serialised: the FreeCAD document is single-threaded state.
 export function rpc(method, params = {}) {
   const job = queue.then(async () => {
-    if (!METHODS.has(method) && !['save', 'open', 'projects', 'export', 'import', 'status'].includes(method)) throw new Error(`unknown method "${method}"`);
+    if (!METHODS.has(method) && !['save', 'open', 'projects', 'export', 'import', 'status', 'versions', 'restore'].includes(method)) throw new Error(`unknown method "${method}"`);
     if (method === 'status') return status;
+    if (method === 'versions') return { versions: await versions.list() };
     await mkdir(PROJECTS, { recursive: true });
     if (method === 'projects') {
       const out = [];
@@ -154,11 +173,23 @@ export function rpc(method, params = {}) {
       if (!name) throw new Error('missing project name');
       const path = join(PROJECTS, name + '.FCStd');
       if (method === 'open' && !existsSync(path)) throw new Error('no such project');
+      if (method === 'open') await keepVersion(method);
       const r = await send(method, { path });
       if (method === 'open') { scheduleAutosave(); return { ...r, state: await send('state', { have: params.have }) }; }
       return { ...r, name };
     }
+    if (method === 'restore') {
+      const path = await versions.pathOf(String(params.id));
+      // opened from a copy: keeping the present document may push this version off the list
+      const copy = join(CACHE, 'restore.FCStd');
+      await copyFile(path, copy);
+      await keepVersion(method);
+      await send('open', { path: copy });
+      scheduleAutosave();
+      return { state: await send('state', { have: params.have }) };
+    }
     if (method === 'export' || method === 'import') throw new Error(`use the ${method} endpoint`);
+    if (MUTATING.has(method)) await keepVersion(method);
     const r = await send(method, params, LIMIT[method] || TIMEOUT);
     if (MUTATING.has(method)) scheduleAutosave();
     return r;
@@ -197,7 +228,8 @@ export async function importFile(name, data) {
   const { dir, path, ext } = await stash(name, data);
   const job = queue.then(async () => {
     await start();
-    if (/fcstd$/i.test(ext)) { const r = await send('open', { path }); return { ...r, state: await send('state', {}) }; }
+    if (/fcstd$/i.test(ext)) { await keepVersion('open'); const r = await send('open', { path }); return { ...r, state: await send('state', {}) }; }
+    await keepVersion('import');
     return send('import', { path, state: false });
   });
   queue = job.catch(() => {});
