@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
   <title>J3D — Design · Prepare · Print</title>
-  <meta name="theme-color" content="#1a1a1a" />
+  <meta name="theme-color" content="#1b1a28" />
+  <script>document.documentElement.dataset.theme = localStorage.getItem('j3d-theme') || 'violet';</script>
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black" />
@@ -75,18 +76,19 @@
     </div>
     <details class="ws-prepare" open><summary><span>Plate</span><em id="plate-name" class="muted"></em></summary><div class="body">
       <ul id="objects"></ul>
-      <div class="empty-note" id="scene-empty">Nothing on the plate yet. Send a model from CAD, or open one from the Library.</div>
+      <div class="empty-note" id="scene-empty">Nothing on the plate yet.</div>
       <button id="photo-open" class="wide" title="Lithophane, keychain or sign from a picture">Photo to print…</button>
+      <button id="clear-all" class="ghost wide" title="Remove everything from all plates">Clear all</button>
     </div></details>
     <div class="ws-prepare side-stack">
     <section class="pcard">
-      <header><h3>Printer</h3><button id="open-printer-settings" class="icon sm" title="Printer settings (machine, G-code, motion)">⚙</button></header>
+      <header><i class="step">1</i><h3>Printer</h3><button id="open-printer-settings" class="icon sm" title="Printer settings (machine, G-code, motion)">⚙</button></header>
       <select id="fleet-sel" title="Which of your printers to slice and print for"></select>
       <div class="pc-main"><b id="printer-name">Flashforge AD5X</b><span class="muted" id="printer-line">0.4 mm nozzle</span></div>
       <div class="two"><button id="fleet-add">Add printer</button><button id="fleet-edit" title="Name, model and connection of this printer">Set up</button></div>
     </section>
     <section class="pcard">
-      <header><h3>Filament</h3><button id="open-fil-settings" class="icon sm" title="Filament settings (temperatures, cooling, flow)">⚙</button></header>
+      <header><i class="step">2</i><h3>Filament</h3><button id="open-fil-settings" class="icon sm" title="Filament settings (temperatures, cooling, flow)">⚙</button></header>
       <div class="slot"><input type="color" id="slot-c1" title="Colour of filament 1" /><select id="sl-filament"></select><button id="rm-filament" class="icon sm" hidden title="Remove this imported profile">×</button></div>
       <div id="slots-more" hidden></div>
       <div class="pc-links">
@@ -95,7 +97,7 @@
       </div>
     </section>
     <section class="pcard">
-      <header><h3>Process</h3><button id="open-process-settings" class="icon sm" title="Process settings (quality, strength, speed, support…)">⚙</button></header>
+      <header><i class="step">3</i><h3>Print profile</h3><button id="open-process-settings" class="icon sm" title="Process settings (quality, strength, speed, support…)">⚙</button></header>
       <div class="slot"><select id="sl-process"></select><button id="rm-process" class="icon sm" hidden title="Remove this imported profile">×</button></div>
       <div class="pc-links">
         <button id="aip-open" class="ghost sm" title="Describe the print you want and the AI builds a profile for it">Create with AI…</button>
@@ -152,7 +154,17 @@
       <label class="row" title="Before building on an empty document, the AI asks a few questions that change the design and says if it's better to buy the part"><input type="checkbox" id="ask-first" checked /> Ask first</label>
     </div>
 
-    <div id="empty-hint" class="ws-prepare">Nothing on the plate. Design in CAD and tap Slice &amp; Print, or open a model from the Library.</div>
+    <div id="empty-hint" class="ws-prepare">
+      <div class="welcome">
+        <h2>What do you want to print?</h2>
+        <p class="muted">Drop an STL, 3MF, STEP or ZIP file anywhere, or pick one of these.</p>
+        <div class="welcome-go">
+          <button id="wl-open" class="primary"><svg class="i"><use href="#i-open"/></svg>Open a file</button>
+          <button data-go="lib"><svg class="i"><use href="#i-grid"/></svg>Find a model online</button>
+          <button data-go="cad"><svg class="i"><use href="#i-cube"/></svg>Design your own</button>
+        </div>
+      </div>
+    </div>
 
     <div id="navcube-wrap" class="float">
       <div id="navcube"></div>
@@ -338,6 +350,8 @@
 <dialog id="settings-dlg">
     <form method="dialog">
       <h2>Settings</h2>
+      <h4>Colour theme</h4>
+      <div id="theme-pick" class="theme-pick"></div>
       <h4>AI (any OpenAI-compatible endpoint)</h4>
       <div class="grid">
         <button type="button" id="ai-detect">Detect local AI</button>

@@ -76,10 +76,10 @@ const readBody = req => new Promise((done, fail) => {
 });
 
 const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>J3D</title>
-<style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#1a1a1a;color:#e4e4e4;font:15px system-ui,sans-serif}
+<style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#12111b;color:#edebf7;font:15px system-ui,sans-serif}
 form{width:min(300px,calc(100vw - 40px));display:flex;flex-direction:column;gap:10px}h1{margin:0;font-size:20px}
-input,button{font:inherit;font-size:16px;padding:10px;border-radius:3px;border:1px solid #3a3a3a;background:#262626;color:inherit}
-button{background:#107a6c;border-color:#107a6c;color:#fff}p{margin:0;color:#e5534b;min-height:1.3em}</style>
+input,button{font:inherit;font-size:16px;padding:10px;border-radius:8px;border:1px solid #322f49;background:#252337;color:inherit}
+button{background:#6d4aff;border-color:#6d4aff;color:#fff}p{margin:0;color:#ff6b6b;min-height:1.3em}</style>
 <form><h1>J3D</h1><input type="password" name="password" placeholder="Password" autocomplete="current-password" required autofocus><button>Sign in</button><p></p></form>
 <script>document.querySelector('form').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:e.target.password.value})});
 if(r.ok)location.reload();else document.querySelector('p').textContent=(await r.json().catch(()=>({}))).error||'Could not sign in'}</script></html>`;

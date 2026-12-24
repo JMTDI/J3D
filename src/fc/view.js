@@ -4,9 +4,10 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { b64 } from './rpc.js';
 import { frameGate } from '../redraw.js';
+import * as theme from '../theme.js';
 
 const PALETTE = ['#6ea8ff', '#ff9f6e', '#7ee2a8', '#e58cff', '#ffd36e', '#6ee0e0', '#ff7e9d'];
-const ACCENT = new THREE.Color('#37d67a');
+const ACCENT = new THREE.Color();
 
 export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true, stencil: true }); // stencil: section caps
@@ -35,17 +36,18 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
 
   function buildPlate() {
     deco.clear();
+    ACCENT.set(theme.color());
     const [bx, by, bz] = bed();
     const gs = Math.ceil(Math.max(bx, by) * 1.4 / 20) * 20;
-    const grid = new THREE.GridHelper(gs, gs / 10, 0x56606e, 0x2a313b);
+    const grid = new THREE.GridHelper(gs, gs / 10, theme.color('--grid1'), theme.color('--grid2'));
     grid.rotation.x = Math.PI / 2;
     grid.position.set(bx / 2, by / 2, -0.05);
     grid.material.transparent = true; grid.material.opacity = 0.55;
     deco.add(grid);
-    const plate = new THREE.Mesh(new THREE.PlaneGeometry(bx, by), new THREE.MeshBasicMaterial({ color: 0x37d67a, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false }));
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(bx, by), new THREE.MeshBasicMaterial({ color: ACCENT, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false }));
     plate.position.set(bx / 2, by / 2, -0.02);
     deco.add(plate);
-    const vol = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(bx, by, bz)), new THREE.LineBasicMaterial({ color: 0x37d67a, transparent: true, opacity: 0.22 }));
+    const vol = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(bx, by, bz)), new THREE.LineBasicMaterial({ color: ACCENT, transparent: true, opacity: 0.22 }));
     vol.position.set(bx / 2, by / 2, bz / 2);
     deco.add(vol);
     const ax = (to, c) => deco.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), to]), new THREE.LineBasicMaterial({ color: c })));
@@ -106,8 +108,9 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
     if (first && items.size) { first = false; fit(); }
   }
 
-  let hidden = null;
+  let hidden = null, last = null;
   function restyle(state) {
+    last = state;
     for (const o of state.objects) {
       const g = items.get(o.name);
       if (!g) continue;
@@ -121,11 +124,12 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
         m.emissive.copy(selected ? ACCENT : new THREE.Color(0)); m.emissiveIntensity = selected ? 0.35 : 0;
       }
       const e = g.userData.edges;
-      if (e) { e.material.color.set(selected ? 0x37d67a : 0x0b0d10); e.material.opacity = selected ? 1 : 0.55; }
+      if (e) { e.material.color.set(selected ? ACCENT : 0x0b0d10); e.material.opacity = selected ? 1 : 0.55; }
       const l = g.userData.lines;
-      if (l) l.material.color.set(selected ? 0x37d67a : 0xffd36e);
+      if (l) l.material.color.set(selected ? ACCENT : 0xffd36e);
     }
   }
+  addEventListener('j3d-theme', () => { buildPlate(); if (last) restyle(last); });
 
   function select(names, state) { sel = new Set(names); restyle(state); }
 

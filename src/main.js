@@ -22,6 +22,8 @@ import { PRINTERS, fetchPrinter, printerOf } from './printers.js';
 import * as transform from './transform.js';
 import * as fleet from './fleet.js';
 import * as plates from './plates.js';
+import * as autosave from './autosave.js';
+import * as theme from './theme.js';
 import { dropOrphans } from './meshgen.js';
 import * as orient from './orient.js';
 import * as cuttool from './cuttool.js';
@@ -104,11 +106,11 @@ function rebuildBed() {
   if (bedGroup) { scene.remove(bedGroup); bedGroup.traverse(o => { o.geometry?.dispose(); }); }
   const [bx, by, bz] = cfg().bed;
   bedGroup = new THREE.Group();
-  const plate = new THREE.Mesh(new THREE.PlaneGeometry(bx, by), new THREE.MeshBasicMaterial({ color: localStorage.getItem('j3d-bed') === 'solid' ? 0x232733 : 0x37d67a, side: THREE.DoubleSide, ...(localStorage.getItem('j3d-bed') === 'solid' ? {} : { transparent: true, opacity: 0.07, depthWrite: false }) }));
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(bx, by), new THREE.MeshBasicMaterial({ color: localStorage.getItem('j3d-bed') === 'solid' ? theme.color('--bed') : theme.color(), side: THREE.DoubleSide, ...(localStorage.getItem('j3d-bed') === 'solid' ? {} : { transparent: true, opacity: 0.07, depthWrite: false }) }));
   plate.rotation.x = -Math.PI / 2; plate.position.y = -0.2;
-  const grid = new THREE.GridHelper(Math.max(bx, by), Math.round(Math.max(bx, by) / 10), 0x56606e, 0x2a313b);
+  const grid = new THREE.GridHelper(Math.max(bx, by), Math.round(Math.max(bx, by) / 10), theme.color('--grid1'), theme.color('--grid2'));
   grid.scale.set(bx / Math.max(bx, by), 1, by / Math.max(bx, by));
-  const vol = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(bx, bz, by)), new THREE.LineBasicMaterial({ color: 0x37d67a, transparent: true, opacity: 0.22 }));
+  const vol = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(bx, bz, by)), new THREE.LineBasicMaterial({ color: theme.color(), transparent: true, opacity: 0.22 }));
   vol.position.y = bz / 2;
   bedGroup.add(plate, grid, vol);
   scene.add(bedGroup);
@@ -246,6 +248,7 @@ function pushHistory() {
   }
   prepare.markStale();
   renderList(); updateInfo();
+  autosave.changed();
 }
 // `on` lists the ids of the plate to show, best first
 function restore(json, on = []) {
@@ -257,8 +260,38 @@ function restore(json, on = []) {
   });
   select(null);
 }
-function undo() { if (hi > 0) { restore(history[--hi], [historyPlate[hi + 1], historyPlate[hi]]); prepare.markStale(); } }
-function redo() { if (hi < history.length - 1) { restore(history[++hi], [historyPlate[hi]]); prepare.markStale(); } }
+function undo() { if (hi > 0) { restore(history[--hi], [historyPlate[hi + 1], historyPlate[hi]]); prepare.markStale(); autosave.changed(); } }
+function redo() { if (hi < history.length - 1) { restore(history[++hi], [historyPlate[hi]]); prepare.markStale(); autosave.changed(); } }
+
+function geometryFrom(positions) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+// brings back the plate from last time, then keeps saving it
+async function resume() {
+  try {
+    const saved = await autosave.read();
+    // not over anything added while the saved plate was being read
+    if (saved && !meshes.length && history.length === 1) {
+      for (const [id, positions] of saved.geometries) cadGeos.set(id, geometryFrom(positions));
+      restore(saved.json, [saved.plate]);
+      history = [ser()]; historyPlate = [plates.currentId()]; hi = 0;
+      renderList(); updateInfo();
+    }
+  } catch (e) { console.warn('[autosave]', e); toast('Your last plate could not be brought back', 6000); }
+  autosave.start(() => ({ json: ser(), plate: plates.currentId() }), id => cadGeos.get(id).attributes.position.array);
+  plates.onSwitch(autosave.changed);
+}
+
+$('clear-all').onclick = () => {
+  if (!meshes.length && plates.count() === 1) return;
+  if (!confirm('Remove everything from all plates? Undo brings it back.')) return;
+  restore(JSON.stringify({ parts: [], events: [] }), [1]);
+  pushHistory();
+};
 
 // ---- UI wiring ----
 document.querySelectorAll('.mode').forEach(b => b.onclick = () => {
@@ -597,4 +630,7 @@ document.querySelectorAll('#tabs button').forEach(b => { b.onclick = () => { pre
 rebuildBed();
 resize();
 prepare.setWorkspace(document.body.dataset.ws);
+theme.init($('theme-pick'));
+addEventListener('j3d-theme', rebuildBed);
 pushHistory();
+resume();

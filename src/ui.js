@@ -34,6 +34,8 @@ export function init(ctx) {
   const sync = () => $('empty-hint').classList.toggle('show', !list.children.length);
   new MutationObserver(sync).observe(list, { childList: true });
   sync();
+  $('wl-open').onclick = () => $('load').click();
+  for (const b of $('empty-hint').querySelectorAll('[data-go]')) b.onclick = () => document.querySelector(`#tabs button[data-ws=${b.dataset.go}]`).click();
 
   // viewport follows panel/layout changes, not just window resizes
   new ResizeObserver(() => dispatchEvent(new Event('resize'))).observe($('viewport'));

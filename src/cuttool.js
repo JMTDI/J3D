@@ -6,6 +6,7 @@ import { splitSolid } from './cut.js';
 import { worldTris } from './geom.js';
 import { crowded, orientMesh } from './orient.js';
 import * as paint from './paint.js';
+import * as theme from './theme.js';
 
 const $ = id => document.getElementById(id);
 const AXES = { x: { world: 0, sign: 1, halves: ['left', 'right'] }, y: { world: 2, sign: -1, halves: ['front', 'back'] }, z: { world: 1, sign: 1, halves: ['bottom', 'top'] } };
@@ -203,9 +204,9 @@ async function cut() {
 export function init(c) {
   ctx = c;
   preview = new THREE.Group();
-  const line = () => new THREE.LineBasicMaterial({ color: 0x4cc2b0, depthTest: false, transparent: true });
+  const line = () => theme.follow(new THREE.LineBasicMaterial({ depthTest: false, transparent: true }));
   preview.add(
-    new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x4cc2b0, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false })),
+    new THREE.Mesh(new THREE.BufferGeometry(), theme.follow(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }))),
     new THREE.LineLoop(new THREE.BufferGeometry(), line()),
     new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true })),
   );

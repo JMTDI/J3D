@@ -1,9 +1,25 @@
-/* J3D — a flat, neutral workshop-tool look shared by CAD, Library, Prepare and Device: solid greys, one teal,
-   square corners, no gradients, blur or glow. */
+/* J3D — one look shared by CAD, Library, Prepare and Device: tinted dark surfaces, one accent, soft corners, no
+   gradients, blur or glow. The accent and surfaces come from the theme picked in Settings. */
 :root {
+  --bg: #12111b; --panel: #1b1a28; --panel2: #252337; --panel3: #322f4a; --line: #322f49; --line2: #504b73;
+  --text: #edebf7; --muted: #a3a0bf; --accent: #6d4aff; --accent-hover: #7d5eff; --accent-text: #b3a3ff; --accent-soft: #2e2659;
+  --field: #100f18; --grid1: #5d5985; --grid2: #2c2943; --bed: #232136;
+  --danger: #ff6b6b; --ok: #51cf66; --warn: #f0ad3c; --r: 8px; color-scheme: dark;
+}
+:root[data-theme=blue] {
+  --bg: #0e141c; --panel: #151d28; --panel2: #1d2836; --panel3: #283648; --line: #273446; --line2: #425873;
+  --text: #e8eef6; --muted: #93a4ba; --accent: #1971c2; --accent-hover: #1c7ed6; --accent-text: #6bbcff; --accent-soft: #15324f;
+  --field: #0b1118; --grid1: #4a6382; --grid2: #223043; --bed: #1b2736;
+}
+:root[data-theme=orange] {
+  --bg: #16120f; --panel: #1f1a16; --panel2: #2a231e; --panel3: #382f28; --line: #382f28; --line2: #5c4c3f;
+  --text: #f4ede6; --muted: #b3a597; --accent: #c2470a; --accent-hover: #d9540f; --accent-text: #ffa868; --accent-soft: #46250f;
+  --field: #120e0c; --grid1: #756252; --grid2: #332b24; --bed: #2a231e;
+}
+:root[data-theme=teal] {
   --bg: #1a1a1a; --panel: #232323; --panel2: #2c2c2c; --panel3: #383838; --line: #3a3a3a; --line2: #555555;
   --text: #e4e4e4; --muted: #9a9a9a; --accent: #0f7c6e; --accent-hover: #12907f; --accent-text: #4cc2b0; --accent-soft: #1f3a36;
-  --field: #171717; --danger: #e5605a; --ok: #56b36a; --warn: #d9a23c; --r: 3px;
+  --field: #171717; --grid1: #56606e; --grid2: #2a313b; --bed: #232733;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; -webkit-tap-highlight-color: transparent; background: var(--bg); color: var(--text); font: 12px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
@@ -712,7 +728,7 @@ body[data-ws=device] #navcube-wrap, body[data-ws=device] #vp-bar, body[data-ws=d
 
 /* square corners everywhere; only things that are really round stay round */
 *, *::before, *::after { border-radius: var(--r) !important; }
-.chip::before, .fc-status .dot, #fc .fc-sw-c, input[type=radio], input[type=range]::-webkit-slider-thumb, input[type=range]::-moz-range-thumb { border-radius: 50% !important; }
+.chip::before, .step, .theme-pick button::before, .fc-status .dot, #fc .fc-sw-c, input[type=radio], input[type=range]::-webkit-slider-thumb, input[type=range]::-moz-range-thumb { border-radius: 50% !important; }
 /* the arrow is drawn from two borders, so it must have no radius at all */
 summary::before { border-radius: 0 !important; }
 
@@ -901,3 +917,33 @@ body.painting #plate-tabs { display: none; }
   #fc .fc-tool input, #fc .fc-tool select, #fc .fc-insp select { font-size: 16px; }
   .fc-stage:has(.fc-tool:not([hidden])) .fc-ai { display: none; }
 }
+
+/* ===================== look and ease of use ===================== */
+html, body { font-size: 13px; }
+.logo { color: var(--accent-text); font-size: 17px; font-weight: 800; }
+@media (min-width: 801px) {
+  body { grid-template-rows: 50px 1fr 26px; }
+  body[data-ws=cad], body[data-ws=lib] { grid-template-rows: 50px 1fr; }
+  #tabs { height: auto; align-self: center; gap: 3px; padding: 3px; background: var(--field); border: 1px solid var(--line); border-radius: var(--r); }
+  #tabs button { height: 30px; border: 0; padding: 0 16px; font-weight: 600; }
+  #tabs button.active { background: var(--accent); color: #fff; }
+}
+button, select, input[type=number], input[type=text], input:not([type]), input[type=search], input[type=password] { min-height: 30px; }
+button.icon.sm, .plate-tab button, .seg button { min-height: 0; }
+.step { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; background: var(--accent); color: #fff; font-style: normal; font-size: 11px; font-weight: 700; }
+#empty-hint { color: var(--text); }
+.welcome { pointer-events: auto; max-width: min(460px, 100%); padding: 22px 24px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+.welcome h2 { margin: 0 0 6px; font-size: 19px; }
+.welcome p { margin: 0 0 14px; }
+.welcome-go { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.welcome-go button { min-height: 38px; padding: 0 14px; }
+body:not(:has(#objects li, .plate-tab + .plate-tab)) #clear-all { display: none; }
+.theme-pick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.theme-pick button { gap: 8px; }
+.theme-pick button::before { content: ''; width: 14px; height: 14px; background: #6d4aff; }
+.theme-pick button[data-theme=blue]::before { background: #1971c2; }
+.theme-pick button[data-theme=orange]::before { background: #c2470a; }
+.theme-pick button[data-theme=teal]::before { background: #0f7c6e; }
+body.dragging::after { content: 'Drop to import'; position: fixed; inset: 10px; z-index: 500; display: grid; place-items: center; pointer-events: none; font-size: 22px; font-weight: 700; background: color-mix(in srgb, var(--bg) 82%, transparent); border: 3px dashed var(--accent-text); }
+/* bars, panels and dividers run edge to edge */
+header, #status, #left, #right, .hgroup, .tgroup, .fc-group, #fc .fc-panel { border-radius: 0 !important; }

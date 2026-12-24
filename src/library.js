@@ -378,8 +378,12 @@ export function init(c) {
   watchDownloads();
   $('ext-download').onclick = () => download(zipSync({ 'j3d-extension': { 'manifest.json': strToU8(extManifest), 'content.js': strToU8(extContent) } }), 'j3d-extension.zip', 'application/zip');
   // dropping a model file anywhere on the page imports it
-  addEventListener('dragover', e => e.preventDefault());
+  const dragging = on => document.body.classList.toggle('dragging', on);
+  addEventListener('dragover', e => { e.preventDefault(); dragging([...(e.dataTransfer?.types || [])].includes('Files')); });
+  // no related target: the pointer has left the window
+  addEventListener('dragleave', e => { if (!e.relatedTarget) dragging(false); });
   addEventListener('drop', async e => {
+    dragging(false);
     const files = [...(e.dataTransfer?.files || [])].filter(f => IMPORTABLE.test(f.name));
     if (!files.length) return;
     e.preventDefault();

@@ -8,6 +8,7 @@ import { slots } from './orca.js';
 import * as slicecfg from './slicecfg.js';
 import { decode, encode, mapLeaves, someLeaf, split } from './painttree.js';
 import { copyPaint } from './paintcopy.js';
+import * as theme from './theme.js';
 
 const $ = id => document.getElementById(id);
 const LAYERS = ['color', 'supports', 'seam'];
@@ -288,7 +289,7 @@ function pointerUp(e) {
 // ---- display ----
 const cursor = new THREE.LineLoop(
   new THREE.BufferGeometry().setFromPoints(Array.from({ length: 48 }, (_, i) => new THREE.Vector3(Math.cos(i / 24 * Math.PI), Math.sin(i / 24 * Math.PI), 0))),
-  new THREE.LineBasicMaterial({ color: 0x4cc2b0, depthTest: false, transparent: true }),
+  theme.follow(new THREE.LineBasicMaterial({ depthTest: false, transparent: true })),
 );
 cursor.visible = false;
 cursor.renderOrder = 10;
