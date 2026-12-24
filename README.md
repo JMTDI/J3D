@@ -168,7 +168,7 @@ Prepare → Filament → **Calibrate…** makes a test for the selected printer 
 - **Flow**: nine labelled tiles, each with its own flow ratio (±20 %, ±8 % or ±4 %).
 - **Pressure advance**: a one-wall tower that changes the value every 6 mm (`SET_PRESSURE_ADVANCE` on Klipper, `M900` on Marlin).
 
-The test goes on the plate (on a new *Calibration* plate if you have other work there). Slice and print it, open **Calibrate…** again and tap the value that looked best: it is saved into a new filament profile (`… cal`), which gets selected. Do temperature first, then flow, then pressure advance, so each builds on the last.
+The test goes on the plate (on a new *Calibration* plate if you have other work there). Slice and print it, open **Calibrate…** again and tap the value that looked best: it is saved into a filament profile (`… cal`, one per filament: later tests update it), which gets selected. Do temperature first, then flow, then pressure advance, so each builds on the last.
 
 ## Photo to print
 
