@@ -5,6 +5,7 @@ import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { splitSolid } from './cut.js';
 import { worldTris } from './geom.js';
 import { crowded, orientMesh } from './orient.js';
+import * as paint from './paint.js';
 
 const $ = id => document.getElementById(id);
 const AXES = { x: { world: 0, sign: 1, halves: ['left', 'right'] }, y: { world: 2, sign: -1, halves: ['front', 'back'] }, z: { world: 1, sign: 1, halves: ['bottom', 'top'] } };
@@ -104,7 +105,7 @@ function addHalf(source, printer, name) {
   g.computeVertexNormals();
   const id = 'cut' + ++seq + '_' + Date.now();
   ctx.cadGeos.set(id, g);
-  // paint is stored per triangle, so it can't follow onto new triangles
+  // paint is stored per triangle; cut() carries it over to the new ones
   const orca = structuredClone(source.userData.orca);
   delete orca?.paint;
   return ctx.addPart({ type: 'mesh', cadId: id, name, position: c.toArray(), color: '#' + source.material.color.getHexString(), orca }, false);
@@ -123,8 +124,9 @@ async function cut() {
     await new Promise(r => setTimeout(r, 30));
     if (target !== m) return;
     const result = splitSolid(wasm, toPrinter(worldTris(m)), { axis, at, pegs });
-    const painted = !!m.userData.orca?.paint, name = m.userData.name;
+    const name = m.userData.name;
     const lower = addHalf(m, result.lower, `${name} ${halves[0]}`), upper = addHalf(m, result.upper, `${name} ${halves[1]}`);
+    for (const half of [lower, upper]) paint.transfer(m, half);
     close();
     ctx.removeMesh(m);
     // pull the halves apart so both can be seen and printed
@@ -149,7 +151,6 @@ async function cut() {
     if (crowded()) $('arrange').click(); else ctx.pushHistory();
     const notes = [
       pegs && !result.pegs ? 'There was no room for pegs, so it was cut without them' : pegs ? `${result.pegs} peg${result.pegs === 1 ? '' : 's'} (${+result.diameter.toFixed(1)} mm) on the ${halves[0]} half, holes in the ${halves[1]} half` : '',
-      painted ? 'Painting isn’t kept on cut parts' : '',
     ].filter(Boolean);
     ctx.toast(['Cut into two parts', ...notes].join('. '), notes.length ? 7000 : 3500);
   } catch (e) {

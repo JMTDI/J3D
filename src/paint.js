@@ -6,56 +6,13 @@
 import * as THREE from 'three';
 import { slots } from './orca.js';
 import * as slicecfg from './slicecfg.js';
+import { decode, encode, mapLeaves, someLeaf, split } from './painttree.js';
+import { copyPaint } from './paintcopy.js';
 
 const $ = id => document.getElementById(id);
 const LAYERS = ['color', 'supports', 'seam'];
 const ENFORCE = '#3ddc84', BLOCK = '#ff4d4d', UNPAINTED = '#9aa0a8';
 const MAX_DEPTH = 12;
-
-// ---- Orca's triangle strings ----
-// A tree is a leaf state (number) or { s: number of split sides, k: special side, c: [children] }.
-function decode(str) {
-  let i = str.length;
-  const nibble = () => (i > 0 ? parseInt(str[--i], 16) || 0 : 0);
-  const node = depth => {
-    const code = nibble(), s = code & 3;
-    if (!s) return (code & 12) === 12 ? nibble() + 3 : code >> 2;
-    if (depth > 24) return 0;
-    const c = new Array(s + 1);
-    for (let j = s; j >= 0; j--) c[j] = node(depth + 1);
-    return { s, k: code >> 2, c };
-  };
-  return node(0);
-}
-function encode(tree) {
-  let out = '';
-  // the string is the nibble stream backwards
-  const put = n => { out = n.toString(16).toUpperCase() + out; };
-  const walk = t => {
-    if (typeof t === 'number') {
-      if (t >= 3) { put(12); put(t - 3); } else put(t << 2);
-      return;
-    }
-    put(t.s | (t.k << 2));
-    for (let j = t.s; j >= 0; j--) walk(t.c[j]);
-  };
-  walk(tree);
-  return out;
-}
-const mapLeaves = (t, f) => (typeof t === 'number' ? f(t) : { ...t, c: t.c.map(x => mapLeaves(x, f)) });
-const someLeaf = (t, f) => (typeof t === 'number' ? f(t) : t.c.some(x => someLeaf(x, f)));
-
-// Points are plain arrays (position, optionally followed by a normal).
-const mid = (a, b) => a.map((v, i) => (v + b[i]) / 2);
-// The children of a split triangle, in the vertex order OrcaSlicer's TriangleSelector::perform_split uses.
-function split(v, s, k) {
-  const A = v[k % 3], B = v[(k + 1) % 3], C = v[(k + 2) % 3];
-  if (s === 1) { const m = mid(C, B); return [[A, B, m], [m, C, A]]; }
-  const ab = mid(B, A), ca = mid(A, C);
-  if (s === 2) return [[A, ab, ca], [ab, B, ca], [B, C, ca]];
-  const bc = mid(C, B);
-  return [[A, ab, ca], [ab, B, bc], [bc, C, ca], [ab, bc, ca]];
-}
 
 // ---- stored paint ----
 const triCount = g => (g.index || g.attributes.position).count / 3;
@@ -159,6 +116,20 @@ function worldTri(m, t) {
   const g = m.geometry, p = g.attributes.position;
   return [0, 1, 2].map(k => V.fromBufferAttribute(p, corner(g, t * 3 + k)).applyMatrix4(m.matrixWorld).toArray());
 }
+// Cutting makes new triangles; the paint is carried over by where it lies on the surface.
+export function transfer(source, target) {
+  const paint = paintData(source);
+  if (!paint) return;
+  const world = m => {
+    m.updateWorldMatrix(true, false);
+    const out = new Float64Array(triCount(m.geometry) * 9);
+    for (let t = 0; t * 9 < out.length; t++) out.set(worldTri(m, t).flat(), t * 9);
+    return out;
+  };
+  const layers = copyPaint(world(source), paint, world(target));
+  if (Object.keys(layers).length) (target.userData.orca ||= { slot: 1, settings: {} }).paint = { sig: signature(target.geometry), ...layers };
+}
+
 const setTri = v => { tri.a.fromArray(v[0]); tri.b.fromArray(v[1]); tri.c.fromArray(v[2]); return tri; };
 const distTo = (v, c) => setTri(v).closestPointToPoint(c, Q).distanceToSquared(c);
 

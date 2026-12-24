@@ -142,7 +142,7 @@ Prepare → **Paint** (in the toolbar over the plate) paints straight onto model
 - Drag beside the model (or right-drag) to turn and pan the view; two fingers zoom on touch screens. Undo/redo works per stroke.
 - Painted supports only work with supports on, so if they are off J3D turns on manual supports for that object when slicing (painted areas only).
 - Paint is kept in scene files and 3MF projects (Orca's `paint_color`, `paint_supports`, `paint_seam`; opening a 3MF reads it back, PrusaSlicer's too). Colours above filament 4 become filament 4.
-- Paint belongs to a model's triangles: cutting a model, or replacing its shape from CAD, drops it. STL/OBJ/GLB exports carry no paint.
+- Paint belongs to a model's triangles. Cutting carries it over to both halves (the new cut faces are unpainted); replacing a model's shape from CAD drops it. STL/OBJ/GLB exports carry no paint.
 
 ## AI print profiles
 
