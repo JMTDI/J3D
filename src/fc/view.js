@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { b64 } from './rpc.js';
+import { frameGate } from '../redraw.js';
 
 const PALETTE = ['#6ea8ff', '#ff9f6e', '#7ee2a8', '#e58cff', '#ffd36e', '#6ee0e0', '#ff7e9d'];
 const ACCENT = new THREE.Color('#37d67a');
@@ -197,13 +198,14 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
 
   let active = false;
   const frameHooks = new Set();
+  const due = frameGate(camera, renderer.domElement);
   (function loop() {
     requestAnimationFrame(loop);
     if (!active) return;
     controls.update();
     sun.position.copy(camera.position).add(new THREE.Vector3(80, -40, 120));
     sun.target.position.copy(controls.target);
-    renderer.render(scene, camera);
+    if (due()) renderer.render(scene, camera);
     frameHooks.forEach(f => f());
   })();
 

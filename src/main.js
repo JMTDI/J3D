@@ -16,6 +16,7 @@ import * as library from './library.js';
 import { detectLocal, listModels } from './ai.js';
 import { webSearch } from './websearch.js';
 import { autoName, bounds, download, flashforgeDetail, sendFlashforge, toGLB, toOBJ, toSTL } from './print.js';
+import { frameGate } from './redraw.js';
 import { PRINTERS, fetchPrinter, printerOf } from './printers.js';
 import * as transform from './transform.js';
 import * as fleet from './fleet.js';
@@ -119,7 +120,8 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
-(function loop() { requestAnimationFrame(loop); orbit.update(); renderer.render(scene, camera); })();
+const due = frameGate(camera, renderer.domElement);
+(function loop() { requestAnimationFrame(loop); orbit.update(); if (due()) renderer.render(scene, camera); })();
 
 // ---- objects ----
 const meshes = [];

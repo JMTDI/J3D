@@ -73,7 +73,13 @@ export function init(ctx) {
       el.style.transform = `matrix3d(${new THREE.Matrix4().multiplyMatrices(SR, F).elements.join(',')})`;
     }
   }
-  (function loop() { requestAnimationFrame(loop); camera.updateMatrixWorld(); updateCube(); })();
+  let turned = '';
+  (function loop() {
+    requestAnimationFrame(loop);
+    camera.updateMatrixWorld();
+    const now = String(camera.matrixWorld.elements);
+    if (now !== turned) { turned = now; updateCube(); }
+  })();
 
   // --- buttons, style, plate ---
   $('nav-fit').onclick = fit;
