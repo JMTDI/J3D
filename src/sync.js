@@ -2,17 +2,42 @@
 // computer and the iPad share them. localStorage stays the working copy; changes are mirrored to /api/prefs.
 const SKIP = /^j3d-(ai-open|nav|open:)/; // per-device layout choices stay per device
 const mine = k => k.startsWith('j3d-') && !SKIP.test(k);
-let rev = 0, timer = 0, stale = false;
-const dirty = { set: {}, del: new Set() };
+// keys changed here that the server hasn't confirmed yet, each with the value it had before; kept across reloads
+const PENDING = 'sync:pending';
+let rev = 0, timer = 0, stale = false, busy = false, edits = 0;
+let pending = {};
+// writes that must not count as changes made on this device
+let write;
 
-const flush = () => {
+const queue = (ms = 400) => { timer ||= setTimeout(flush, ms); };
+const savePending = () => write(PENDING, JSON.stringify(pending));
+
+async function flush() {
+  clearTimeout(timer);
   timer = 0;
-  if (stale) return;
-  const body = JSON.stringify({ set: dirty.set, del: [...dirty.del] });
-  dirty.set = {}; dirty.del = new Set();
-  fetch('/api/prefs', { method: 'POST', body, keepalive: true }).then(r => r.json()).then(d => { if (d.rev) rev = d.rev; }).catch(() => {});
-};
-const queue = () => { timer ||= setTimeout(flush, 400); };
+  if (stale || busy || !Object.keys(pending).length) return;
+  busy = true;
+  const sent = {}, set = {}, base = {}, del = [];
+  for (const k of Object.keys(pending)) {
+    const v = sent[k] = localStorage.getItem(k);
+    if (v === null) del.push(k);
+    else { set[k] = v; base[k] = pending[k]; }
+  }
+  const body = JSON.stringify({ set, del, base });
+  let failed = false;
+  try {
+    // browsers refuse keepalive requests over 64 KB
+    const r = await fetch('/api/prefs', { method: 'POST', body, keepalive: new Blob([body]).size < 60000 });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    for (const [k, v] of Object.entries(sent)) {
+      if (localStorage.getItem(k) === v) delete pending[k];
+      else pending[k] = v;
+    }
+    savePending();
+  } catch { failed = true; }
+  busy = false;
+  if (Object.keys(pending).length) queue(failed ? 5000 : 400);
+}
 
 function banner() {
   if (document.getElementById('sync-banner')) return;
@@ -24,45 +49,65 @@ function banner() {
 }
 
 async function check() {
+  if (stale || busy) return;
+  // our own changes go up first, so the server's copy can't overwrite them
+  if (Object.keys(pending).length) return queue();
+  const before = edits;
   try {
     const d = await (await fetch('/api/prefs')).json();
-    if (d.rev !== rev && !stale) {
-      const differs = Object.entries(d.data).some(([k, v]) => mine(k) && localStorage.getItem(k) !== v);
-      if (differs) {
-        stale = true;
-        for (const [k, v] of Object.entries(d.data)) if (mine(k)) Storage.prototype.setItem.call(localStorage, k, v);
-        banner();
-      } else rev = d.rev;
+    if (stale || busy || before !== edits || d.rev === rev) return;
+    const changed = Object.entries(d.data).filter(([k, v]) => mine(k) && localStorage.getItem(k) !== v);
+    rev = d.rev;
+    if (changed.length) {
+      stale = true;
+      for (const [k, v] of changed) write(k, v);
+      banner();
     }
   } catch { /* offline: keep working locally */ }
 }
 
 export async function startSync() {
+  const set = Storage.prototype.setItem, del = Storage.prototype.removeItem;
+  write = (k, v) => { try { set.call(localStorage, k, v); } catch { /* storage full */ } };
+  try { pending = JSON.parse(localStorage.getItem(PENDING)) || {}; } catch { pending = {}; }
+  const changed = (k, before) => {
+    // once the server's copy has arrived, the app still holds the old values until Reload: those must not go up
+    if (stale) return;
+    if (!(k in pending)) pending[k] = before;
+    edits++;
+    savePending();
+    queue();
+  };
+  Storage.prototype.setItem = function (k, v) {
+    const before = this.getItem(k);
+    set.call(this, k, v);
+    if (this === localStorage && mine(String(k)) && before !== String(v)) changed(k, before);
+  };
+  Storage.prototype.removeItem = function (k) {
+    const before = this.getItem(k);
+    del.call(this, k);
+    if (this === localStorage && mine(String(k)) && before !== null) changed(k, before);
+  };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); else flush(); });
+  setInterval(check, 8000);
+
+  // whatever didn't reach the server last time goes first
+  await flush();
   let remote;
   try { remote = await (await fetch('/api/prefs')).json(); } catch { return; }
-  const up = {};
-  for (const [k, v] of Object.entries(remote.data || {})) if (mine(k)) localStorage.setItem(k, v);
+  const data = remote.data || {};
+  for (const [k, v] of Object.entries(data)) if (mine(k) && !(k in pending)) write(k, v);
+  rev = remote.rev || 0;
   // first run on a device: whatever it already had is uploaded so nothing is lost
-  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (mine(k) && !(k in (remote.data || {}))) up[k] = localStorage.getItem(k); }
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (mine(k) && !(k in data) && !(k in pending)) changed(k, null);
+  }
   // printer connection from the computer's real OrcaSlicer fills fields that are still empty
   if (remote.orca) {
     const cur = JSON.parse(localStorage.getItem('j3d-settings') || '{}');
     let add = false;
     for (const [k, v] of Object.entries(remote.orca)) if (v && !cur[k]) { cur[k] = v; add = true; }
-    if (add) up['j3d-settings'] = JSON.stringify(cur), localStorage.setItem('j3d-settings', up['j3d-settings']);
+    if (add) localStorage.setItem('j3d-settings', JSON.stringify(cur));
   }
-  rev = remote.rev || 0;
-  if (Object.keys(up).length) fetch('/api/prefs', { method: 'POST', body: JSON.stringify({ set: up }) }).then(r => r.json()).then(d => { if (d.rev) rev = d.rev; }).catch(() => {});
-
-  const set = Storage.prototype.setItem, del = Storage.prototype.removeItem;
-  Storage.prototype.setItem = function (k, v) {
-    set.call(this, k, v);
-    if (this === localStorage && mine(String(k))) { dirty.set[k] = String(v); dirty.del.delete(k); queue(); }
-  };
-  Storage.prototype.removeItem = function (k) {
-    del.call(this, k);
-    if (this === localStorage && mine(String(k))) { delete dirty.set[k]; dirty.del.add(k); queue(); }
-  };
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); else if (timer) { clearTimeout(timer); flush(); } });
-  setInterval(check, 8000);
 }

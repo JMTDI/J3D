@@ -4,11 +4,20 @@
 const KINDS = ['process', 'filament', 'machine'];
 const LS = 'j3d-ov';
 let schema = null, base = { process: {}, filament: {}, machine: {} };
-let ov = { process: {}, filament: {}, machine: {} };
-try { ov = { ...ov, ...JSON.parse(localStorage.getItem(LS) || '{}') }; } catch { /* start clean */ }
+let model, key, ov, loads = 0;
+
+// Each printer keeps its own edits, so one printer's G-code or speeds are never applied to another.
+export function setModel(id) {
+  model = id || 'ad5x';
+  key = model === 'ad5x' ? LS : `${LS}-${model}`;
+  base = { process: {}, filament: {}, machine: {} };
+  ov = { process: {}, filament: {}, machine: {} };
+  try { ov = { ...ov, ...JSON.parse(localStorage.getItem(key) || '{}') }; } catch { /* start clean */ }
+}
+try { setModel(JSON.parse(localStorage.getItem('j3d-settings') || '{}')['pr-model']); } catch { setModel(); }
 
 const listeners = new Set();
-const emit = () => { localStorage.setItem(LS, JSON.stringify(ov)); listeners.forEach(f => f()); };
+const emit = () => { localStorage.setItem(key, JSON.stringify(ov)); listeners.forEach(f => f()); };
 export const onChange = f => { listeners.add(f); return () => listeners.delete(f); };
 
 export const opt = key => schema?.opts[key];
@@ -18,14 +27,24 @@ export const isText = key => /gcode|notes$/.test(key);
 export const KIND_LABEL = { machine: 'Printer', filament: 'Filament', process: 'Process' };
 
 export async function load(process, filament) {
+  const turn = ++loads;
   schema ??= await (await fetch('/api/slicer/schema')).json();
-  const q = new URLSearchParams({ process, filament });
+  const forModel = model;
+  const q = new URLSearchParams({ model, process, filament });
   const d = await (await fetch('/api/slicer/settings?' + q)).json();
+  // the printer was switched, or other profiles were picked, while loading
+  if (forModel !== model || turn !== loads) return;
   if (d.error) throw new Error(d.error);
   base = d;
+  // edits made on top of one profile don't carry over to another
+  const names = { process, filament };
+  for (const kind of ['process', 'filament']) if (ov.names?.[kind] && ov.names[kind] !== names[kind]) ov[kind] = {};
+  ov.names = names;
   emit();
 }
 export const ready = () => !!schema && Object.keys(base.process).length > 0;
+const profileValues = kind => base[kind];
+export { profileValues as base };
 
 export const value = (kind, key) => (key in ov[kind] ? ov[kind][key] : base[kind][key]) ?? '';
 export const isMod = (kind, key) => key in ov[kind];

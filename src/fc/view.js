@@ -146,7 +146,7 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
     controls.update();
   }
 
-  const VIEWS = { iso: [1, -1.3, 0.95], top: [0, 0.0001, 1], front: [0, -1, 0], right: [1, 0, 0], back: [0, 1, 0], left: [-1, 0, 0], bottom: [0, -0.0001, -1] };
+  const VIEWS = { iso: [1, -1.3, 0.95], top: [0, -0.0001, 1], front: [0, -1, 0], right: [1, 0, 0], back: [0, 1, 0], left: [-1, 0, 0], bottom: [0, -0.0001, -1] };
   function setView(name, names) {
     const v = new THREE.Vector3(...VIEWS[name]).normalize();
     const d = camera.position.distanceTo(controls.target);
@@ -163,6 +163,8 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
   el.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId }; });
   el.addEventListener('pointerup', e => {
     const d = down; down = null;
+    // a right click opens the menu for the selection; picking here would collapse it to one object
+    if (e.button !== 0) return;
     if (!picking || !d || e.pointerId !== d.id || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 500) return;
     onPick(nameAt(e), e);
   });

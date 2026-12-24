@@ -4,15 +4,16 @@
 //   makerworld   public search; downloads need the user's login token
 //   myminifactory  official API, needs a free API key (https://www.myminifactory.com/settings/developer)
 //   url          any direct link to an STL / 3MF / OBJ file
+import { publicUrl } from './research.js';
+
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) J3D/1.0';
 const MAX = 120 * 1024 * 1024;
 const MODEL = /\.(stl|3mf|obj|step|stp|iges|igs|brep|fcstd)$/i;
 const CADFILE = /\.(step|stp|iges|igs|brep|fcstd)$/i;
-const PRIVATE = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1\]?$|.*\.local$)/i;
 
 async function get(url, headers = {}, init = {}) {
   const r = await fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal: AbortSignal.timeout(20000), ...init });
-  if (!r.ok) {
+  if (!r.ok && !(init.redirect === 'manual' && r.status >= 300 && r.status < 400)) {
     const body = (await r.text().catch(() => '')).slice(0, 120);
     if (/Cloudflare|Attention Required/i.test(body) || r.status === 403 && /cloudflare/i.test(r.headers.get('server') || '')) throw new Error('the provider blocked this connection (Cloudflare)');
     throw new Error(`provider answered ${r.status}${r.status === 401 || r.status === 403 ? ' (check the token)' : ''}`);
@@ -145,16 +146,45 @@ export async function files(provider, id, tokens = {}) {
   throw new Error('unknown provider');
 }
 
-// Downloads a model file server-side (browsers can't: no CORS). Public https hosts only.
+// A redirect often ends at an address with no file name (GitHub release assets), so the extension has to come from
+// the server's suggestion or from an earlier link in the chain.
+function fileName(disposition, chain) {
+  const given = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1] || /filename="?([^";]+)"?/i.exec(disposition)?.[1];
+  const names = [given, ...chain.map(u => u.pathname.split('/').pop()).reverse()].filter(Boolean).map(n => {
+    try { return decodeURIComponent(n); } catch { return n; }
+  });
+  return names.find(n => MODEL.test(n)) || names.at(-1) || 'model';
+}
+
+// Downloads a model file server-side (browsers can't: no CORS). Public hosts only, checked again on every redirect.
 export async function download(url, tokens = {}) {
-  const u = new URL(url);
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('only http(s) links are allowed');
-  if (PRIVATE.test(u.hostname)) throw new Error('local addresses are not allowed');
-  if (/myminifactory\.com$/i.test(u.hostname) && tokens.myminifactory && !u.searchParams.has('key')) u.searchParams.set('key', tokens.myminifactory);
-  const h = tokens.thingiverse && /thingiverse\.com$/i.test(u.hostname) ? { Authorization: `Bearer ${tokens.thingiverse}` } : {};
-  const r = await get(u.href, h, { redirect: 'follow' });
-  if (Number(r.headers.get('content-length')) > MAX) throw new Error('file is too large (over 120 MB)');
-  const buf = Buffer.from(await r.arrayBuffer());
-  if (buf.length > MAX) throw new Error('file is too large (over 120 MB)');
-  return { buf, name: decodeURIComponent(u.pathname.split('/').pop() || 'model') };
+  let u = new URL(url);
+  const chain = [u];
+  // one deadline for the whole download: large files take far longer than an API call
+  const signal = AbortSignal.timeout(300000);
+  const on = site => new RegExp(`(^|\\.)${site}\\.com$`, 'i').test(u.hostname);
+  for (let hop = 0; hop < 6; hop++) {
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('only http(s) links are allowed');
+    if (!await publicUrl(u.href)) throw new Error('local addresses are not allowed');
+    const target = new URL(u);
+    if (on('myminifactory') && tokens.myminifactory && !target.searchParams.has('key')) target.searchParams.set('key', tokens.myminifactory);
+    const h = tokens.thingiverse && on('thingiverse') ? { Authorization: `Bearer ${tokens.thingiverse}` } : {};
+    const r = await get(target.href, h, { redirect: 'manual', signal });
+    const next = r.headers.get('location');
+    if (r.status >= 300 && r.status < 400 && next) {
+      await r.body?.cancel();
+      u = new URL(next, u);
+      chain.push(u);
+      continue;
+    }
+    if (Number(r.headers.get('content-length')) > MAX) throw new Error('file is too large (over 120 MB)');
+    const chunks = [];
+    let size = 0;
+    for await (const c of r.body) {
+      if ((size += c.length) > MAX) throw new Error('file is too large (over 120 MB)');
+      chunks.push(c);
+    }
+    return { buf: Buffer.concat(chunks), name: fileName(r.headers.get('content-disposition') || '', chain) };
+  }
+  throw new Error('too many redirects');
 }

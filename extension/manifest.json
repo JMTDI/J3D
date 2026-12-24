@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Download to J3D",
+  "version": "1.0",
+  "description": "Adds a Download to J3D bar to the model pages J3D opens.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.printables.com/*",
+        "https://makerworld.com/*",
+        "https://www.thingiverse.com/*",
+        "https://www.myminifactory.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

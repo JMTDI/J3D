@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
   <title>J3D — Design · Prepare · Print</title>
-  <meta name="theme-color" content="#0e0f13" />
+  <meta name="theme-color" content="#1a1a1a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black" />
@@ -29,7 +29,7 @@
 <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></symbol>
 <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></symbol>
 <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18"/></symbol>
-<symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 3v4M17 5h4"/></symbol>
+<symbol id="i-spark" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-4 4v-4H4zM8 9h8M8 12h5"/></symbol>
 <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></symbol>
 <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></symbol>
 <symbol id="i-printer" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2M7 14h10v7H7z"/></symbol>
@@ -90,7 +90,9 @@
     </section>
     <section class="pcard">
       <header><h3>Printer</h3><button id="open-printer-settings" class="icon sm" title="Printer settings (machine, G-code, motion)">⚙</button></header>
-      <div class="pc-main"><b>Flashforge AD5X</b><span class="muted" id="printer-line">0.4 mm nozzle</span></div>
+      <select id="fleet-sel" title="Which of your printers to slice and print for"></select>
+      <div class="pc-main"><b id="printer-name">Flashforge AD5X</b><span class="muted" id="printer-line">0.4 mm nozzle</span></div>
+      <div class="two"><button id="fleet-add">Add printer</button><button id="fleet-edit" title="Name, model and connection of this printer">Set up</button></div>
     </section>
     <section class="pcard">
       <header><h3>Filament</h3><button id="open-fil-settings" class="icon sm" title="Filament settings (temperatures, cooling, flow)">⚙</button></header>
@@ -101,6 +103,7 @@
     <section class="pcard">
       <header><h3>Process</h3><button id="open-process-settings" class="icon sm" title="Process settings (quality, strength, speed, support…)">⚙</button></header>
       <div class="slot"><select id="sl-process"></select><button id="rm-process" class="icon sm" hidden title="Remove this imported profile">×</button></div>
+      <button id="aip-open" class="wide primary" title="Describe the print you want and the AI builds a profile for it">Create with AI…</button>
       <button id="imp-profiles" class="wide ghost">Import profiles (Orca JSON / bundle)…</button>
     </section>
     <section class="pcard">
@@ -169,6 +172,20 @@
   <aside id="right">
     <details class="ws-prepare" open><summary><span>Object</span><em id="ob-name" class="muted"></em></summary><div class="body">
       <div id="info" class="info"></div>
+      <div id="ob-move" hidden>
+        <div class="muted">Position (mm)</div>
+        <div class="three">
+          <label title="Centre of the object, from the left edge of the plate">X <input data-t="pos.0" type="number" step="1" /></label>
+          <label title="Centre of the object, from the front edge of the plate">Y <input data-t="pos.1" type="number" step="1" /></label>
+          <label title="Gap between the object and the plate (0 = sitting on it)">Z <input data-t="pos.2" type="number" step="1" /></label>
+        </div>
+        <div class="muted">Rotation (°)</div>
+        <div class="three">
+          <label title="Tip around the left-right axis">X <input data-t="rot.0" type="number" step="15" /></label>
+          <label title="Tip around the front-back axis">Y <input data-t="rot.1" type="number" step="15" /></label>
+          <label title="Spin on the plate">Z <input data-t="rot.2" type="number" step="15" /></label>
+        </div>
+      </div>
     </div></details>
     <details class="ws-prepare" open><summary><span>Slicer settings</span></summary><div class="body">
       <label>Type <select id="ob-role"></select></label>
@@ -239,6 +256,36 @@
   <div class="dlg-head"><b>Assembly guide</b><input id="guide-title" value="Assembly" placeholder="Title" /><span class="spacer"></span><button id="guide-ai" title="Let the AI model write it from the design and parts list">Write with AI</button><button id="guide-md-save">Save .md</button><button id="guide-print">Print</button><button id="guide-close">Done</button></div>
   <textarea id="guide-md" spellcheck="false"></textarea><div class="muted bom-status" id="guide-status"></div>
 </dialog>
+<dialog id="aip-dlg">
+  <h2>Create filament &amp; print profiles with AI</h2>
+  <div class="two">
+    <label>OrcaSlicer filament brand <select id="aip-fbrand"></select></label>
+    <label>Filament <select id="aip-filament"></select></label>
+  </div>
+  <div class="aip-fil">
+    <label>Brand <input id="aip-brand" list="aip-brands" autocomplete="off" maxlength="30" placeholder="e.g. Sunlu" /></label>
+    <label>Material <select id="aip-material"><option>PLA</option><option>PETG</option><option>TPU</option><option>ABS</option><option>ASA</option><option>PA</option><option>PC</option></select></label>
+    <label>Kind <input id="aip-kind" list="aip-kinds" autocomplete="off" maxlength="30" placeholder="e.g. Silk, Matte" /></label>
+  </div>
+  <datalist id="aip-brands"><option>Anycubic</option><option>Bambu</option><option>Creality</option><option>Elegoo</option><option>Eryone</option><option>eSun</option><option>Flashforge</option><option>Hatchbox</option><option>Inland</option><option>Overture</option><option>Polymaker</option><option>Prusament</option><option>Sunlu</option></datalist>
+  <datalist id="aip-kinds"><option>Basic</option><option>PLA+</option><option>Pro</option><option>Silk</option><option>Matte</option><option>High Speed</option><option>CF</option><option>Glow</option><option>Wood</option><option>Marble</option></datalist>
+  <label class="aip-check"><input type="checkbox" id="aip-web" checked /> Search the web for the right settings for this printer and filament</label>
+  <label>What do you want? <textarea id="aip-wish" rows="3" placeholder="e.g. a strong phone holder, or a shiny smooth figurine"></textarea></label>
+  <div class="aip-chips">
+    <button type="button" data-wish="Strong functional part that won't break">Strong</button>
+    <button type="button" data-wish="Smooth, highly detailed model with clean top surfaces">Smooth &amp; detailed</button>
+    <button type="button" data-wish="Fast draft to check size and shape, looks don't matter">Fast draft</button>
+    <button type="button" data-wish="Fuzzy textured surface that hides layer lines">Fuzzy texture</button>
+    <button type="button" data-wish="Single-wall vase or lamp shade (vase mode)">Vase mode</button>
+  </div>
+  <div id="aip-out" aria-live="polite"></div>
+  <form method="dialog" class="aip-buttons">
+    <button>Close</button>
+    <button type="button" id="aip-make">Create</button>
+    <button type="button" id="aip-save" class="primary" hidden>Save &amp; use</button>
+  </form>
+</dialog>
+
 <dialog id="oe-dlg" class="oe">
   <header class="oe-head">
     <div class="seg oe-tabs"><button id="oe-t-machine">Printer</button><button id="oe-t-filament">Filament</button><button id="oe-t-process" class="active">Process</button></div>
@@ -270,18 +317,30 @@
       <label>API key (optional for local) <input id="ai-key" type="password" /></label>
       <label>Model <input id="ai-model" list="ai-model-list" placeholder="(server default)" /></label>
       <datalist id="ai-model-list"></datalist>
-      <p class="muted" id="ai-msg">Settings stay in this browser. Leave the URL blank to use the built-in offline generator. Ollama needs OLLAMA_ORIGINS=* for browser access.</p>
+      <p class="muted" id="ai-msg">Settings are saved on the computer running J3D and shared with your other devices. Leave the URL blank to turn AI off.</p>
       <h4>Web search</h4>
       <label>Serper.dev API key <input id="search-key" type="password" autocomplete="off" placeholder="(uses SERPER_API_KEY from the server if blank)" /></label>
       <div class="two"><button id="search-test" type="button">Test search</button><span></span></div>
       <p class="muted" id="search-msg"></p>
-      <p class="muted">Used by the chat's Search web option. Stored in this browser only and sent to your local J3D server, which calls serper.dev.</p>
+      <p class="muted">Used by the chat's Search web option. Saved with your other settings; the J3D server calls serper.dev with it.</p>
       <h4>Model library</h4>
       <label>Thingiverse app token <input id="lib-token" type="password" autocomplete="off" placeholder="from thingiverse.com/developers" /></label>
       <label>MakerWorld token (optional) <input id="lib-mwtoken" type="password" autocomplete="off" placeholder="the 'token' cookie from makerworld.com" /></label>
       <label>MyMiniFactory API key <input id="lib-mmfkey" type="password" autocomplete="off" placeholder="from myminifactory.com/settings/developer" /></label>
       <p class="muted">Printables and MakerWorld search work without any key, and Printables files download directly. Thingiverse and MyMiniFactory need a free key and are skipped in "All" until you add one. The MakerWorld token only enables direct 3MF downloads. Link/file import always works.</p>
-      <h4>Printer</h4>
+      <div class="two"><button id="ext-download" type="button">Download browser add-on</button><span></span></div>
+      <p class="muted">Adds a "Download to J3D" bar to model pages opened from the Library. On the computer running J3D: unzip the file, open brave://extensions, turn on Developer mode, choose Load unpacked and pick the j3d-extension folder. Keep that folder, since the browser runs the add-on from it.</p>
+      <h4 id="pr-head">Your printers</h4>
+      <div class="fleet-row"><select id="pr-fleet" title="The settings below are for this printer"></select><button type="button" id="pr-add">Add</button><button type="button" id="pr-remove" class="danger">Remove</button></div>
+      <label>Name <input id="pr-name" maxlength="40" /></label>
+      <label>Printer brand <select id="pr-vendor"><option value="Flashforge">Flashforge</option></select></label>
+      <label>Printer model and nozzle
+        <select id="pr-model">
+          <option value="ad5x">Flashforge AD5X</option>
+          <option value="ender3v3se">Creality Ender-3 V3 SE</option>
+        </select>
+      </label>
+      <div id="pr-list-msg" class="muted hint"></div>
       <label>Type
         <select id="pr-type">
           <option value="download">Download only</option>
@@ -302,7 +361,7 @@
         <label>Height (mm) <input id="bed-z" type="number" value="220" /></label>
       </div>
       <div class="grid"><button type="button" id="pr-test">Test printer</button></div>
-      <p class="muted" id="pr-msg">Flashforge: enable LAN mode on the printer; the check code is shown in its network settings. Slicing uses your installed OrcaSlicer.</p>
+      <p class="muted" id="pr-msg">Flashforge: enable LAN mode on the printer; the check code is shown in its network settings. Slicing uses your installed OrcaSlicer. Ender-3 V3 SE: it has no network connection, so keep Type on Download only, slice, and copy the G-code to its SD card.</p>
       <menu><button value="ok" class="primary">Done</button></menu>
     </form>
   </dialog>

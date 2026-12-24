@@ -1,10 +1,13 @@
 import { read3mf } from './server/threemf.js';
-import { LAST_3MF, SCHEMA, allSettings, listProfiles, orcaConfig, plateTo3mf, slice } from './server/orca.js';
+import { LAST_3MF, SCHEMA, allSettings, clearSettingsCache, createProfile, last3mfId, listProfiles, orcaConfig, plateTo3mf, slice } from './server/orca.js';
 import { importProfiles, removeUser } from './server/profiles.js';
 import * as library from './server/library.js';
 import { provider, search } from './server/search.js';
+import { lookup, research } from './server/research.js';
+import * as catalog from './server/catalog.js';
 import { exportFile, fcStatus, importFile, meshFile, rpc, stopFreecad } from './server/fcsession.js';
 import { access, announce } from './server/access.js';
+import { isLocal, startDownloads, subscribe, take } from './server/downloads.js';
 import { readPrefs, writePrefs } from './server/prefs.js';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -18,10 +21,13 @@ function bridge() {
     req.on('data', d => c.push(d)).on('end', () => res(Buffer.concat(c))).on('error', rej);
   });
   const json = (res, code, obj) => { res.statusCode = code; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(obj)); };
-  const priv = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|[\w-]+\.local$|localhost$)/;
+  // whole addresses only: a name like 10.example.com or a path smuggled into "ip" must not get through
+  const priv = /^((10|127)(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}|[\w-]+\.local|localhost)$/;
 
   const handler = async (req, res, next) => {
-    const url = new URL(req.url, 'http://x');
+    // parsed against a fixed origin: a path starting with // would otherwise be read as a host, and throw
+    let url;
+    try { url = new URL('http://x' + req.url); } catch { return next(); }
     if (!url.pathname.startsWith('/api/')) return next();
     // These endpoints run local programs: this machine is trusted; other devices on the home network (an iPad) need J3D_LAN=1.
     const gate = access(req);
@@ -43,6 +49,14 @@ function bridge() {
           res.setHeader('Content-Type', 'application/octet-stream');
           return res.end(await readFile(path));
         } finally { rm(path, { force: true }); }
+      }
+      if (url.pathname.startsWith('/api/downloads/') && !isLocal(req)) return json(res, 403, { error: 'the download watcher only works on the computer running J3D' });
+      if (url.pathname === '/api/downloads/events') return subscribe(req, res);
+      if (url.pathname === '/api/downloads/take' && req.method === 'POST') {
+        const f = await take(url.searchParams.get('id') || '');
+        if (!f) return json(res, 404, { error: 'already imported' });
+        res.setHeader('Content-Type', 'application/octet-stream');
+        return res.end(f.buf);
       }
       if (url.pathname === '/api/fc/import' && req.method === 'POST') {
         try { return json(res, 200, await importFile(url.searchParams.get('name') || '', await body(req))); } catch (e) { return json(res, 200, { error: e.message }); }
@@ -103,15 +117,39 @@ function bridge() {
         if (!q) return json(res, 400, { error: 'missing q' });
         return json(res, 200, await search(q, Math.min(+url.searchParams.get('n') || 5, 10), req.headers['x-serper-key']));
       }
-      if (url.pathname === '/api/slicer') {
-        const { profiles } = orcaConfig();
-        if (!profiles) return json(res, 200, { available: !!process.env.J3D_SLICER_CMD, processes: [], filaments: [] });
-        const [p, f] = [await listProfiles(profiles, 'process'), await listProfiles(profiles, 'filament')];
-        return json(res, 200, { available: true, processes: [...p.system, ...p.user], filaments: [...f.system, ...f.user], userProcesses: p.user, userFilaments: f.user });
+      if (url.pathname === '/api/research') {
+        const get = (k, n) => (url.searchParams.get(k) || '').trim().slice(0, n);
+        if (!get('filament', 80)) return json(res, 400, { error: 'missing filament' });
+        return json(res, 200, await research({ filament: get('filament', 80), model: get('model', 200), goal: get('goal', 200) }, req.headers['x-serper-key']));
       }
-      if (url.pathname === '/api/profiles/import' && req.method === 'POST') return json(res, 200, await importProfiles(await body(req)));
+      if (url.pathname === '/api/lookup') {
+        const topic = (url.searchParams.get('q') || '').trim().slice(0, 150), links = url.searchParams.getAll('url').slice(0, 3);
+        if (!topic && !links.length) return json(res, 400, { error: 'missing q or url' });
+        return json(res, 200, await lookup({ topic, links }, req.headers['x-serper-key']));
+      }
+      if (url.pathname === '/api/printers') {
+        catalog.startDownload();
+        return json(res, 200, { printers: await catalog.load(), installed: catalog.installed(), downloading: catalog.status.downloading, error: catalog.status.error });
+      }
+      if (url.pathname === '/api/filaments') return json(res, 200, { filaments: await catalog.filaments() });
+      if (url.pathname === '/api/printer') return json(res, 200, await catalog.describe(url.searchParams.get('id') || ''));
+      if (url.pathname === '/api/slicer') {
+        const model = url.searchParams.get('model');
+        await catalog.use(model);
+        const { profiles } = orcaConfig(model);
+        if (!profiles) return json(res, 200, { available: !!process.env.J3D_SLICER_CMD, processes: [], filaments: [] });
+        const [p, f] = [await listProfiles(profiles, 'process', model), await listProfiles(profiles, 'filament', model)];
+        return json(res, 200, { available: true, processes: [...p.system, ...p.user], filaments: [...f.system, ...f.user], userProcesses: p.user, userFilaments: f.user, libraryFilaments: f.library });
+      }
+      if (url.pathname === '/api/profiles/import' && req.method === 'POST') {
+        const result = await importProfiles(await body(req));
+        clearSettingsCache();
+        return json(res, 200, result);
+      }
+      if (url.pathname === '/api/profiles/create' && req.method === 'POST') return json(res, 200, await createProfile(JSON.parse((await body(req)).toString() || '{}')));
       if (url.pathname === '/api/profiles/remove' && req.method === 'POST') {
         await removeUser(url.searchParams.get('kind'), url.searchParams.get('name') || '');
+        clearSettingsCache();
         return json(res, 200, { ok: true });
       }
 
@@ -123,14 +161,19 @@ function bridge() {
         return res.end(plateTo3mf(JSON.parse((await body(req)).toString())));
       }
       if (url.pathname === '/api/slice/last3mf') {
-        const f = await readLast(LAST_3MF).catch(() => null);
-        if (!f) return json(res, 404, { error: 'no sliced 3MF available; slice again' });
+        const id = url.searchParams.get('id'), current = () => id && id === last3mfId();
+        const f = current() && await readLast(LAST_3MF).catch(() => null);
+        // checked again: another slice may have replaced the file while it was read
+        if (!f || !current()) return json(res, 404, { error: 'no sliced 3MF available; slice again' });
         res.setHeader('Content-Type', 'model/3mf');
         return res.end(f);
       }
       if (url.pathname === '/api/slice' && req.method === 'POST') {
-        const raw = await body(req);
-        const g = await slice(url.searchParams.get('plate') ? JSON.parse(raw.toString()) : raw, url.searchParams);
+        // body: a 4-byte length, that much query string (edited G-code is too long for a URL), then the model
+        const raw = await body(req), n = raw.readUInt32LE(0);
+        const q = new URLSearchParams(raw.subarray(4, 4 + n).toString()), model = raw.subarray(4 + n);
+        const g = await slice(q.get('plate') ? JSON.parse(model.toString()) : model, q);
+        res.setHeader('X-Slice-Id', g.sliceId);
         res.setHeader('Content-Type', 'text/plain');
         return res.end(g);
       }
@@ -178,8 +221,8 @@ function bridge() {
   };
   return {
     name: 'j3d-bridge',
-    configureServer(s) { s.middlewares.use(handler); s.httpServer?.once('listening', () => announce(s.config.server.port)); s.httpServer?.once('close', stopFreecad); },
-    configurePreviewServer(s) { s.middlewares.use(handler); s.httpServer?.once('listening', () => announce(s.config.preview.port)); s.httpServer?.once('close', stopFreecad); },
+    configureServer(s) { s.middlewares.use(handler); startDownloads(); s.httpServer?.once('listening', () => announce(s.config.server.port)); s.httpServer?.once('close', stopFreecad); },
+    configurePreviewServer(s) { s.middlewares.use(handler); startDownloads(); s.httpServer?.once('listening', () => announce(s.config.preview.port)); s.httpServer?.once('close', stopFreecad); },
   };
 }
 
@@ -189,6 +232,7 @@ const libTokens = req => ({ thingiverse: req.headers['x-thingiverse-token'] || '
 
 export default {
   plugins: [bridge()],
-  server: { host: lan ? true : 'localhost', allowedHosts: lan ? true : undefined },
-  preview: { host: lan ? true : 'localhost', allowedHosts: lan ? true : undefined },
+  // .ts.net is this computer's Tailscale name, used with `tailscale serve`
+  server: { host: lan ? true : 'localhost', allowedHosts: lan ? true : ['.ts.net'] },
+  preview: { host: lan ? true : 'localhost', allowedHosts: lan ? true : ['.ts.net'] },
 };

@@ -1,5 +1,5 @@
 // CAD workspace: the real FreeCAD (running on the J3D server) behind a touch-first web UI.
-import { byName, busy, call, download, onBusy, onChange, refresh, state, upload } from './fc/rpc.js';
+import { byName, busy, call, download, onBusy, onChange, project as current, refresh, sketching, state, upload } from './fc/rpc.js';
 import { createView } from './fc/view.js';
 import { createSketcher } from './fc/sketch.js';
 import { createSketchUI } from './fc/sketchui.js';
@@ -26,7 +26,6 @@ const ROT = { 'Placement.roll': 'Rotate X', 'Placement.pitch': 'Rotate Y', 'Plac
 let ctx, view, sk, skui, sel = [], multi = false;
 const expanded = new Set();
 let sentMeshes = [];
-let lastProject = '';
 
 const toast = (m, ms) => ctx.toast(m, ms);
 const kind = o => KINDS[o.type] || [o.type.split('::').pop(), 'box'];
@@ -68,6 +67,7 @@ function build() {
   });
   sk = createSketcher(view, skui.hooks);
   skui.bind(sk);
+  sketching.active = () => sk.active;
 
   $('fc-views').onclick = e => {
     const v = e.target.closest('button')?.dataset.v;
@@ -113,7 +113,11 @@ function updateToolbar() {
   en('t-union', sel.length >= 2); en('t-cut', sel.length >= 2); en('t-common', sel.length >= 2);
   en('t-fillet', solid); en('t-chamfer', solid); en('t-dup', !!p); en('t-del', !!p); en('t-prep', leafSolids().length);
   $('fc-toolbar').hidden = sk.active;
-  if (sk.active) $('fc').dataset.sk = '1'; else delete $('fc').dataset.sk;
+  if (sk.active) {
+    $('fc').dataset.sk = '1';
+    // the header's Undo and Redo work on the sketch meanwhile
+    $('undo').disabled = $('redo').disabled = false;
+  } else delete $('fc').dataset.sk;
 }
 
 // ---------- document actions ----------
@@ -151,12 +155,18 @@ async function del() {
 
 async function duplicate() {
   const p = primary();
-  const code = `src = doc.getObject(${JSON.stringify(p.name)})
-r = doc.copyObject(src, True)
-objs = list(r) if isinstance(r, (list, tuple)) else [r]
-for o in objs:
+  // copying a feature copies what it is built from too; all of it has to move, or the copy sits on the original
+  const code = `before = {o.Name for o in doc.Objects}
+doc.copyObject(doc.getObject(${JSON.stringify(p.name)}), True)
+new = [o for o in doc.Objects if o.Name not in before]
+for o in new:
+    if o.TypeId == 'Part::Revolution':
+        o.Base = o.Base + App.Vector(25, 0, 0)
     if not o.OutList and hasattr(o, 'Placement'):
         pl = o.Placement; pl.Base.x += 25; o.Placement = pl
+for o in new:
+    if not o.InList:
+        o.Visibility = True
 `;
   const r = await act(() => call('exec', { code }));
   const made = (r?.created || []).map(byName).filter(o => o && !o.consumed);
@@ -196,7 +206,7 @@ function pick(name, e) {
 function setSel(names) {
   sel = names.filter(n => byName(n));
   view.select(sel, state);
-  renderTree(); renderInspector(); updateToolbar(); copilot.onSelection?.(sel);
+  renderTree(); renderInspector(); updateToolbar();
 }
 
 // ---------- model tree ----------
@@ -309,6 +319,7 @@ async function startSketch() {
 }
 
 async function editSketch(name) {
+  if (sk.active) return toast('Finish this sketch first');
   setSel([]);
   await skui.edit(name);
 }
@@ -395,8 +406,13 @@ async function projectDialog() {
     const b = e.target.closest('button');
     if (!b) return;
     const close = () => d.close();
-    if (b.dataset.open) { close(); const r = await act(() => call('open', { name: b.dataset.open })); if (r) { lastProject = b.dataset.open; setSel([]); view.fit(); toast('Opened ' + lastProject); } }
-    else if (b.dataset.p === 'new') { if (!state.objects.length || confirm('Start a new empty document? Unsaved work in this one is lost.')) { close(); await act(() => call('new')); await act(refresh); setSel([]); lastProject = ''; } }
+    if (b.dataset.open) {
+      if (state.objects.length && !confirm(`Open "${b.dataset.open}"? Unsaved changes to the current document are lost.`)) return;
+      close();
+      const r = await act(() => call('open', { name: b.dataset.open }));
+      if (r) { setSel([]); view.fit(); toast('Opened ' + b.dataset.open); }
+    }
+    else if (b.dataset.p === 'new') { if (!state.objects.length || confirm('Start a new empty document? Unsaved work in this one is lost.')) { close(); await act(() => call('new')); await act(refresh); setSel([]); } }
     else if (b.dataset.p === 'save') { close(); saveProject(true); }
     else if (b.dataset.p === 'import') {
       pickFile('.step,.stp,.iges,.igs,.brep,.stl,.fcstd', async file => {
@@ -404,17 +420,21 @@ async function projectDialog() {
         if (await act(() => upload(file))) { toast('Imported ' + file.name); view.fit(); }
       });
     } else if (b.dataset.x) {
-      try { saveFile(new Blob([await download(b.dataset.x)]), `${lastProject || state.doc || 'model'}.${b.dataset.x === 'fcstd' ? 'FCStd' : b.dataset.x}`); } catch (er) { toast(er.message, 6000); }
+      try { saveFile(new Blob([await download(b.dataset.x)]), `${current.name || state.doc || 'model'}.${b.dataset.x === 'fcstd' ? 'FCStd' : b.dataset.x}`); } catch (er) { toast(er.message, 6000); }
     }
   };
 }
 
 async function saveProject(ask) {
-  let name = lastProject;
-  if (ask || !name) name = (prompt('Project name', name || 'my-design') || '').trim();
-  if (!name) return;
+  let name = current.name;
+  if (ask || !name) {
+    name = (prompt('Project name', name || 'my-design') || '').trim();
+    if (!name) return;
+    const saved = (await act(() => call('projects')))?.projects || [];
+    if (name !== current.name && saved.some(p => p.name === name) && !confirm(`Replace the saved project "${name}"?`)) return;
+  }
   const r = await act(() => call('save', { name }));
-  if (r) { lastProject = r.name; toast(`Saved "${r.name}" on the computer running J3D`); }
+  if (r) toast(`Saved "${r.name}" on the computer running J3D`);
 }
 
 // ---------- status ----------
@@ -434,14 +454,15 @@ function renderStatus() {
 function hookHeader() {
   const inCad = () => document.body.dataset.ws === 'cad';
   const cap = (id, fn) => $(id).addEventListener('click', e => { if (inCad()) { e.stopImmediatePropagation(); e.preventDefault(); fn(); } }, true);
-  cap('undo', () => act(() => call('undo')).then(() => setSel(sel)));
-  cap('redo', () => act(() => call('redo')).then(() => setSel(sel)));
-  cap('load', projectDialog);
+  cap('undo', () => (sk.active ? sk.undo() : act(() => call('undo')).then(() => setSel(sel))));
+  cap('redo', () => (sk.active ? sk.redo() : act(() => call('redo')).then(() => setSel(sel))));
+  // opening another document mid-sketch would let Done overwrite its sketch of the same name
+  cap('load', () => (sk.active ? toast('Finish or discard the sketch first') : projectDialog()));
   cap('save', () => saveProject(false));
   cap('print', toPrepare);
   addEventListener('keydown', e => {
     if (inCad() && sk.active) { if (skui.key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } return; }
-    if (!inCad() || /input|textarea|select/i.test(e.target.tagName)) return;
+    if (!inCad() || document.querySelector('dialog[open]') || /input|textarea|select/i.test(e.target.tagName)) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.stopImmediatePropagation(); act(() => call(e.shiftKey ? 'redo' : 'undo')); }
     else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); act(() => call('redo')); }
@@ -480,7 +501,8 @@ export function init(c) {
   onBusy(renderStatus);
   $('fc-insp').addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement?.closest?.('#fc-insp')) renderInspector(); }, 150));
   renderTree(); renderInspector(); updateToolbar();
-  c.onWorkspace = (prev => ws => { prev?.(ws); view.setActive(ws === 'cad'); if (ws === 'cad') { ensure(); view.resize(); renderStatus(); } else if (sk.active) { sk.stop(); $('fc-sketchbar').hidden = true; view.hide(null, state); updateToolbar(); } })(c.onWorkspace);
+  // a sketch in progress stays as it is while another tab is open; the plate may have changed size meanwhile
+  c.onWorkspace = (prev => ws => { prev?.(ws); view.setActive(ws === 'cad'); if (ws !== 'cad') $('undo').disabled = $('redo').disabled = false; if (ws === 'cad') { ensure(); view.buildPlate(); view.resize(); renderStatus(); updateToolbar(); } })(c.onWorkspace);
   view.setActive(document.body.dataset.ws === 'cad');
   if (document.body.dataset.ws === 'cad') ensure();
   window.__fc = { state, call, view, sk, setSel };

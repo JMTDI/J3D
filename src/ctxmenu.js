@@ -98,7 +98,7 @@ export function initMenu() {
 
   addEventListener('keydown', e => {
     if (menu.style.display !== 'block') return;
-    if (e.key === 'Escape') { hideMenu(); e.stopPropagation(); return; }
+    if (e.key === 'Escape') { hideMenu(); e.stopImmediatePropagation(); return; }
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (step && items.length) {
       e.preventDefault(); e.stopPropagation();

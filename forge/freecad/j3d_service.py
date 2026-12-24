@@ -20,8 +20,20 @@ os.dup2(2, 1)
 sys.stdout = sys.stderr
 
 doc = None
+# methods that run inside an undo transaction
+MUTATING = set()
 EDITABLE = ('App::PropertyLength', 'App::PropertyDistance', 'App::PropertyFloat', 'App::PropertyInteger',
             'App::PropertyAngle', 'App::PropertyBool', 'App::PropertyString', 'App::PropertyQuantity')
+
+
+def mutating(fn):
+    MUTATING.add(fn.__name__[2:])
+    return fn
+
+
+def _datum(o):
+    # origin axes and planes (PartDesign bodies, STEP assemblies): infinite, with no points to measure or draw
+    return o.TypeId in ('App::Origin', 'App::Line', 'App::Plane', 'App::Point')
 
 
 def _doc():
@@ -52,9 +64,17 @@ def m_ping(_):
 _rev = 0
 
 
+def _close_others(keep=None):
+    for name, other in list(FreeCAD.listDocuments().items()):
+        if other is not keep:
+            FreeCAD.closeDocument(name)
+
+
 def m_new(p):
     global doc, _rev
     _rev = 0
+    doc = None
+    _close_others()
     doc = FreeCAD.newDocument(p.get('name', 'J3D'))
     doc.UndoMode = 1
     return {'doc': doc.Name}
@@ -63,29 +83,39 @@ def m_new(p):
 def m_open(p):
     global doc, _rev
     _rev = 0
+    # a document already open from this file would be handed back as it is, unsaved changes and all
+    for name, other in list(FreeCAD.listDocuments().items()):
+        if other.FileName == p['path']:
+            FreeCAD.closeDocument(name)
+            doc = None
     doc = FreeCAD.openDocument(p['path'])
     doc.UndoMode = 1
+    _close_others(doc)
     return {'doc': doc.Name, 'objects': len(doc.Objects)}
 
 
+@mutating
 def m_import(p):
     # STEP/IGES/BREP/STL into the live document as new objects
     import Import
     d = _doc()
-    d.openTransaction('import')
     before = {o.Name for o in d.Objects}
     ext = os.path.splitext(p['path'])[1].lower()
+    name = os.path.splitext(os.path.basename(p['path']))[0]
     if ext in ('.stl', '.obj', '.3mf'):
         import Mesh
         m = Mesh.Mesh(p['path'])
         sh = Part.Shape()
         sh.makeShapeFromMesh(m.Topology, 0.05)
-        o = d.addObject('Part::Feature', os.path.splitext(os.path.basename(p['path']))[0])
-        o.Shape = Part.makeSolid(sh)
+        o = d.addObject('Part::Feature', name)
+        try:
+            o.Shape = Part.makeSolid(sh)
+        except Exception:  # an open mesh has no inside; keep its surface
+            o.Shape = sh
+    elif ext in ('.brep', '.brp'):
+        d.addObject('Part::Feature', name).Shape = Part.read(p['path'])
     else:
         Import.insert(p['path'], d.Name)
-    d.recompute()
-    d.commitTransaction()
     return {'created': [o.Name for o in d.Objects if o.Name not in before]}
 
 
@@ -103,12 +133,6 @@ PRIMS = {
     'torus': ('Part::Torus', {'Radius1': 15, 'Radius2': 4}),
 }
 BOOLS = {'fuse': 'Part::MultiFuse', 'cut': 'Part::Cut', 'common': 'Part::MultiCommon'}
-MUTATING = set()
-
-
-def mutating(fn):
-    MUTATING.add(fn.__name__[2:])
-    return fn
 
 
 def _is_prim(o):
@@ -121,7 +145,7 @@ def _pseudo(o):
     if o.TypeId == 'Sketcher::SketchObject':
         for c in o.Constraints:
             if c.Name and c.Type in ('Distance', 'DistanceX', 'DistanceY', 'Radius', 'Diameter', 'Angle'):
-                out['Constraints.' + c.Name] = {'type': 'sketch.datum', 'value': c.Value}
+                out['Constraints.' + c.Name] = {'type': 'sketch.datum', 'value': math.degrees(c.Value) if c.Type == 'Angle' else c.Value}
     if o.TypeId in ('Part::Fillet', 'Part::Chamfer') and o.Edges:
         out['Size'] = {'type': 'App::PropertyLength', 'value': o.Edges[0][1]}
     if _is_prim(o) or o.TypeId == 'Sketcher::SketchObject' or o.TypeId in ('Part::Extrusion', 'Part::Revolution'):
@@ -159,9 +183,11 @@ def _color(o):
 def _tree_objs():
     objs = []
     for o in _doc().Objects:
+        if _datum(o):
+            continue
         objs.append({
             'name': o.Name, 'label': o.Label, 'type': o.TypeId,
-            'parents': [p.Name for p in o.InList], 'children': [c.Name for c in o.OutList],
+            'parents': [p.Name for p in o.InList if not _datum(p)], 'children': [c.Name for c in o.OutList if not _datum(c)],
             'shape': hasattr(o, 'Shape') and not o.Shape.isNull(), 'props': _props(o),
             'visible': bool(getattr(o, 'Visibility', True)), 'consumed': _consumed(o), 'color': _color(o),
         })
@@ -406,15 +432,17 @@ def _geo_json(g):
     if tid == 'Part::GeomCircle':
         return {'t': 'circle', 'cx': g.Center.x, 'cy': g.Center.y, 'r': g.Radius}
     if tid == 'Part::GeomArcOfCircle':
-        a0, a1 = g.FirstParameter, g.LastParameter
-        if g.Axis.z < 0:
-            a0, a1 = -a1, -a0
+        # parameters count from the circle's own X axis, which external arcs often have rotated
+        start = g.value(g.LastParameter if g.Axis.z < 0 else g.FirstParameter)
+        a0 = math.atan2(start.y - g.Center.y, start.x - g.Center.x) % (2 * math.pi)
+        a1 = a0 + g.LastParameter - g.FirstParameter
         return {'t': 'arc', 'cx': g.Center.x, 'cy': g.Center.y, 'r': g.Radius, 'a0': a0, 'a1': a1}
     if tid in ('Part::GeomEllipse', 'Part::GeomArcOfEllipse'):
         d = {'t': 'ellipse' if tid == 'Part::GeomEllipse' else 'earc', 'cx': g.Center.x, 'cy': g.Center.y,
              'a': g.MajorRadius, 'b': g.MinorRadius, 'ang': g.AngleXU}
         if tid == 'Part::GeomArcOfEllipse':
-            d['a0'], d['a1'] = g.FirstParameter, g.LastParameter
+            a0, a1 = g.FirstParameter, g.LastParameter
+            d['a0'], d['a1'] = (-a1, -a0) if g.Axis.z < 0 else (a0, a1)
         return d
     if tid == 'Part::GeomBSplineCurve':
         pts = g.discretize(Number=max(24, 12 * len(g.getPoles())))
@@ -510,7 +538,7 @@ def _read(s, upto=None):
     return {'geometry': geos, 'constraints': cons, 'external': _external_json(s)}
 
 
-def _place(s, model):
+def _place_sketch(s, model):
     at = model.get('attach')
     if at:
         s.AttachmentSupport = [(_obj(at['obj']), (at['face'],))]
@@ -616,12 +644,15 @@ def _ops(s, op):
         if op.get('face'):
             f = o.Shape.getElement(op['face'])
             edges = ['Edge%d' % (i + 1) for i, e in enumerate(o.Shape.Edges) if any(e.isSame(fe) for fe in f.Edges)]
+        # sketch edges already referenced (two faces share one) can't be added twice
+        have = {(ob.Name, x) for ob, subs in s.ExternalGeometry for x in subs}
         for e in edges:
-            s.addExternal(o.Name, e)
+            if (o.Name, e) not in have:
+                s.addExternal(o.Name, e)
     elif k == 'ext_del':
         s.delExternal(int(op['i']))
     elif k == 'carbon':
-        s.carbonCopy(op['obj'], True)
+        s.carbonCopy(op['obj'], False)
     elif k == 'nurbs':
         s.convertToNURBS(int(op['g']))
     elif k == 'degree':
@@ -653,7 +684,7 @@ def m_sketch_solve(p):
     model = p['model']
     s = d.addObject('Sketcher::SketchObject', _SCRATCH)
     try:
-        _place(s, model)
+        _place_sketch(s, model)
         bad = _build(s, model)
         err = None
         if p.get('op'):
@@ -661,10 +692,11 @@ def m_sketch_solve(p):
                 _ops(s, p['op'])
             except Exception as e:
                 err = str(e)
-        n = len(s.Constraints)
+        # dragging pulls the points towards the pointer as far as the constraints allow
+        if p.get('drag'):
+            s.solve()  # moving needs the solver set up, which adding geometry alone doesn't do
         for pt in p.get('drag') or []:
-            s.addConstraint(Sketcher.Constraint('DistanceX', -1, 1, int(pt['g']), int(pt['p']), float(pt['x'])))
-            s.addConstraint(Sketcher.Constraint('DistanceY', -1, 1, int(pt['g']), int(pt['p']), float(pt['y'])))
+            s.moveGeometry(int(pt['g']), int(pt['p']), _v(pt['x'], pt['y']), False)
         res = s.solve()
         out = {'status': 'ok' if res == 0 else 'redundant' if res == -2 else 'failed', 'dof': s.DoF, 'fully': bool(s.FullyConstrained), 'error': err, 'bad': bad}
         out['redundant'] = [i - 1 for i in s.RedundantConstraints]
@@ -728,7 +760,7 @@ def m_sketch(p):
             s.delExternal(0)
     else:
         s = _doc().addObject('Sketcher::SketchObject', p.get('name') or 'Sketch')
-    _place(s, model)
+    _place_sketch(s, model)
     bad = _build(s, model)
     if bad:
         raise ValueError('could not apply: %s' % bad[0][-1] if len(bad[0]) > 2 else 'could not apply %s' % (bad[0],))
@@ -753,9 +785,13 @@ def m_extrude(p):
             ax = FreeCAD.Vector(*[float(c) for c in p['axis_local']])
             o.Axis = pl.Rotation.multVec(ax)
             o.Base = pl.Base
-        else:
-            o.Axis = FreeCAD.Vector(*[float(c) for c in p.get('axis', (0, 1, 0))])
+        elif p.get('axis'):
+            o.Axis = FreeCAD.Vector(*[float(c) for c in p['axis']])
             o.Base = FreeCAD.Vector(0, 0, 0)
+        else:
+            # the sketch's own vertical, so a profile drawn on XZ (or on a face) sweeps into a solid
+            o.Axis = pl.Rotation.multVec(FreeCAD.Vector(0, 1, 0))
+            o.Base = pl.Base
         o.Angle = float(p.get('angle', 360))
         o.Solid = True
     else:
@@ -803,8 +839,17 @@ def m_exec(p):
     env = {'FreeCAD': FreeCAD, 'App': FreeCAD, 'Part': Part, 'doc': d, 'result': None}
     import Sketcher
     env['Sketcher'] = Sketcher
-    exec(p['code'], env)
-    return {'result': env.get('result'), 'created': [o.Name for o in d.Objects if o.Name not in before]}
+    try:
+        exec(p['code'], env)
+    except SystemExit:
+        raise ValueError('the script tried to exit')
+    result = env.get('result')
+    # the reply is JSON: anything else (a FreeCAD object, infinity) is sent as text
+    try:
+        result = json.loads(json.dumps(result, default=str, allow_nan=False))
+    except (TypeError, ValueError):
+        result = str(result)
+    return {'result': result, 'created': [o.Name for o in d.Objects if o.Name not in before]}
 
 
 # undo/redo must not open a transaction of their own (that would clear the redo stack)
@@ -845,9 +890,12 @@ def m_tomesh(p):
     d = FreeCAD.openDocument(p['path'], True) if fcstd else FreeCAD.newDocument('tomesh', hidden=True)
     try:
         if not fcstd:
-            Import.insert(p['path'], d.Name)
+            if p['path'].lower().endswith(('.brep', '.brp')):
+                d.addObject('Part::Feature', 'Shape').Shape = Part.read(p['path'])
+            else:
+                Import.insert(p['path'], d.Name)
         d.recompute()
-        roots = [o for o in d.RootObjects if not o.TypeId.startswith('App::Origin')]
+        roots = [o for o in d.RootObjects if not _datum(o)]
         roots = [o for o in roots if getattr(o, 'Visibility', True)] or roots
         shapes = [s for s in (Part.getShape(o) for o in roots) if not s.isNull() and s.Faces]
         if not shapes:
@@ -863,9 +911,10 @@ def m_tomesh(p):
 def _tops():
     # visible leaf bodies: objects with a shape that nothing else consumes
     d = _doc()
-    out = [o for o in d.Objects if hasattr(o, 'Shape') and not o.Shape.isNull() and not o.InList
+    out = [o for o in d.Objects if hasattr(o, 'Shape') and not _datum(o) and not o.Shape.isNull() and not o.InList
            and o.TypeId not in ('Sketcher::SketchObject',) and getattr(o, 'Visibility', True)]
-    return out or [o for o in d.Objects if hasattr(o, 'Shape') and not o.Shape.isNull() and o.Shape.Solids]
+    # everything hidden: fall back to the solids that nothing consumes, not their cutters and inputs too
+    return out or [o for o in d.Objects if hasattr(o, 'Shape') and not _datum(o) and not o.InList and not o.Shape.isNull() and o.Shape.Solids]
 
 
 def _body(o, tol):
@@ -904,7 +953,7 @@ def m_state(p):
     objs = _tree_objs()
     bodies, sigs = [], {}
     for o in d.Objects:
-        if not hasattr(o, 'Shape') or o.Shape.isNull():
+        if not hasattr(o, 'Shape') or _datum(o) or o.Shape.isNull():
             continue
         sig = '%s|%s|%s' % (o.Shape.hashCode(), tol, o.Placement)
         sigs[o.Name] = sig
@@ -951,18 +1000,28 @@ def _dispatch(name, p):
         raise ValueError('unknown method %r' % name)
     if name not in MUTATING:
         return fn(p)
+    global _rev
     d = _doc()
     d.openTransaction(name)
     try:
         res = fn(p)
         d.recompute()
+        # a feature that failed to build would hide its inputs and show nothing (a sketch itself may be
+        # saved with conflicting constraints, to be sorted out later)
+        if name in ('fillet', 'boolean', 'extrude', 'sketch'):
+            for n in res['created'][1:] if name == 'sketch' else res['created']:
+                o = d.getObject(n)
+                if 'Invalid' in o.State:
+                    raise ValueError(o.getStatusString())
     except Exception:
         d.abortTransaction()
         d.recompute()
         raise
+    # a call that changed nothing (a script that only reads) adds no undo step, so it isn't counted
+    changed = d.HasPendingTransaction
     d.commitTransaction()
-    global _rev
-    _rev += 1
+    if changed:
+        _rev += 1
     if p.get('state', True):
         res['state'] = m_state({'have': p.get('have'), 'check': True})
         res['ok'] = not res['state']['errors']
@@ -981,7 +1040,11 @@ def serve():
             res = {'id': rid, 'ok': True, 'result': _dispatch(req.get('method'), req.get('params') or {})}
         except Exception as e:  # report to the caller; keep the service alive
             res = {'id': rid, 'ok': False, 'error': str(e), 'trace': traceback.format_exc(limit=3)}
-        _out.write(json.dumps(res) + '\n')
+        try:
+            text = json.dumps(res)
+        except (TypeError, ValueError) as e:
+            text = json.dumps({'id': rid, 'ok': False, 'error': 'unreadable result: %s' % e})
+        _out.write(text + '\n')
 
 
 serve()

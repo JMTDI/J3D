@@ -15,11 +15,18 @@ export async function userDirs(kind) { return [userDir(kind), ...await orcaUserD
 const KINDS = ['filament', 'process'];
 const safe = n => String(n).replace(/[\\/\0]/g, '').replace(/^\.+/, '').slice(0, 120);
 
-export async function listUser() {
+export async function listUser(skip) {
   const out = {};
   for (const k of KINDS) {
     const names = new Set();
-    for (const d of await userDirs(k)) for (const f of await readdir(d).catch(() => [])) if (f.endsWith('.json')) names.add(f.slice(0, -5));
+    for (const d of await userDirs(k)) for (const f of await readdir(d).catch(() => [])) {
+      if (!f.endsWith('.json')) continue;
+      if (skip) {
+        const parent = await readFile(join(d, f), 'utf8').then(t => JSON.parse(t).inherits).catch(() => '');
+        if (skip.test(f) || skip.test(parent || '')) continue;
+      }
+      names.add(f.slice(0, -5));
+    }
     out[k] = [...names].sort();
   }
   return out;
@@ -45,8 +52,8 @@ export async function importProfiles(buf) {
     try { d = JSON.parse(text); } catch { skipped.push(`${file}: not valid JSON`); continue; }
     const kind = kindOf(d);
     const name = safe(d.name || file.replace(/^.*\//, '').replace(/\.json$/i, ''));
-    if (!kind || !name || typeof d !== 'object') { skipped.push(`${file}: ${d?.type === 'machine' ? 'printer profiles are not imported (J3D uses the AD5X)' : 'not a filament or print profile'}`); continue; }
-    // Imported presets must stay selectable for the AD5X whatever printer they were made for.
+    if (!kind || !name || typeof d !== 'object') { skipped.push(`${file}: ${d?.type === 'machine' ? 'printer profiles are not imported (pick the printer model in Settings)' : 'not a filament or print profile'}`); continue; }
+    // Imported presets must stay selectable whatever printer they were made for.
     d.name = name; d.from = 'User'; d.compatible_printers = []; d.compatible_printers_condition = '';
     await mkdir(userDir(kind), { recursive: true });
     await writeFile(join(userDir(kind), name + '.json'), JSON.stringify(d, null, 1));
@@ -57,5 +64,7 @@ export async function importProfiles(buf) {
 
 export async function removeUser(kind, name) {
   if (!KINDS.includes(kind)) throw new Error('unknown kind');
-  await rm(join(userDir(kind), safe(name) + '.json'), { force: true });
+  await rm(join(userDir(kind), safe(name) + '.json')).catch(e => {
+    throw e.code === 'ENOENT' ? new Error('that preset belongs to OrcaSlicer itself — remove it there') : e;
+  });
 }

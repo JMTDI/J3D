@@ -3,9 +3,12 @@
 import { networkInterfaces } from 'node:os';
 import mdns from 'multicast-dns';
 
-const lanIps = () => Object.values(networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal && !i.address.startsWith('172.')).map(i => i.address);
+// Docker's own networks are skipped by name: 172.x can also be a real home network or a phone hotspot
+const lanIps = () => Object.entries(networkInterfaces()).filter(([n]) => !/^(docker|br-|veth|virbr)/.test(n))
+  .flatMap(([, list]) => list).filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address);
 
-export function publish(name = process.env.J3D_HOST || '3d.local') {
+export function publish(wanted = process.env.J3D_HOST || '3d.local') {
+  const name = wanted.toLowerCase();
   let m;
   try { m = mdns(); } catch (e) { console.warn('  mDNS unavailable:', e.message); return null; }
   const answers = () => lanIps().map(address => ({ name, type: 'A', ttl: 120, flush: true, data: address }));

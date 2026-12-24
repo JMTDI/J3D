@@ -1,6 +1,7 @@
 // OrcaSlicer-style per-object / per-region settings, support volumes, filament slots and 3MF projects.
 import * as THREE from 'three';
 import { autoName, download } from './print.js';
+import { pickFile } from './pick.js';
 
 const $ = id => document.getElementById(id);
 const ROLES = { part: 'Part', modifier: 'Modifier region', blocker: 'Support blocker', enforcer: 'Support enforcer' };
@@ -23,20 +24,20 @@ export function parseLines(text) {
 }
 const toLines = o => Object.entries(o || {}).map(([k, v]) => `${k} = ${v}`).join('\n');
 
-function triangles(m, bed) {
+function triangles(m, center) {
   m.updateWorldMatrix(true, false);
   const pos = m.geometry.attributes.position, idx = m.geometry.index;
   const n = idx ? idx.count : pos.count, out = new Array(n * 3), v = new THREE.Vector3();
   for (let i = 0; i < n; i++) {
     v.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(m.matrixWorld);
-    out[i * 3] = v.x + bed[0] / 2; out[i * 3 + 1] = -v.z + bed[1] / 2; out[i * 3 + 2] = v.y; // editor Y-up → slicer Z-up
+    out[i * 3] = v.x + center[0]; out[i * 3 + 1] = -v.z + center[1]; out[i * 3 + 2] = v.y; // editor Y-up → slicer Z-up
   }
   return out;
 }
 
 // Groups modifier / blocker / enforcer volumes under the solid that contains their centre.
 export function buildPlate() {
-  const bed = ctx.cfg().bed, solids = ctx.solids();
+  const bed = ctx.cfg().center, solids = ctx.solids();
   const boxes = solids.map(m => new THREE.Box3().setFromObject(m));
   const objects = solids.map(m => ({ name: m.userData.name, extruder: slotOf(m), settings: settingsOf(m), volumes: [{ role: 'part', tris: triangles(m, bed) }] }));
   let orphans = 0;
@@ -87,6 +88,9 @@ function addVolume(role) {
 async function save3mf() {
   if (!ctx.solids().length) return ctx.toast('Nothing to save');
   const { plate, orphans } = buildPlate();
+  const [x, y, z] = ctx.cfg().bed, [cx, cy] = ctx.cfg().center;
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => `${cx + i * x / 2}x${cy + j * y / 2}`);
+  plate.bed = { printable_area: corners, printable_height: String(z) };
   const r = await fetch('/api/plate3mf', { method: 'POST', body: JSON.stringify(plate) });
   if (!r.ok) throw new Error('3MF export failed');
   download(await r.blob(), `${autoName(ctx.solids(), 'plate')}.3mf`);
@@ -99,11 +103,11 @@ export async function import3mf(buf) {
       const r = await fetch('/api/read3mf', { method: 'POST', body: buf });
       const plate = await r.json();
       if (plate.error) throw new Error(plate.error);
-      const [bx, by] = ctx.cfg().bed;
+      const [cx, cy] = ctx.cfg().center;
       let count = 0;
       for (const o of plate.objects) for (const v of o.volumes) {
         const g = new THREE.BufferGeometry(), p = new Float32Array(v.tris.length);
-        for (let i = 0; i < p.length; i += 3) { p[i] = v.tris[i] - bx / 2; p[i + 1] = v.tris[i + 2]; p[i + 2] = -(v.tris[i + 1] - by / 2); }
+        for (let i = 0; i < p.length; i += 3) { p[i] = v.tris[i] - cx; p[i + 1] = v.tris[i + 2]; p[i + 2] = -(v.tris[i + 1] - cy); }
         g.setAttribute('position', new THREE.BufferAttribute(p, 3));
         g.computeBoundingBox();
         const c = g.boundingBox.getCenter(new THREE.Vector3());
@@ -111,24 +115,22 @@ export async function import3mf(buf) {
         g.computeVertexNormals();
         const id = 'imp' + ++seq + '_' + Date.now();
         ctx.cadGeos.set(id, g);
-        const role = v.role === 'part' ? undefined : v.role, slot = Math.min(4, o.extruder || 1);
+        const role = v.role === 'part' ? undefined : v.role, slot = Math.min(4, v.extruder || o.extruder || 1);
         const m = ctx.addPart({ type: 'mesh', cadId: id, name: v.name || o.name, role, position: c.toArray(), color: slots[slot - 1].color,
           orca: { slot, settings: role ? v.settings : { ...o.settings, ...v.settings } } }, false);
         ctx.restoreLook(m);
         count++;
       }
       ctx.pushHistory();
-      ctx.toast(`Imported ${count} volume${count === 1 ? '' : 's'} from 3MF`, 4000);
+      const holes = plate.skipped ? `. Left out ${plate.skipped} negative part${plate.skipped === 1 ? '' : 's'} (J3D can’t cut holes with them)` : '';
+      ctx.toast(`Imported ${count} volume${count === 1 ? '' : 's'} from 3MF${holes}`, holes ? 8000 : 4000);
     }
   }
 }
 function open3mf() {
-  const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = '.3mf';
-  inp.onchange = async () => {
-    try { await import3mf(await inp.files[0].arrayBuffer()); } catch (e) { ctx.toast('3MF import: ' + e.message, 6000); }
-  };
-  inp.click();
+  pickFile('.3mf', async f => {
+    try { await import3mf(await f.arrayBuffer()); } catch (e) { ctx.toast('3MF import: ' + e.message, 6000); }
+  });
 }
 
 export function init(c) {

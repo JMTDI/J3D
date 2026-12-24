@@ -14,22 +14,54 @@ import * as library from './library.js';
 import { detectLocal, listModels } from './ai.js';
 import { webSearch } from './websearch.js';
 import { autoName, bounds, download, flashforgeDetail, sendFlashforge, toGLB, toOBJ, toSTL } from './print.js';
+import { PRINTERS, fetchPrinter, printerOf } from './printers.js';
+import * as transform from './transform.js';
+import * as fleet from './fleet.js';
+import { download as fcDownload } from './fc/rpc.js';
+import { pickFile } from './pick.js';
 
 const $ = id => document.getElementById(id);
 const OFFLINE = '__offline__';
 const store = JSON.parse(localStorage.getItem('j3d-settings') || '{}');
-const cfg = () => ({
-  aiUrl: $('model-pick').value === OFFLINE ? '' : $('ai-url').value.trim(), aiKey: $('ai-key').value.trim(), aiModel: $('ai-model').value.trim(),
-  type: $('pr-type').value, format: $('pr-format').value, serial: $('pr-serial').value.trim(), url: $('pr-url').value.trim(), key: $('pr-key').value.trim(),
-  bed: [+$('bed-x').value || 220, +$('bed-y').value || 220, +$('bed-z').value || 250],
-});
+// The selected printer's own settings win over the last saved form. An empty field counts too once there are several
+// printers, so one never picks up another's address; with a single printer it can still be pre-filled from OrcaSlicer.
+if (fleet.exists()) {
+  for (const k of fleet.FIELDS) {
+    const v = fleet.active()[k];
+    if (v !== undefined && (v || fleet.list().length > 1)) store[k] = v;
+  }
+}
+const cfg = () => {
+  const bed = [+$('bed-x').value || 220, +$('bed-y').value || 220, +$('bed-z').value || 250], printer = printerOf($('pr-model').value);
+  return {
+    aiUrl: $('model-pick').value === OFFLINE ? '' : $('ai-url').value.trim(), aiKey: $('ai-key').value.trim(), aiModel: $('ai-model').value.trim(),
+    model: $('pr-model').value, type: $('pr-type').value, format: $('pr-format').value, serial: $('pr-serial').value.trim(), url: $('pr-url').value.trim(), key: $('pr-key').value.trim(),
+    name: fleet.active()?.name || printer.label, printerId: fleet.active()?.id ?? '',
+    bed,
+    // where the middle of the plate is in slicer coordinates: not half the size on delta printers, whose origin is in the middle
+    center: [0, 1].map(i => bed[i] / 2 + (printer.center ? printer.center[i] - printer.bed[i] / 2 : 0)),
+  };
+};
+// printers picked before need an option before the saved choice can be restored
+for (const p of Object.values(PRINTERS)) if (![...$('pr-model').options].some(o => o.value === p.id)) $('pr-model').add(new Option(p.label, p.id));
 for (const [k, v] of Object.entries(store)) if ($(k)) $(k).value = v;
+// the printer already set up becomes the first of "my printers"
+if (!fleet.exists()) {
+  const values = Object.fromEntries(fleet.FIELDS.map(k => [k, store[k] ?? $(k)?.value ?? '']));
+  fleet.add(printerOf(values['pr-model']).label, values);
+}
+// the printer whose settings are still on their way into the form; saving then would give it the previous one's
+let filling = '';
 function saveSettings() {
-  const ids = ['sl-process', 'sl-filament', 'ai-url', 'ai-key', 'ai-model', 'search-key', 'lib-token', 'lib-mwtoken', 'lib-mmfkey', 'pr-type', 'pr-format', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
+  if (filling) return;
+  const ids = ['sl-process', 'sl-filament', 'ai-url', 'ai-key', 'ai-model', 'search-key', 'lib-token', 'lib-mwtoken', 'lib-mmfkey', 'pr-model', 'pr-type', 'pr-format', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
   localStorage.setItem('j3d-settings', JSON.stringify({ ...Object.fromEntries(ids.map(i => [i, $(i).value])) }));
+  // profile picks belong to a printer only once its lists are the ones on screen
+  if (fleet.exists()) fleet.update(formValues(prepare.listedFor() === fleet.active().id));
   rebuildBed();
   updateInfo();
 }
+const formValues = picks => Object.fromEntries(fleet.FIELDS.filter(k => picks || !k.startsWith('sl-')).map(k => [k, $(k).value]));
 
 // ---- scene ----
 const viewport = $('viewport');
@@ -170,6 +202,7 @@ function renderList() {
 }
 
 function updateInfo() {
+  transform.show(selected, cfg().bed);
   if (!solids().length) { $('info').textContent = 'Scene is empty'; return; }
   const b = bounds(solids()), s = b.getSize(new THREE.Vector3()), [bx, by, bz] = cfg().bed;
   const fits = s.x <= bx && s.z <= by && s.y <= bz && b.min.y >= -0.01;
@@ -187,9 +220,13 @@ const ser = () => JSON.stringify({ parts: meshes.map(m => ({
 })) });
 let history = [], hi = -1;
 function pushHistory() {
-  history = history.slice(0, hi + 1);
-  history.push(ser());
-  hi = history.length - 1;
+  const now = ser();
+  // a gizmo click without a drag changes nothing and must not throw away redo
+  if (now !== history[hi]) {
+    history = history.slice(0, hi + 1);
+    history.push(now);
+    hi = history.length - 1;
+  }
   prepare.markStale();
   renderList(); updateInfo();
 }
@@ -202,8 +239,8 @@ function restore(json) {
   }
   select(null);
 }
-function undo() { if (hi > 0) restore(history[--hi]); }
-function redo() { if (hi < history.length - 1) restore(history[++hi]); }
+function undo() { if (hi > 0) { restore(history[--hi]); prepare.markStale(); } }
+function redo() { if (hi < history.length - 1) { restore(history[++hi]); prepare.markStale(); } }
 
 // ---- UI wiring ----
 document.querySelectorAll('.mode').forEach(b => b.onclick = () => {
@@ -215,24 +252,29 @@ $('color').onchange = pushHistory;
 $('delete').onclick = () => { if (selected) { removeMesh(selected); pushHistory(); } };
 $('duplicate').onclick = () => {
   if (!selected) return;
-  const m = selected, c = addPart({ ...m.userData, color: '#' + m.material.color.getHexString() }, false);
+  // the copy gets its own slicer settings, not a reference to the original's
+  const m = selected, c = addPart({ ...m.userData, orca: structuredClone(m.userData.orca), color: '#' + m.material.color.getHexString() }, false);
   c.position.copy(m.position).add(new THREE.Vector3(10, 0, 10));
   c.rotation.copy(m.rotation); c.scale.copy(m.scale);
   select(c); pushHistory();
 };
 function dropToBed() {
   if (!solids().length) return;
-  const b = bounds(solids());
-  solids().forEach(m => { m.position.y -= b.min.y; });
+  const b = bounds(solids(), true);
+  // modifier boxes and blockers move with the parts they sit in
+  meshes.forEach(m => { m.position.y -= b.min.y; });
   pushHistory();
 }
 $('drop').onclick = dropToBed;
+transform.init(() => selected, () => cfg().bed, pushHistory);
 $('undo').onclick = undo;
 $('redo').onclick = redo;
 addEventListener('keydown', e => {
-  if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
-  if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
-  else if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); redo(); }
+  // these act on the plate, so only while it is on screen
+  if (document.body.dataset.ws !== 'prepare' || document.querySelector('dialog[open]') || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  const key = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  if (mod && key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if (mod && key === 'y') { e.preventDefault(); redo(); }
   else if (e.key === 'Delete' || e.key === 'Backspace') $('delete').click();
 });
 
@@ -249,8 +291,139 @@ renderer.domElement.addEventListener('pointerup', e => {
 });
 
 // settings
+function changeModel(picks) {
+  const printer = printerOf($('pr-model').value);
+  [$('bed-x').value, $('bed-y').value, $('bed-z').value] = printer.bed;
+  // the Flashforge connection only talks to Flashforge printers
+  if (printer.vendor !== 'Flashforge' && $('pr-type').value === 'flashforge') $('pr-type').value = 'download';
+  else if (printer.vendor === 'Flashforge' && $('pr-type').value === 'download' && $('pr-serial').value) $('pr-type').value = 'flashforge';
+  fleet.autoName(printer.label);
+  saveSettings();
+  prepare.changePrinter(picks);
+  quality.refresh();
+  renderFleet();
+}
+
+// ---- my printers ----
+function renderFleet() {
+  for (const id of ['fleet-sel', 'pr-fleet']) {
+    $(id).replaceChildren(...fleet.list().map(p => new Option(p.name, p.id)));
+    $(id).value = fleet.active().id;
+  }
+  if (document.activeElement !== $('pr-name')) $('pr-name').value = fleet.active().name;
+  $('pr-remove').disabled = fleet.list().length < 2;
+}
+
+// Fills the form with a saved printer and reloads everything that depends on it.
+async function showPrinter(entry) {
+  const id = entry['pr-model'];
+  filling = entry.id;
+  try { await fetchPrinter(id); } catch (e) { toast('Could not load that printer’s profiles: ' + e.message, 6000); }
+  if (fleet.active().id !== entry.id) return;
+  const known = catalog.find(p => p.id === id);
+  if (known) fillPrinters(known.vendor, id);
+  if (![...$('pr-model').options].some(o => o.value === id)) $('pr-model').add(new Option(printerOf(id).label, id));
+  if (known) $('pr-vendor').value = known.vendor;
+  for (const k of fleet.FIELDS) if (!k.startsWith('sl-')) $(k).value = entry[k] ?? '';
+  shown = id;
+  filling = '';
+  $('pr-msg').textContent = '';
+  saveSettings();
+  renderFleet();
+  await prepare.changePrinter(entry);
+  quality.refresh();
+}
+
+function switchPrinter(id) {
+  if (id === fleet.active().id) return;
+  saveSettings();
+  const entry = fleet.select(id);
+  if (entry) showPrinter(entry);
+}
+
+function addPrinter() {
+  saveSettings();
+  const printer = printerOf($('pr-model').value);
+  const entry = fleet.add(printer.label, { 'pr-model': $('pr-model').value, 'pr-type': 'download', 'pr-format': '3mf', 'pr-url': '', 'pr-key': '', 'pr-serial': '', 'bed-x': $('bed-x').value, 'bed-y': $('bed-y').value, 'bed-z': $('bed-z').value, 'sl-process': $('sl-process').value, 'sl-filament': $('sl-filament').value });
+  showPrinter(entry);
+  editPrinter();
+}
+
+function editPrinter() {
+  if (!$('settings-dlg').open) $('settings-dlg').showModal();
+  $('pr-head').scrollIntoView({ block: 'start' });
+}
+
+$('fleet-sel').onchange = () => switchPrinter($('fleet-sel').value);
+$('pr-fleet').onchange = () => switchPrinter($('pr-fleet').value);
+$('fleet-add').onclick = $('pr-add').onclick = addPrinter;
+$('fleet-edit').onclick = editPrinter;
+$('pr-name').onchange = () => { fleet.rename($('pr-name').value); $('pr-name').value = fleet.active().name; renderFleet(); };
+$('pr-remove').onclick = () => {
+  if (!confirm(`Remove "${fleet.active().name}" from your printers?`)) return;
+  const next = fleet.remove(fleet.active().id);
+  if (next) showPrinter(next);
+};
+
+// ---- printer picker: any printer OrcaSlicer has a profile for ----
+let catalog = [], shown = $('pr-model').value;
+function fillPrinters(vendor, id) {
+  const list = catalog.filter(p => p.vendor === vendor);
+  $('pr-model').replaceChildren(...list.map(p => new Option(p.label, p.id)));
+  const usual = list.find(p => p.id === id) || list.find(p => /0\.4 nozzle|\(0\.4|AD5X|V3 SE/i.test(p.label)) || list[0];
+  if (usual) $('pr-model').value = usual.id;
+}
+
+async function pickPrinter() {
+  const id = $('pr-model').value;
+  $('pr-list-msg').textContent = 'Loading printer…';
+  try {
+    await fetchPrinter(id);
+    if ($('pr-model').value !== id) return;
+    shown = id;
+    $('pr-list-msg').textContent = '';
+    changeModel();
+  } catch (e) {
+    $('pr-list-msg').textContent = 'Could not load that printer: ' + e.message;
+    const last = catalog.find(p => p.id === shown);
+    if (last) { $('pr-vendor').value = last.vendor; fillPrinters(last.vendor, shown); }
+  }
+}
+
+async function loadCatalog() {
+  let data;
+  try { data = await fetch('/api/printers').then(r => r.json()); } catch { return; }
+  if (!data.printers) return;
+  catalog = data.printers;
+  const vendors = [...new Set(catalog.map(p => p.vendor))];
+  const current = catalog.find(p => p.id === $('pr-model').value);
+  $('pr-vendor').replaceChildren(...vendors.map(v => new Option(v === 'BBL' ? 'Bambu Lab' : v, v)));
+  if (current) { $('pr-vendor').value = current.vendor; fillPrinters(current.vendor, current.id); }
+  $('pr-list-msg').textContent = data.downloading ? 'Downloading OrcaSlicer’s printer profiles (about a minute)…'
+    : data.error ? 'Could not download all printers: ' + data.error : `${catalog.length} printers`;
+  if (data.downloading) setTimeout(loadCatalog, 5000);
+}
+$('pr-vendor').onchange = () => { fillPrinters($('pr-vendor').value); pickPrinter(); };
+$('pr-model').onchange = pickPrinter;
+renderFleet();
+// a printer chosen on another device arrives with the synced settings, before this browser knows it
+if (store['pr-model'] && !Object.hasOwn(PRINTERS, store['pr-model'])) {
+  fetchPrinter(store['pr-model']).then(p => {
+    $('pr-model').add(new Option(p.label, p.id));
+    $('pr-model').value = shown = p.id;
+    changeModel(fleet.active());
+    return loadCatalog();
+  }).catch(e => { $('pr-list-msg').textContent = e.message; loadCatalog(); });
+} else loadCatalog();
 $('pr-type').onchange = () => {
-  if ($('pr-type').value === 'flashforge') { $('bed-x').value = $('bed-y').value = $('bed-z').value = 220; }
+  if ($('pr-type').value !== 'flashforge') return;
+  const printer = printerOf($('pr-model').value);
+  if (printer.vendor !== 'Flashforge') {
+    $('pr-model').replaceChildren(new Option(PRINTERS.ad5x.label, 'ad5x'));
+    shown = 'ad5x';
+    changeModel();
+    loadCatalog();
+  } else [$('bed-x').value, $('bed-y').value, $('bed-z').value] = printer.bed;
 };
 $('pr-test').onclick = async () => {
   const c = cfg();
@@ -263,17 +436,12 @@ $('pr-test').onclick = async () => {
 $('send-gcode').onclick = () => {
   const c = cfg();
   if (c.type !== 'flashforge') return toast('Set the printer type to Flashforge in Settings first');
-  const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = '.gcode,.gx';
-  inp.onchange = async () => {
-    const f = inp.files[0];
-    if (!f) return;
+  pickFile('.gcode,.gx', async f => {
     try {
-      await sendFlashforge(f, f.name, c, { print: confirm(`Start printing ${f.name} now?`) });
+      await sendFlashforge(f, f.name, c, { print: confirm(`Start printing ${f.name} on "${c.name}" now?`) });
       toast('G-code sent to printer');
     } catch (e) { toast('Printer error: ' + e.message, 6000); }
-  };
-  inp.click();
+  });
 };
 $('settings').onclick = () => $('settings-dlg').showModal();
 $('settings-dlg').addEventListener('close', () => {
@@ -290,7 +458,7 @@ function renderPicker(models) {
   for (const m of names) pick.add(new Option(m, m));
   const hasUrl = !!$('ai-url').value.trim();
   if (!names.length && hasUrl) pick.add(new Option('(server default model)', ''));
-  pick.add(new Option('Built-in (offline)', OFFLINE));
+  pick.add(new Option('No AI model', OFFLINE));
   pick.value = localStorage.getItem('j3d-offline') === '1' || (!names.length && !hasUrl) ? OFFLINE : cur || names[0] || '';
 }
 function fillModels(models) {
@@ -329,7 +497,9 @@ $('ai-models').onclick = async () => {
 // toast
 function toast(msg, ms = 3500) {
   let t = $('toast');
-  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; }
+  // a modal dialog is drawn above the page, so the message has to be inside it to be seen
+  (document.querySelector('dialog[open]') || document.body).appendChild(t);
   t.textContent = msg; t.style.display = 'block';
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = 'none'), ms);
 }
@@ -356,6 +526,8 @@ $('load').onclick = () => {
     try {
       const d = JSON.parse(await inp.files[0].text());
       const parts = Array.isArray(d) ? d : d.parts;
+      // checked first: restoring empties the plate
+      if (!Array.isArray(parts) || !parts.every(o => o && Array.isArray(o.scale))) throw new Error('not a scene');
       for (const [id, data] of Object.entries(d.cad || {})) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(unb64(data), 3));
@@ -374,12 +546,16 @@ const need = () => (solids().length ? true : (toast('Nothing to export'), false)
 $('exp-stl').onclick = () => need() && download(toSTL(solids()), `${autoName(solids())}.stl`);
 $('exp-obj').onclick = () => need() && download(toOBJ(solids()), `${autoName(solids())}.obj`, 'text/plain');
 $('exp-glb').onclick = async () => need() && download(await toGLB(solids()), `${autoName(solids())}.glb`);
+// STEP is the exact solid, so it comes from the FreeCAD document, not from the plate's triangles
+$('exp-step').onclick = async () => {
+  try { download(await fcDownload('step'), 'model.step', 'model/step'); } catch (e) { toast(e.message, 6000); }
+};
 $('print').onclick = () => { if (!need()) return; prepare.setWorkspace('prepare'); prepare.slice(); };
 
 // ---- workspaces ----
 const ctx = {
   THREE, scene, camera, renderer, orbit, rebuildBed, gizmo, meshes, solids, cadGeos, restoreLook: orcaLook, cfg, toast, addPart, removeMesh, select, pushHistory, dropToBed,
-  selected: () => selected, saveSettings, onWorkspace: device.onWorkspace,
+  selected: () => selected, saveSettings, onWorkspace: device.onWorkspace, printerPicks: () => fleet.active() ?? {}, switchPrinter,
 };
 orca.init(ctx);
 ui.init(ctx);

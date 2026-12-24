@@ -1,6 +1,7 @@
 // Full OrcaSlicer-style settings editor (Printer / Filament / Process tabs, pages, groups, search, modes)
 // and the compact "Quick settings" list in the Prepare sidebar.
 import * as cfg from './slicecfg.js';
+import { printerOf } from './printers.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
@@ -12,7 +13,7 @@ const visible = (k, key) => cfg.has(k, key) && (cfg.opt(key)?.mode ?? 1) <= mode
 const pagesOf = k => cfg.tabs(k).filter(p => !HIDDEN_PAGES.has(p.page));
 
 function profileLabel() {
-  const name = { process: $('sl-process')?.value, filament: $('sl-filament')?.value, machine: 'Flashforge AD5X 0.4 nozzle' }[kind];
+  const name = { process: $('sl-process')?.value, filament: $('sl-filament')?.value, machine: printerOf($('pr-model')?.value).machine }[kind];
   $('oe-profile').textContent = name || '';
 }
 

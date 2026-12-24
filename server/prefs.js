@@ -5,15 +5,14 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const FILE = join(homedir(), '.cache', 'j3d', 'prefs.json');
-let state = null, queue = Promise.resolve();
+let state = null, loading = null, queue = Promise.resolve();
 
-async function load() {
-  if (!state) {
-    try { state = JSON.parse(await readFile(FILE, 'utf8')); } catch { state = {}; }
-    state.rev ||= 0; state.data ||= {};
-  }
+// read once: two first requests reading separately would each get their own copy, and one write would be lost
+const load = () => (loading ??= (async () => {
+  try { state = JSON.parse(await readFile(FILE, 'utf8')); } catch { state = {}; }
+  state.rev ||= 0; state.data ||= {};
   return state;
-}
+})());
 
 // The printer connection saved in the computer's real OrcaSlicer (user machine preset), used to pre-fill empty fields.
 async function orcaPrinter() {
@@ -35,11 +34,31 @@ export async function readPrefs() {
   return { rev: s.rev, data: s.data, orca: await orcaPrinter() };
 }
 
-export function writePrefs({ set = {}, del = [] }) {
+const isObject = v => v && typeof v === 'object' && !Array.isArray(v);
+const parse = s => { try { return JSON.parse(s); } catch { return undefined; } };
+
+// Settings are JSON blobs. When another device changed the same one meanwhile, only the fields this device
+// actually changed (ours vs. base) are applied on top, so the other device's API keys and addresses survive.
+function merge(base, theirs, ours) {
+  const [b, t, o] = [parse(base ?? '{}'), parse(theirs), parse(ours)];
+  if (![b, t, o].every(isObject)) return ours;
+  for (const k of new Set([...Object.keys(b), ...Object.keys(o)])) {
+    if (JSON.stringify(o[k]) === JSON.stringify(b[k])) continue;
+    if (k in o) t[k] = o[k];
+    else delete t[k];
+  }
+  return JSON.stringify(t);
+}
+
+export function writePrefs({ set = {}, del = [], base = {} }) {
   const run = async () => {
     const s = await load();
     let changed = false;
-    for (const [k, v] of Object.entries(set)) if (/^j3d-/.test(k) && typeof v === 'string' && s.data[k] !== v) { s.data[k] = v; changed = true; }
+    for (const [k, v] of Object.entries(set)) {
+      if (!/^j3d-/.test(k) || typeof v !== 'string') continue;
+      const next = k in base && k in s.data && s.data[k] !== base[k] ? merge(base[k], s.data[k], v) : v;
+      if (s.data[k] !== next) { s.data[k] = next; changed = true; }
+    }
     for (const k of del) if (k in s.data) { delete s.data[k]; changed = true; }
     if (changed) {
       s.rev++;

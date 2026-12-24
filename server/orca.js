@@ -1,62 +1,98 @@
 import { execFile, execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { build3mf } from './threemf.js';
-import { existsSync } from 'node:fs';
+import { existsSync, renameSync, rmSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { listUser, userDirs } from './profiles.js';
+import { basename, join } from 'node:path';
+import { importProfiles, listUser, userDirs } from './profiles.js';
+import { LIBRARY, VENDORS, libraryFilaments, use } from './catalog.js';
+import { printerOf } from '../src/printers.js';
 
 export const SCHEMA = JSON.parse(await readFile(new URL('./orca-schema.json', import.meta.url), 'utf8'));
 const KIND_OF = {};
 for (const [kind, pages] of Object.entries(SCHEMA.tabs)) for (const p of pages) for (const g of p.groups) for (const k of g.keys) KIND_OF[k] ??= kind;
 
-// OrcaSlicer (flatpak or native) with the Flashforge AD5X profiles from Orca-Flashforge / OrcaSlicer.
-// Override with J3D_ORCA ("cmd args") and J3D_ORCA_PROFILES (the .../system/Flashforge folder).
-// The flatpak can only read under $HOME, so work files live in ~/.cache/j3d.
-export function orcaConfig() {
+// OrcaSlicer (flatpak or native). Printer profiles come from Orca-Flashforge (AD5X), a native OrcaSlicer, or
+// the set J3D downloads (server/catalog.js). Override with J3D_ORCA ("cmd args") and J3D_ORCA_PROFILES
+// (the .../system/Flashforge folder). The flatpak can only read under $HOME, so work files live in ~/.cache/j3d.
+export function orcaConfig(model) {
+  const printer = printerOf(model);
   let cmd = process.env.J3D_ORCA;
   if (!cmd) {
     try { execFileSync('flatpak', ['info', 'com.orcaslicer.OrcaSlicer'], { stdio: 'ignore' }); cmd = 'flatpak run --command=orca-slicer com.orcaslicer.OrcaSlicer'; }
     catch { cmd = 'orca-slicer'; }
   }
-  const dirs = [process.env.J3D_ORCA_PROFILES, join(homedir(), '.config/Orca-Flashforge/system/Flashforge'),
-    join(homedir(), '.config/OrcaSlicer/system/Flashforge')].filter(Boolean);
-  return { cmd: cmd.split(/\s+/), profiles: dirs.find(d => existsSync(join(d, 'machine'))) };
+  const flashforge = printer.vendor === 'Flashforge'
+    ? [process.env.J3D_ORCA_PROFILES, join(homedir(), '.config/Orca-Flashforge/system/Flashforge')]
+    : [];
+  const dirs = [...flashforge, printer.dir, join(homedir(), '.config/OrcaSlicer/system', printer.vendor), join(VENDORS, printer.vendor)];
+  return { cmd: cmd.split(/\s+/), profiles: dirs.filter(Boolean).find(d => existsSync(join(d, 'machine', printer.machine + '.json'))) };
 }
 
 export const LAST_3MF = join(homedir(), '.cache', 'j3d', 'last.gcode.3mf');
-const AD5X = /@FF AD5X\.json$/;
-export const listProfiles = async (dir, kind) => {
-  const sys = (await readdir(join(dir, kind)).catch(() => [])).filter(f => AD5X.test(f)).map(f => f.replace(/\.json$/, '')).sort();
-  const user = (await listUser())[kind] || [];
-  return { system: sys, user };
+let last3mf = '';
+export const last3mfId = () => last3mf;
+export const listProfiles = async (dir, kind, model) => {
+  const printer = await use(model) || printerOf(model);
+  let sys = printer.system?.[kind], library = (kind === 'filament' && printer.system?.library) || [];
+  if (!sys) {
+    sys = (await readdir(join(dir, kind)).catch(() => [])).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).filter(n => printer.profiles.test(n)).sort();
+    if (kind === 'filament') sys.push(...(library = await libraryFilaments(printer, sys)));
+  }
+  // presets built for another printer carry its speeds and temperatures, so they aren't offered
+  const user = (await listUser(printer.foreign))[kind] || [];
+  return { system: sys, user, library };
 };
 
-// Imported profiles first, then the AD5X set, then any other installed vendor so inherited parents resolve.
+// Imported profiles first, then the printer's set, then any other installed vendor so inherited parents resolve.
 async function chainDirs(profiles, kind) {
   const roots = [join(profiles, '..')];
   for (const base of [join(homedir(), '.config/OrcaSlicer/system'), join(homedir(), '.config/Orca-Flashforge/system')]) {
     for (const v of await readdir(base).catch(() => [])) roots.push(join(base, v));
   }
-  return [...await userDirs(kind), join(profiles, kind), ...roots.map(r => join(r, kind))];
+  const dirs = roots.map(r => join(r, kind)), library = join(VENDORS, LIBRARY, kind);
+  // downloaded vendors share parent names, so their filament library must be searched before other vendors
+  dirs[profiles.startsWith(VENDORS) ? 'unshift' : 'push'](library);
+  // the same vendor's downloaded presets: Orca-Flashforge's folder lacks filaments for many of its printers
+  return [...await userDirs(kind), join(profiles, kind), join(VENDORS, basename(profiles), kind), ...dirs];
 }
 
 const safeName = n => String(n).replace(/[\\/]/g, '');
 
 // Orca accepts a single process file, so flatten the inherits chain and apply our overrides on top.
+// Also answers whether the preset (or what it inherits) is one of the shared filament library's.
 async function loadChain(dirs, name, depth = 0, optional = false) {
   if (depth > 8) throw new Error('profile inheritance too deep');
-  let d;
+  let d, shared = false;
   for (const dir of dirs) {
-    try { d = JSON.parse(await readFile(join(dir, safeName(name) + '.json'), 'utf8')); break; } catch { /* try the next folder */ }
+    try {
+      d = JSON.parse(await readFile(join(dir, safeName(name) + '.json'), 'utf8'));
+      shared = dir.includes(LIBRARY) && !name.startsWith('fdm_');
+      break;
+    } catch { /* try the next folder */ }
   }
   if (!d) { if (optional) return {}; throw new Error(`profile "${name}" not found`); }
+  // a library preset's parents are the library's, even if a maker has a parent of the same name
+  const next = shared ? [...dirs.filter(x => x.includes(LIBRARY)), ...dirs] : dirs;
   // a parent that isn't installed only loses its defaults; Orca fills those in
-  const base = d.inherits ? await loadChain(dirs, d.inherits, depth + 1, true) : {};
-  return { ...base, ...d };
+  const base = d.inherits ? await loadChain(next, d.inherits, depth + 1, true) : {};
+  // "include" pulls in blocks shared between presets (Bambu's start and end G-code, for one)
+  const included = {};
+  for (const inc of [d.include || []].flat()) {
+    const { name, type, from, instantiation, ...settings } = await loadChain(next, inc, depth + 1, true);
+    Object.assign(included, settings);
+  }
+  const out = { ...base, ...included, ...d };
+  delete out.include;
+  if (shared || isShared(base)) Object.defineProperty(out, SHARED, { value: true });
+  return out;
 }
+const SHARED = Symbol('shared');
+const isShared = preset => !!preset[SHARED];
 
 const PATTERNS = ['gyroid', 'grid', 'cubic', 'honeycomb', 'lightning', 'rectilinear', 'triangles', 'zig-zag'];
+const PLATE_TEMP = { 'Cool Plate': 'cool_plate_temp', 'Engineering Plate': 'eng_plate_temp', 'High Temp Plate': 'hot_plate_temp', 'Textured PEI Plate': 'textured_plate_temp' };
 const int = (v, lo, hi) => { if (v === null || v === undefined || v === '') return null; const n = Math.round(Number(v)); return Number.isFinite(n) && n >= lo && n <= hi ? String(n) : null; };
 
 const ENUMS = {
@@ -128,20 +164,58 @@ const cubeStl = () => {
 const FILAMENT_KEY = /^(filament_|nozzle_temperature|.*_plate_temp|fan_|overhang_fan|slow_down|cooling|close_fan|full_fan|reduce_fan|enable_pressure|pressure_advance|temperature_vitrification|additional_cooling|chamber_temp|activate_air|required_nozzle|idle_temp|adaptive_pressure|dont_slow|support_material_interface_fan|default_filament|enable_overhang_bridge_fan|textured_cool)/;
 const MACHINE_KEY = /^(printer_|machine_|nozzle_diameter|nozzle_type|nozzle_volume|bed_|retract|z_hop|wipe|deretract|extruder_|auxiliary|head_wrap|hotend|long_retraction|min_layer_height|max_layer_height|scan_first|single_extruder|support_air|support_chamber|thumbnails|time_cost|use_|silent_mode|template_custom|printable_|purge|parking|default_nozzle|default_print|default_bed|host_type|print_host|printhost|travel_slope|disable_m73|emit_machine|change_|cooling_tube|extra_loading|support_multi)/;
 const settingsCache = new Map();
+// a profile saved under an existing name must not show its old values
+export const clearSettingsCache = () => settingsCache.clear();
+
+// Saves a new user preset: the base preset plus the given settings, named for the printer it was made for.
+export async function createProfile({ model, kind, base, name, settings }) {
+  if (kind !== 'process' && kind !== 'filament') throw new Error('unknown kind');
+  await use(model);
+  const printer = printerOf(model), { profiles } = orcaConfig(model);
+  if (!profiles) throw new Error(`${printer.label} profiles not found`);
+  const dirs = await chainDirs(profiles, kind);
+  const chain = await loadChain(dirs, base);
+  // a user preset is copied, so deleting it later doesn't strip the new one; system presets are inherited
+  let own;
+  for (const dir of await userDirs(kind)) {
+    try { own = JSON.parse(await readFile(join(dir, safeName(base) + '.json'), 'utf8')); break; } catch { /* not a user preset */ }
+  }
+  const data = own ? { ...own } : { inherits: base };
+  for (const [k, v] of Object.entries(settings || {})) {
+    if (!/^[a-z][a-z0-9_]*$/.test(k) || BLOCKED.test(k)) continue;
+    const list = kind === 'filament' || Array.isArray(chain[k]);
+    data[k] = !list ? String(v) : /gcode|notes$/.test(k) ? [String(v)] : String(v).split(',').map(x => x.trim());
+  }
+  const clean = String(name).replace(/[^\p{L}\p{N} .+-]/gu, ' ').replace(/\s+/g, ' ').trim().replace(/^[. ]+/, '').slice(0, 60) || 'AI profile';
+  const taken = async n => { for (const d of dirs) if (existsSync(join(d, n + '.json'))) return true; return false; };
+  let full = `${clean} @${printer.short}`;
+  for (let i = 2; await taken(full); i++) full = `${clean} ${i} @${printer.short}`;
+  Object.assign(data, { type: kind, name: full });
+  if (kind === 'filament') data.filament_settings_id = [full]; else data.print_settings_id = full;
+  const { added, skipped } = await importProfiles(Buffer.from(JSON.stringify(data)));
+  if (!added.length) throw new Error(skipped.join('; ') || 'could not save the profile');
+  clearSettingsCache();
+  return { name: full };
+}
 
 export async function allSettings(q) {
-  const proc = q.get('process') || '0.20mm Standard @FF AD5X', fil = q.get('filament') || 'Flashforge PLA Basic @FF AD5X';
-  const key = proc + '|' + fil;
+  const model = q.get('model') || '';
+  await use(model);
+  const printer = printerOf(model);
+  const proc = q.get('process') || printer.process, fil = q.get('filament') || printer.filament;
+  const key = model + '|' + proc + '|' + fil;
   if (!settingsCache.has(key)) {
-    const g = (await slice(cubeStl(), new URLSearchParams({ process: proc, filament: fil }))).toString();
+    const g = (await slice(cubeStl(), new URLSearchParams({ model, process: proc, filament: fil }), { keep: false })).toString();
     const all = {};
     for (const l of g.slice(g.indexOf('; CONFIG_BLOCK_START')).split('\n')) {
       const m = /^; ([a-z][a-z0-9_]*) = (.*)$/.exec(l);
       if (m && !BLOCKED.test(m[1])) all[m[1]] = m[2];
     }
     const process = {}, filament = {}, machine = {};
-    for (const [k, v] of Object.entries(all)) {
+    for (let [k, v] of Object.entries(all)) {
       const kind = KIND_OF[k] || (FILAMENT_KEY.test(k) ? 'filament' : MACHINE_KEY.test(k) ? 'machine' : 'process');
+      // per-filament G-code and notes are lists, written quoted; the quotes aren't part of the value
+      if (kind === 'filament' && /gcode|notes$/.test(k) && /^".*"$/.test(v)) v = v.slice(1, -1).replace(/\\"/g, '"');
       ({ process, filament, machine })[kind][k] = v;
     }
     // unset per-filament overrides are left out of the G-code config block ("nil" = use the printer's value)
@@ -151,44 +225,78 @@ export async function allSettings(q) {
   return settingsCache.get(key);
 }
 
+// Some makers' presets hold values that the Orca window tolerates but its command line rejects.
+const tidy = (needed, preset) => (needed
+  ? Object.fromEntries(Object.entries(preset)
+    .filter(([k, v]) => !(Array.isArray(v) && !v.length) && !(/^(default_filament_colour|filament_notes)$/.test(k) && [v].flat().every(x => x === '')))
+    // a percentage written on the 0-255 fan scale
+    .map(([k, v]) => [k, /_exhaust_fan_speed$/.test(k) ? [v].flat().map(x => String(Math.min(100, Number(x) || 0))) : v]))
+  : preset);
+
 // Slices either a plain STL (Buffer) or a plate ({objects}) written as a 3MF project.
 // Plates carry per-object settings, modifier regions, support blockers/enforcers and filament slots.
-export async function slice(input, q) {
-  const { cmd, profiles } = orcaConfig();
-  if (!profiles) throw new Error('OrcaSlicer AD5X profiles not found (set J3D_ORCA_PROFILES)');
+// keep: save the printer package of this slice (not for J3D's own test slices, which must never be printed).
+export async function slice(input, q, { keep = true } = {}) {
+  const model = q.get('model');
+  if (model && !await use(model)) throw new Error(`unknown printer "${model}" — pick it again in Settings`);
+  const printer = printerOf(model);
+  const { cmd, profiles } = orcaConfig(model);
+  if (!profiles) throw new Error(`${printer.label} profiles not found (open Settings → Printer to download them)`);
   const root = join(homedir(), '.cache', 'j3d');
   await mkdir(root, { recursive: true });
   const dir = await mkdtemp(join(root, 'job-'));
   try {
+    const mach = await loadChain(await chainDirs(profiles, 'machine'), printer.machine);
     const raw = Buffer.isBuffer(input);
     const zipped = raw && input.subarray(0, 2).toString() === 'PK';
     const modelFile = join(dir, raw && !zipped ? 'model.stl' : 'plate.3mf');
-    await writeFile(modelFile, raw ? input : build3mf(input));
-    const proc = await loadChain(await chainDirs(profiles, 'process'), q.get('process') || '0.20mm Standard @FF AD5X');
+    const { printable_area, printable_height, bed_exclude_area = [] } = mach;
+    await writeFile(modelFile, raw ? input : build3mf({ ...input, bed: printable_area && { printable_area, printable_height, bed_exclude_area } }));
+    const proc = await loadChain(await chainDirs(profiles, 'process'), q.get('process') || printer.process);
     Object.assign(proc, typed(proc, overridesFrom(q)), { inherits: '', name: 'j3d process', from: 'User' });
     delete proc.instantiation;
-    await writeFile(join(dir, 'process.json'), JSON.stringify(proc));
-    const names = (q.get('filaments') || q.get('filament') || 'Flashforge PLA Basic @FF AD5X').split('|').filter(Boolean).slice(0, 4);
+    const names = (q.get('filaments') || q.get('filament') || printer.filament).split('|').filter(Boolean).slice(0, 4);
     const filFiles = [];
+    // edited filament settings belong to the first slot's profile, not to every material on the plate
+    const edited = q.get('filament') || names[0];
+    const edits = Object.fromEntries(Object.entries(filamentOverridesFrom(q)).map(([k, v]) =>
+      // G-code and notes may contain commas; other values written "a,b" are lists
+      [k, Array.isArray(v) ? v : /gcode|notes$/.test(k) ? [String(v)] : String(v).split(',').map(x => x.trim())]));
+    if (printer.plate) proc.curr_bed_type = printer.plate;
     for (const [i, nm] of names.entries()) {
       const fil = await loadChain(await chainDirs(profiles, 'filament'), nm);
-      Object.assign(fil, Object.fromEntries(Object.entries(filamentOverridesFrom(q)).map(([k, v]) => [k, Array.isArray(v) ? v : String(v).split(',').map(x => x.trim())])), { inherits: '', from: 'User', name: `j3d filament ${i + 1}` });
+      const shared = isShared(fil);
+      Object.assign(fil, nm === edited ? edits : {}, { inherits: '', from: 'User', name: `j3d filament ${i + 1}` });
       delete fil.instantiation;
+      // library presets give their real bed temperature for the PEI plate (the AD5X's and Ender's), not the cool one
+      if (shared && !printer.plate) proc.curr_bed_type = 'Textured PEI Plate';
+      // 0 means this plate isn't used for the material (= bed off): Orca's default Cool Plate for PETG/ABS/ASA, say
+      const plate = PLATE_TEMP[proc.curr_bed_type] || 'cool_plate_temp';
+      if (Number([fil[plate]].flat()[0]) === 0) proc.curr_bed_type = plate === 'textured_plate_temp' ? 'High Temp Plate' : 'Textured PEI Plate';
       const f = join(dir, `filament${i}.json`);
-      await writeFile(f, JSON.stringify(fil));
+      await writeFile(f, JSON.stringify(tidy(printer.dir || shared, fil)));
       filFiles.push(f);
     }
-    const mach = await loadChain(await chainDirs(profiles, 'machine'), 'Flashforge AD5X 0.4 nozzle');
+    await writeFile(join(dir, 'process.json'), JSON.stringify(tidy(printer.dir, proc)));
     Object.assign(mach, typed(mach, machineOverridesFrom(q)), { inherits: '', name: 'j3d machine', from: 'User' });
     delete mach.instantiation;
-    await writeFile(join(dir, 'machine.json'), JSON.stringify(mach));
+    if (printer.dir && [mach.use_firmware_retraction].flat()[0] === '1') mach.wipe = [mach.wipe ?? '0'].flat().map(() => '0');
+    await writeFile(join(dir, 'machine.json'), JSON.stringify(tidy(printer.dir, mach)));
     const args = [...cmd, '--slice', '0', '--outputdir', dir, '--export-3mf', 'plate.gcode.3mf',
       '--load-settings', [join(dir, 'machine.json'), join(dir, 'process.json')].join(';'),
       '--load-filaments', filFiles.join(';'), modelFile];
-    await new Promise((ok, no) => execFile(args[0], args.slice(1), { timeout: 600000 }, (e, so, se) => (e ? no(new Error((se || so || e.message).slice(-400))) : ok())));
-    // the same package Orca-Flashforge sends to the printer (G-code + thumbnails + metadata)
-    await copyFile(join(dir, 'plate.gcode.3mf'), LAST_3MF).catch(() => rm(LAST_3MF, { force: true }));
-    return await readFile(join(dir, 'plate_1.gcode'));
+    await new Promise((ok, no) => execFile(args[0], args.slice(1), { timeout: 600000, cwd: dir }, (e, so, se) => (e ? no(new Error((se || so || e.message).slice(-400))) : ok())));
+    const gcode = await readFile(join(dir, 'plate_1.gcode'));
+    // the same package Orca-Flashforge sends to the printer (G-code + thumbnails + metadata). The id names it, so
+    // only whoever made this slice can print it; renaming and naming happen together, for slices that overlap.
+    if (keep) {
+      const id = randomUUID(), tmp = `${LAST_3MF}.${id}`;
+      const copied = await copyFile(join(dir, 'plate.gcode.3mf'), tmp).then(() => true, () => false);
+      if (copied) renameSync(tmp, LAST_3MF);
+      else rmSync(LAST_3MF, { force: true });
+      gcode.sliceId = last3mf = id;
+    }
+    return gcode;
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 

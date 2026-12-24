@@ -39,7 +39,7 @@ export function createSketcher(view, hooks) {
 
   let on = false, name = null, F = PLANES.XY.frame(0), model = blank(), status = { ok: true, st: 'ok', dof: 0, fully: false, bad: [] };
   let tool = 'select', sel = [], hover = null, draft = null, cursor = null, cursorSnap = null, chips = [], boxSel = null, dragging = null, pend = null;
-  let history = [], future = [], ver = 0, seq = 0, chain = Promise.resolve(), hint = HINTS.select, busyN = 0;
+  let history = [], future = [], ver = 0, seq = 0, chain = Promise.resolve(), hint = HINTS.select, busyN = 0, opBusy = 0;
   const opts = { auto: true, grid: 5, r: 5, sides: 6, cw: false, construction: false };
   const pointers = new Set();
   const proj = new THREE.Vector3();
@@ -94,27 +94,35 @@ export function createSketcher(view, hooks) {
         const reqVer = ver, r = await call('sketch_solve', { model: payload() });
         if (reqVer === ver) apply(r);
         return r;
-      } catch (e) { toast(e.message, 6000); return null; } finally { busyN--; emit(); }
+      } catch (e) { toast(e.message, 6000); return { status: 'error' }; } finally { busyN--; emit(); }
     });
   }
 
   // Change the model and solve it; if FreeCAD says the change is redundant or conflicting, put everything back.
-  async function edit(mutate, what) {
+  // repair(r) may trim what was added when FreeCAD finds some of it redundant.
+  async function edit(mutate, what, repair) {
     const before = snapshot(), wasOk = status.ok;
     pushHistory(); mutate(); ver++; emit();
-    const r = await solve();
-    if (r && r.status !== 'ok' && wasOk) {
-      const why = r.status === 'redundant' ? 'it is redundant with the existing constraints' : 'it conflicts with the existing constraints';
-      history.pop(); restore(before); await solve();
-      toast(`${what || 'That change'} was not applied: ${why}.`, 5000);
-      return false;
-    }
-    return !!r;
+    opBusy++;
+    try {
+      let r = await solve();
+      if (repair && r?.status === 'redundant') { repair(r); ver++; r = await solve(); }
+      // FreeCAD could not even read the model: whatever was added has to come out again
+      if (r?.status === 'error') { history.pop(); restore(before); await solve(); return false; }
+      if (r && r.status !== 'ok' && wasOk) {
+        const why = r.status === 'redundant' ? 'it is redundant with the existing constraints' : 'it conflicts with the existing constraints';
+        history.pop(); restore(before); await solve();
+        toast(`${what || 'That change'} was not applied: ${why}.`, 5000);
+        return false;
+      }
+      return !!r;
+    } finally { opBusy--; }
   }
 
   function runOp(op, label) {
     const before = snapshot();
     pushHistory(); ver++;
+    opBusy++;
     return serial(async () => {
       busyN++; emit();
       try {
@@ -124,7 +132,7 @@ export function createSketcher(view, hooks) {
         if (label) toast(label);
         return true;
       } catch (e) { history.pop(); toast(e.message, 6000); return false; } finally { busyN--; emit(); }
-    }).then(ok => { if (!ok) solve(); return ok; });
+    }).then(ok => { opBusy--; if (!ok) solve(); return ok; });
   }
 
   // ---------- items, hit tests and snapping ----------
@@ -198,9 +206,11 @@ export function createSketcher(view, hooks) {
     if (!d || !draft) return;
     const pts = draft.pts;
     if (d.need === 'multi') {
+      // checked by position too: a first corner placed on an existing point snaps to that point instead
+      if (tool === 'polyline' && pts.length >= 3 && dist(pts[0], lp) * ppm(lp) < tolPx(e) * 0.8) return finishDraft(true);
       const last = pts[pts.length - 1];
       if (last && dist(last, lp) * ppm(lp) < tolPx(e) * 0.8) { if (pts.length >= d.min) finishDraft(false); return; }
-      if (tool === 'polyline' && pts.length >= 2 && snap?.kind === 'draft' && snap.i === 0) return finishDraft(true);
+      if (tool === 'polyline' && pts.length >= 3 && snap?.kind === 'draft' && snap.i === 0) return finishDraft(true);
       pts.push(lp); draft.snaps.push(snap);
       stepHint(); emit();
       return;
@@ -269,9 +279,11 @@ export function createSketcher(view, hooks) {
   const moved = e => pend && Math.hypot(e.clientX - pend.x, e.clientY - pend.y) > (touch ? 9 : 5);
 
   el.addEventListener('pointerdown', e => {
-    if (!on) return;
+    // right and middle buttons pan and open the menu; while an operation runs, ids are about to change
+    if (!on || (e.pointerType === 'mouse' && e.button !== 0)) return;
     pointers.add(e.pointerId);
-    if (pointers.size > 1) { dragging = null; boxSel = null; pend = null; return; }
+    if (pointers.size > 1) { abandonDrag(); boxSel = null; pend = null; return; }
+    if (opBusy) return;
     const lp = toLocal(e);
     if (!lp) return;
     pend = { x: e.clientX, y: e.clientY, id: e.pointerId, lp, moved: false };
@@ -290,7 +302,7 @@ export function createSketcher(view, hooks) {
     if (tool === 'select') {
       if (pend?.moved && pend.drag && !dragging) beginDrag();
       else if (pend?.moved && !pend.drag && !dragging && pend.hit?.kind !== 'chip' && !boxSel) boxSel = { a: [pend.x - el.getBoundingClientRect().left, pend.y - el.getBoundingClientRect().top], b: px(e) };
-      if (dragging) return moveDrag(lp, e);
+      if (dragging) { if (!dragging.ended) moveDrag(lp, e); return; }
       if (boxSel) { boxSel.b = px(e); return; }
       if (e.pointerType === 'mouse') { const h = hitTest(lp, e); hover = h && h.kind !== 'chip' ? h : null; }
       return;
@@ -308,7 +320,7 @@ export function createSketcher(view, hooks) {
     const lp = toLocal(e) || p.lp;
     hooks.onHud?.('');
     if (tool === 'select') {
-      if (dragging) return endDrag();
+      if (dragging) { if (!dragging.ended) { moveDrag(lp, e); endDrag(); } return; }
       if (boxSel) return finishBox();
       if (!p.moved) tapSelect(lp, e);
       return;
@@ -327,7 +339,9 @@ export function createSketcher(view, hooks) {
       placePoint(sp.p, sp.snap, e);
     } else if (MODIFY_TAP[tool] && !p.moved) MODIFY_TAP[tool](lp, e);
   });
-  el.addEventListener('pointercancel', e => { pointers.delete(e.pointerId); pend = null; dragging = null; boxSel = null; });
+  el.addEventListener('pointercancel', e => { pointers.delete(e.pointerId); pend = null; abandonDrag(); boxSel = null; });
+  // a long press that opened the menu is not also a tap (heard on the window: the menu stops the event there)
+  addEventListener('contextmenu', e => { if (e.target === el) pend = null; }, true);
   el.addEventListener('pointerleave', () => { if (!dragging) { hover = null; hooks.onHud?.(''); } });
 
   const keyOf = i => (i.c !== undefined ? 'c' + i.c : `${i.g}:${i.p || 0}`);
@@ -366,7 +380,26 @@ export function createSketcher(view, hooks) {
     else if (g.t === 'bspline') { toast('Drag a control point circle to reshape a B-spline.'); pend.drag = false; return; }
     else targets = [{ g: h.g, p: 3 }];
     for (const t of targets) t.from = pointOf(model.geometry[t.g], t.p);
-    dragging = { targets, start: pend.lp, hit: h, snap: null, before: snapshot(), inflight: false, latest: null, moved: false };
+    // everything already joined to the dragged point moves with it, so snapping to it would only fight the drag
+    const linked = new Set([h.g]), joined = new Set([`${h.g}:${h.p}`]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const c of model.constraints) {
+        if (!['Coincident', 'Tangent', 'Perpendicular'].includes(c.t) || c.r?.length !== 2 || !(c.r[0][1] > 0 && c.r[1][1] > 0)) continue;
+        const [a, b] = c.r.map(([g, p]) => `${g}:${p}`);
+        if (joined.has(a) === joined.has(b)) continue;
+        joined.add(a); joined.add(b); linked.add(c.r[0][0]); linked.add(c.r[1][0]); grew = true;
+      }
+    }
+    dragging = { targets, linked, start: pend.lp, hit: h, snap: null, before: snapshot(), inflight: false, latest: null, moved: false, ended: false };
+  }
+
+  // a second finger or a cancelled pointer drops the drag: the shape goes back where it was
+  function abandonDrag() {
+    if (!dragging) return;
+    const { before } = dragging;
+    dragging = null;
+    restore(before); solve();
   }
 
   function moveDrag(lp, e) {
@@ -374,7 +407,7 @@ export function createSketcher(view, hooks) {
     let cur = lp;
     d.snap = null;
     if (d.targets.length === 1 && d.hit.kind === 'pt') {
-      const sp = snapPoint(lp, e, { skip: id => id === d.hit.g });
+      const sp = snapPoint(lp, e, { skip: id => d.linked.has(id) });
       cur = sp.p; d.snap = sp.snap;
     }
     const dx = cur[0] - d.start[0], dy = cur[1] - d.start[1];
@@ -396,8 +429,12 @@ export function createSketcher(view, hooks) {
   }
 
   async function endDrag() {
-    const d = dragging; dragging = null;
-    while (d.inflight) await new Promise(r => setTimeout(r, 15));
+    const d = dragging;
+    d.ended = true;
+    // the last position may still be on its way; it has to arrive before the drag is over
+    while ((d.inflight || d.latest) && dragging === d) await new Promise(r => setTimeout(r, 15));
+    if (dragging !== d) return;
+    dragging = null;
     if (!d.moved) { restore(d.before); solve(); return; }
     history.push(d.before); if (history.length > 120) history.shift(); future = [];
     const add = [];
@@ -482,13 +519,19 @@ export function createSketcher(view, hooks) {
     },
     async mirror(lp, e) {
       const h = hitTest(lp, e);
-      if (!h || h.kind === 'chip') return toast('Tap a line or the axis to mirror about.');
+      // a circle or arc can't serve as a mirror line
+      const about = h && h.kind !== 'chip' && (h.kind === 'pt' || h.g < 0 || model.geometry[h.g]?.t === 'line');
+      if (!about) return toast('Tap a point, a line or an axis to mirror about.');
       const ids = geoSel().filter(i => i !== h.g);
       if (!ids.length) { setTool('select'); return toast('Select the shapes to mirror first.'); }
+      let added = 0;
       const ok = await edit(() => {
         const T = mirrorAbout(model, { g: h.g, p: h.kind === 'pt' ? h.p : 0 }), c = transformCopy(model, ids, T, model.geometry.length);
+        added = model.constraints.length;
         model.geometry.push(...c.geo); model.constraints.push(...c.con, ...symmetryLinks(model, c));
-      }, 'The mirror');
+      }, 'The mirror', r => {
+        model.constraints = model.constraints.filter((c, i) => !(i >= added && r.redundant?.includes(i)));
+      });
       if (ok) setTool('select');
     },
   };
@@ -518,7 +561,9 @@ export function createSketcher(view, hooks) {
     const cons = [...new Set(sel.filter(s => s.c !== undefined).map(s => s.c))].sort((a, b) => b - a);
     const ids = geoSel(), ext = [...new Set(sel.filter(s => s.c === undefined && s.g <= -3).map(s => -s.g - 3))].sort((a, b) => b - a);
     if (!cons.length && !ids.length && !ext.length) return toast('Those are helper shapes of an ellipse or B-spline. Delete the ellipse or spline itself.');
-    if (cons.length) await edit(() => { for (const i of cons) model.constraints.splice(i, 1); sel = []; });
+    // cleared first: a second Delete must not act on ids that are about to shift
+    sel = []; emit();
+    if (cons.length) await edit(() => { for (const i of cons) model.constraints.splice(i, 1); });
     if (ids.length) await runOp({ op: 'delete', ids });
     for (const i of ext) await runOp({ op: 'ext_del', i });
   }
@@ -567,7 +612,8 @@ export function createSketcher(view, hooks) {
     can, constrain, editDatum, setConstraint, removeConstraint, deleteSel, toggleConstruction, copies, geoSel, setTool, runOp,
     bsplineSel: () => geoSel().filter(i => model.geometry[i].t === 'bspline'),
     setOpt(k, v) { opts[k] = v; emit(); },
-    finishDraft: () => (draft && draft.pts.length >= (DRAW[tool]?.min || 2) ? finishDraft(false) : null),
+    // only shapes of any number of points can be finished early; a half-placed arc or circle can't
+    finishDraft: () => (draft && DRAW[tool]?.need === 'multi' && draft.pts.length >= DRAW[tool].min ? finishDraft(false) : null),
     closeDraft: () => (draft && draft.pts.length >= 3 ? finishDraft(true) : null),
     cancelDraft() { if (draft?.pts.length) { draft.pts = []; draft.snaps = []; stepHint(); emit(); return true; } return false; },
     selectAll() { sel = [...allGeo()].filter(([, g]) => g.int === undefined).map(([id]) => ({ g: id, p: 0 })); emit(); },

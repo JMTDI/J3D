@@ -5,14 +5,18 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { import3mf } from './orca.js';
 import { setWorkspace } from './prepare.js';
-import { call, upload } from './fc/rpc.js';
+import { call, refresh, state as cad, upload } from './fc/rpc.js';
 import { pickFile } from './pick.js';
 import { ic } from './fc/icons.js';
+import { download } from './print.js';
+import { strToU8, zipSync } from 'three/examples/jsm/libs/fflate.module.js';
+import extManifest from '../extension/manifest.json?raw';
+import extContent from '../extension/content.js?raw';
 
 const $ = id => document.getElementById(id);
 const NAMES = { printables: 'Printables', makerworld: 'MakerWorld', thingiverse: 'Thingiverse', myminifactory: 'MyMiniFactory' };
-let ctx, seq = 0, page = 1, query = '', tab = 'discover', busy = false;
-let root;
+let ctx, seq = 0, page = 1, query = '', tab = 'discover', busy = false, searches = 0, sheetTurn = 0;
+let root, watching = false;
 
 const CAD_FILE = /\.(step|stp|iges|igs|brep|fcstd)$/i;
 const MODEL_FILE = /\.(stl|obj|3mf|step|stp|iges|igs|brep|fcstd)$/i;
@@ -108,6 +112,23 @@ function importAny(buf, name) {
   return CAD_FILE.test(name) || (inCad && /\.stl$/i.test(name)) ? toCad(buf, name) : importBuffer(buf, name);
 }
 
+// Model files finished in the Downloads folder on this computer are imported as soon as they're ready.
+function watchDownloads() {
+  if (!('EventSource' in window)) return;
+  const es = new EventSource('/api/downloads/events');
+  es.onopen = () => { watching = true; };
+  es.onerror = () => { watching = false; };
+  es.addEventListener('ready', async e => {
+    const { id, name } = JSON.parse(e.data);
+    try {
+      const r = await fetch(`/api/downloads/take?id=${encodeURIComponent(id)}`, { method: 'POST' });
+      if (!r.ok) return; // another open tab took it
+      await importAny(await r.arrayBuffer(), name);
+      ctx.toast(`Imported ${name}`, 5000);
+    } catch (err) { ctx.toast('Import: ' + err.message, 6000); }
+  });
+}
+
 async function importFiles(files) {
   for (const f of files) {
     try { await importAny(await f.arrayBuffer(), f.name); } catch (e) { ctx.toast('Import: ' + e.message, 6000); }
@@ -127,14 +148,46 @@ function modelPage(u) {
   return null;
 }
 
+// The site's own page in a small window: any login or human check happens there, and the watcher picks up the saved file.
+function openSite(it) {
+  if (!/^https?:\/\//i.test(it.url)) return ctx.toast('No page link for this model', 4000);
+  const url = it.provider === 'printables' || it.provider === 'thingiverse' ? it.url.replace(/\/?$/, '/files') : it.url;
+  // #j3d tells the add-on in extension/ to show its "Download to J3D" bar
+  window.open(url.split('#')[0] + '#j3d', '_blank', 'popup,noopener,width=1100,height=820');
+}
+
+// Bottom button of a model sheet: fetches every file when the site allows it, otherwise opens the site to download there
+function downloadBar(it, list, manual, close) {
+  const bar = document.createElement('div');
+  bar.className = 'lib-dl';
+  const label = manual ? `Download on ${NAMES[it.provider] || it.provider}` : list.length > 1 ? `Download all ${list.length} files` : 'Download';
+  const b = Object.assign(document.createElement('button'), { type: 'button', className: 'primary' });
+  b.innerHTML = `${ic('download')}<span>${esc(label)}</span>`;
+  b.onclick = manual ? () => openSite(it) : async () => {
+    b.disabled = true;
+    let failed = 0;
+    for (const [i, f] of list.entries()) {
+      b.lastChild.textContent = `Downloading ${i + 1} of ${list.length}…`;
+      try { const { name, buf } = await fetchFile(f.url, f.name); await importAny(buf, name); }
+      catch (e) { failed++; ctx.toast(`${f.name}: ${e.message}`, 6000); }
+    }
+    b.disabled = false; b.lastChild.textContent = label;
+    if (!failed) close();
+  };
+  bar.append(b);
+  return bar;
+}
+
 async function openModel(it) {
-  const sheet = root.querySelector('.lib-sheet');
+  const sheet = root.querySelector('.lib-sheet'), turn = ++sheetTurn;
   sheet.hidden = false;
   sheet.innerHTML = '<div class="lib-sheet-in"><p class="lib-hint">Loading files…</p></div>';
-  const close = () => { sheet.hidden = true; };
+  const close = () => { if (turn === sheetTurn) sheet.hidden = true; };
   sheet.onclick = e => { if (e.target === sheet) close(); };
   try {
     const list = await api(`/api/library/files?provider=${it.provider}&id=${encodeURIComponent(it.id)}`);
+    // another model was opened while this one loaded
+    if (turn !== sheetTurn) return;
     const inner = document.createElement('div');
     inner.className = 'lib-sheet-in';
     inner.innerHTML = `<div class="lib-sheet-head"><div class="lib-thumb big"${it.thumb ? ` style="background-image:url('${esc(it.thumb)}')"` : ''}></div>
@@ -142,9 +195,11 @@ async function openModel(it) {
       <a href="${esc(it.url)}" target="_blank" rel="noopener">View on ${esc(it.provider)}</a><p class="lib-hint">Check the licence before printing or sharing.</p></div>
       <button type="button" class="lib-x" title="Close">${ic('x')}</button></div>`;
     inner.querySelector('.lib-x').onclick = close;
+    const manual = !list.length || list.some(f => f.manual);
     if (list.some(f => f.manual)) {
       const why = it.provider === 'printables' ? 'Printables asks for a human check before downloading.' : it.provider === 'makerworld' ? 'MakerWorld needs you to be logged in (add your token in Settings → Model library).' : 'This site needs you to download in your browser.';
-      const note = Object.assign(document.createElement('p'), { className: 'lib-note', textContent: why + ' Download the files from the link above, then ' });
+      const how = watching ? ' Tap Download below and save the files there (single files, not a ZIP): J3D imports them by itself. Or ' : ' Tap Download below and save the files there, then ';
+      const note = Object.assign(document.createElement('p'), { className: 'lib-note', textContent: why + how });
       const b = Object.assign(document.createElement('button'), { type: 'button', className: 'primary', textContent: 'Import downloaded files' });
       b.onclick = () => pickFile(ACCEPT, async files => { close(); await importFiles(files); }, true);
       note.append(b);
@@ -173,8 +228,10 @@ async function openModel(it) {
       }
       inner.append(row);
     }
+    inner.append(downloadBar(it, list, manual, close));
     sheet.replaceChildren(inner);
   } catch (e) {
+    if (turn !== sheetTurn) return;
     sheet.innerHTML = `<div class="lib-sheet-in"><p class="lib-note bad">${esc(e.message)}</p><button type="button" class="lib-x2">Close</button></div>`;
     sheet.querySelector('.lib-x2').onclick = close;
   }
@@ -182,9 +239,11 @@ async function openModel(it) {
 
 async function run(more) {
   const q = more ? query : root.querySelector('.lib-q').value.trim();
-  if (!q || busy) return;
+  // "Load more" waits its turn; a new search replaces whatever is still loading
+  if (!q || (more && busy)) return;
   const linked = !more && modelPage(q);
   if (linked) return openModel(linked);
+  const turn = ++searches;
   busy = true;
   query = q; page = more ? page + 1 : 1;
   const grid = root.querySelector('.lib-grid');
@@ -192,6 +251,7 @@ async function run(more) {
   msg('Searching…');
   try {
     const { items, errors, skipped } = await api(`/api/library/search?provider=${root.querySelector('.lib-prov .on').dataset.p}&q=${encodeURIComponent(q)}&page=${page}`);
+    if (turn !== searches) return;
     for (const it of items) grid.append(card(it));
     const notes = [];
     if (!items.length) notes.push(more ? 'No more results.' : 'No results. Try different words.');
@@ -199,7 +259,7 @@ async function run(more) {
     if (skipped.length && !more) notes.push(`Skipped ${skipped.map(p => NAMES[p] || p).join(' and ')} (add a key in Settings → Model library to include ${skipped.length > 1 ? 'them' : 'it'}).`);
     msg(notes.join(' · '), errors.length && !items.length);
     root.querySelector('.lib-more').hidden = !items.length;
-  } catch (e) { msg(e.message, true); } finally { busy = false; }
+  } catch (e) { if (turn === searches) msg(e.message, true); } finally { if (turn === searches) busy = false; }
 }
 
 async function showProjects() {
@@ -261,10 +321,16 @@ function build() {
     msg('Downloading…');
     try { const { name, buf } = await fetchFile(u); await importAny(buf, name); msg(''); root.querySelector('.lib-url').value = ''; } catch (e) { msg(e.message, true); }
   };
+  // Enter in the link field would otherwise submit the search form
+  root.querySelector('.lib-url').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); root.querySelector('.lib-url-go').click(); } };
   root.querySelector('.lib-file-btn').onclick = () => pickFile(ACCEPT, importFiles, true);
   root.querySelector('.lib-projects').onclick = async e => {
     const b = e.target.closest('[data-open]'); if (!b) return;
-    try { await call('open', { name: b.dataset.open }); setWorkspace('cad'); ctx.toast('Opened ' + b.dataset.open); } catch (er) { ctx.toast(er.message, 6000); }
+    try {
+      await refresh();
+      if (cad.objects.length && !confirm(`Open "${b.dataset.open}"? Unsaved changes to the current CAD document are lost.`)) return;
+      await call('open', { name: b.dataset.open }); setWorkspace('cad'); ctx.toast('Opened ' + b.dataset.open);
+    } catch (er) { ctx.toast(er.message, 6000); }
   };
 }
 
@@ -272,6 +338,8 @@ export function init(c) {
   ctx = c;
   root = $('lib');
   build();
+  watchDownloads();
+  $('ext-download').onclick = () => download(zipSync({ 'j3d-extension': { 'manifest.json': strToU8(extManifest), 'content.js': strToU8(extContent) } }), 'j3d-extension.zip', 'application/zip');
   // dropping a model file anywhere on the page imports it
   addEventListener('dragover', e => e.preventDefault());
   addEventListener('drop', async e => {

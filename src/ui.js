@@ -1,8 +1,9 @@
 // Interface polish: status bar, shortcuts, empty state, remembered panel state.
 import { addMenu, initMenu, longPress } from './ctxmenu.js';
+import { printerOf } from './printers.js';
 
 const $ = id => document.getElementById(id);
-const PRINTERS = { download: 'Download only', octoprint: 'OctoPrint', moonraker: 'Moonraker', flashforge: 'Flashforge AD5X' };
+const PRINTERS = { download: 'Download only', octoprint: 'OctoPrint', moonraker: 'Moonraker', flashforge: 'Flashforge LAN' };
 const HINTS = {
   cad: 'Tap a shape to edit it. Slice & Print sends the model to Prepare.',
   lib: 'Search Thingiverse, MakerWorld and Printables, or import a file from this device.',
@@ -15,10 +16,10 @@ export function init(ctx) {
 
   function status() {
     const [x, y, z] = ctx.cfg().bed, type = $('pr-type').value;
-    chip($('st-printer'), `${PRINTERS[type] || type} · ${x}×${y}×${z} mm`, type === 'download' ? 'warn' : 'ok');
-    $('printer-line').textContent = `0.4 mm nozzle · ${x} × ${y} × ${z} mm`;
+    chip($('st-printer'), `${ctx.cfg().name} · ${PRINTERS[type] || type} · ${x}×${y}×${z} mm`, type === 'download' ? 'warn' : 'ok');
+    $('printer-line').textContent = `${printerOf(ctx.cfg().model).nozzle} mm nozzle · ${x} × ${y} × ${z} mm`;
     const url = $('ai-url').value.trim(), offline = localStorage.getItem('j3d-offline') === '1';
-    if (!url || offline) chip($('st-ai'), 'AI: built-in offline generator', 'warn');
+    if (!url || offline) chip($('st-ai'), 'AI: off', 'warn');
     else chip($('st-ai'), `AI: ${$('ai-model').value || 'server default'}`, 'ok');
     $('st-hint').textContent = HINTS[document.body.dataset.ws] || '';
   }

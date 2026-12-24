@@ -37,7 +37,8 @@ function exportGroup(meshes, zUp = false) {
   return g;
 }
 
-export const bounds = meshes => new THREE.Box3().setFromObject(exportGroup(meshes));
+// precise measures every vertex; without it a rotated round shape reads bigger than it is
+export const bounds = (meshes, precise) => new THREE.Box3().setFromObject(exportGroup(meshes), precise);
 
 export function toSTL(meshes) {
   return new STLExporter().parse(exportGroup(meshes, true), { binary: true });
@@ -57,35 +58,41 @@ export async function flashforgeDetail(cfg) {
   return r.detail;
 }
 
-export const slicerInfo = async () => (await fetch('/api/slicer')).json();
+export const slicerInfo = async (model = '') => (await fetch('/api/slicer?' + new URLSearchParams({ model }))).json();
 export const slicerAvailable = async () => (await slicerInfo()).available;
 
-export async function sliceStl(blob, opts = {}) {
-  const r = await fetch('/api/slice?' + new URLSearchParams(opts), { method: 'POST', body: blob });
+const sliced = async r => {
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Slicer failed (${r.status})`);
-  return r.blob();
-}
+  const blob = await r.blob();
+  blob.sliceId = r.headers.get('X-Slice-Id');
+  return blob;
+};
 
 export async function slicePlate(plate, opts = {}) {
-  const r = await fetch('/api/slice?' + new URLSearchParams({ ...opts, plate: '1' }), { method: 'POST', body: JSON.stringify(plate) });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Slicer failed (${r.status})`);
-  return r.blob();
+  // the options go in the body: edited G-code would overflow a URL
+  const q = new TextEncoder().encode(new URLSearchParams({ ...opts, plate: '1' }).toString());
+  const length = new DataView(new ArrayBuffer(4));
+  length.setUint32(0, q.length, true);
+  return sliced(await fetch('/api/slice', { method: 'POST', body: new Blob([length, q, JSON.stringify(plate)]) }));
 }
 
 export async function sendFlashforge(gcode, name, cfg, { print = false, level = true, tools = [] } = {}) {
   const extra = { name, print: print ? '1' : '0', level: level ? '1' : '0' };
   // Multi-colour: map each used tool to the material-station slot with the same number.
-  if (tools.length > 1) extra.mappings = btoa(JSON.stringify(tools.map(t => ({ toolId: t.tool, slotId: t.tool + 1, materialName: t.material, toolMaterialColor: t.color, slotMaterialColor: t.color }))));
+  if (tools.length) extra.mappings = btoa(JSON.stringify(tools.map(t => ({ toolId: t.tool, slotId: t.tool + 1, materialName: t.material, toolMaterialColor: t.color, slotMaterialColor: t.color }))));
   const q = ffQuery(cfg, extra);
   const r = await (await fetch('/api/flashforge/upload?' + q, { method: 'POST', body: gcode })).json();
   if (r.error) throw new Error(r.error);
   if (r.code !== 0) throw new Error(r.message);
 }
 
-export async function sendToPrinter(blob, name, cfg) {
-  const base = cfg.url.replace(/\/$/, '');
+export async function sendToPrinter(blob, name, cfg, { print = false } = {}) {
+  let base = cfg.url.replace(/\/$/, '');
+  // a bare address would otherwise be read as a path on J3D itself
+  if (!/^https?:\/\//i.test(base)) base = 'http://' + base;
   const form = new FormData();
   form.append('file', blob, name);
+  if (print) form.append('print', 'true');
   let res;
   if (cfg.type === 'octoprint') {
     form.append('select', 'true');

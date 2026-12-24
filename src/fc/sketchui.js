@@ -98,7 +98,9 @@ export function createSketchUI(env) {
       <div class="fc-planes">${[['XY', 'Top (XY)', 'Draw the footprint'], ['XZ', 'Front (XZ)', 'Draw the front profile'], ['YZ', 'Right (YZ)', 'Draw the side profile']].map(([p, t, s]) => `<button value="${p}"><b>${t}</b><span>${s}</span></button>`).join('')}</div>
       <label class="fc-fld"><span>Offset along the plane normal</span><div class="fc-num"><input id="sk-off" inputmode="decimal" value="0"><i>mm</i></div></label>
       ${faces.length ? `<h4>Or on a flat face of a solid</h4><div class="sk-faces">${faces.map((f, i) => `<button value="face${i}"><b>${esc(f.label)}</b><span>${nameOfNormal(f.n)} face · ${Math.round(f.area)} mm²</span></button>`).join('')}</div>` : ''}
-      <div class="fc-dlg-actions"><button type="button" data-cancel>Cancel</button></div></form>`);
+      <div class="fc-dlg-actions"><button type="button" data-cancel>Cancel</button></div></form>`,
+    // Enter in the offset field would otherwise press the first plane's button
+    d => { d.querySelector('#sk-off').onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); }; });
     const off = num(d.querySelector('#sk-off').value) || 0;
     if (PLANES[v]) { await sk.start({ plane: v, offset: off }); }
     else if (v?.startsWith('face')) { const f = faces[+v.slice(4)]; await sk.start({ attach: { obj: f.obj, face: f.face } }); }
@@ -122,28 +124,30 @@ export function createSketchUI(env) {
   function close() { view.hide(null, state); drawer = false; drawerEl.hidden = true; bar.hidden = true; env.updateToolbar(); }
 
   async function cancel() {
-    if (sk.count && !sk.name && !confirm('Discard this sketch?')) return;
+    if ((sk.name ? sk.canUndo : sk.count) && !confirm(sk.name ? 'Discard your changes to this sketch?' : 'Discard this sketch?')) return;
     sk.stop(); close();
   }
 
   // ---------- finishing ----------
-  async function done() {
-    if (!sk.count) return toast('Draw at least one shape first.');
-    const editing = !!sk.name;
-    if (!sk.status.ok) toast('The sketch has conflicting constraints. It was still saved.', 4000);
-    if (editing) {
-      const model = sk.result(), name = sk.name;
+  let saving = false;
+  // the sketcher only closes once FreeCAD has taken the sketch, so a refused save loses nothing
+  async function commit(params, editing) {
+    saving = true;
+    try {
+      const r = await call('sketch', params);
       sk.stop(); close();
-      const r = await call('sketch', { model, name }).catch(e => { toast(e.message, 6000); return null; });
-      if (r) onCommit(r, true);
-      return;
-    }
+      onCommit(r, editing);
+    } catch (e) { toast(e.message, 6000); } finally { saving = false; }
+  }
+
+  async function done() {
+    if (saving) return;
+    if (!sk.count) return toast('Draw at least one shape first.');
+    if (!sk.status.ok) toast('The sketch has conflicting constraints. It will still be saved.', 4000);
+    if (sk.name) return commit({ model: sk.result(), name: sk.name }, true);
     const pick = await extrudeDialog(null, true);
     if (!pick) return;
-    const model = sk.result();
-    sk.stop(); close();
-    const r = await call('sketch', { model, extrude: pick.extrude }).catch(e => { toast(e.message, 6000); return null; });
-    if (r) onCommit(r, false);
+    return commit({ model: sk.result(), extrude: pick.extrude }, false);
   }
 
   // Pad / pocket / revolve options. With `withNone` there is also a "Sketch only" choice.
@@ -178,11 +182,15 @@ export function createSketchUI(env) {
 
   // ---------- external geometry ----------
   async function external() {
-    const objs = state.objects.filter(o => o.shape && !o.consumed && o.type !== 'Sketcher::SketchObject' && !o.parents.length);
+    // what is built from the sketch being edited can't also be a reference for it
+    const dependent = new Set();
+    const todo = sk.name ? [sk.name] : [];
+    while (todo.length) for (const n of byName(todo.pop())?.parents || []) if (!dependent.has(n)) { dependent.add(n); todo.push(n); }
+    const objs = state.objects.filter(o => o.shape && !o.consumed && o.type !== 'Sketcher::SketchObject' && !o.parents.length && !dependent.has(o.name));
     const sketches = state.objects.filter(o => o.type === 'Sketcher::SketchObject' && o.name !== sk.name);
     let faces = [];
-    try { faces = (await call('faces')).faces; } catch { /* the object list is enough */ }
-    if (!objs.length && !sketches.length) return toast('There is nothing in the document to reference yet.');
+    try { faces = (await call('faces')).faces.filter(f => !dependent.has(f.obj)); } catch { /* the object list is enough */ }
+    if (!objs.length && !faces.length && !sketches.length) return toast('There is nothing in the document to reference yet.');
     const { v } = await dialog(`<form method="dialog"><h3>Reference geometry</h3><p class="muted">Edges of other objects become pink reference curves you can constrain to. They follow the object if it changes.</p>
       ${faces.length ? `<h4>Edges of a flat face</h4><div class="sk-faces">${faces.map((f, i) => `<button value="face${i}"><b>${esc(f.label)}</b><span>${f.face} · ${Math.round(f.area)} mm²</span></button>`).join('')}</div>` : ''}
       ${objs.length ? `<h4>All edges of a solid</h4><div class="sk-faces">${objs.map(o => `<button value="obj:${esc(o.name)}"><b>${esc(o.label)}</b><span>every edge</span></button>`).join('')}</div>` : ''}
@@ -340,7 +348,7 @@ export function createSketchUI(env) {
   drawerEl.addEventListener('focusout', () => setTimeout(() => { if (!drawerEl.contains(document.activeElement)) renderDrawer(); }, 120));
 
   function key(e) {
-    if (!sk?.active || /input|textarea|select/i.test(e.target.tagName)) return false;
+    if (!sk?.active || e.target.closest?.('dialog,input,textarea,select') || document.querySelector('dialog[open]')) return false;
     const mod = e.ctrlKey || e.metaKey, k = e.key;
     if (mod && k.toLowerCase() === 'z') { e.shiftKey ? sk.redo() : sk.undo(); return true; }
     if (mod && k.toLowerCase() === 'y') { sk.redo(); return true; }

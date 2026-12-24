@@ -165,6 +165,8 @@ function circum(a, b, c) {
 // map[i] = [geometryIndex, position] says which new point the i-th input point became, for auto-constraints.
 const L = (x1, y1, x2, y2) => ({ t: 'line', x1, y1, x2, y2 });
 const same = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
+// a grid snap still counts as drawn by hand
+const attached = snap => snap?.kind === 'pt' || snap?.kind === 'curve';
 const hvOf = (a, b, id) => {
   const dx = Math.abs(b[0] - a[0]), dy = Math.abs(b[1] - a[1]);
   if (dy < dx * 0.035) return con('Horizontal', [[id, 0]]);
@@ -184,7 +186,7 @@ export const DRAW = {
   point: { need: 1, steps: ['Tap to place a point'], build: ([a]) => ({ geo: [{ t: 'point', x: a[0], y: a[1] }], con: [], map: [[0, 1]] }) },
   line: {
     need: 2, steps: ['Start point', 'End point'],
-    build: ([a, b], o, c) => same(a, b) ? null : { geo: [L(a[0], a[1], b[0], b[1])], con: o.auto && !c.snaps?.[1] ? [hvOf(a, b, 0)].filter(Boolean) : [], map: [[0, 1], [0, 2]] },
+    build: ([a, b], o, c) => same(a, b) ? null : { geo: [L(a[0], a[1], b[0], b[1])], con: o.auto && !attached(c.snaps?.[1]) ? [hvOf(a, b, 0)].filter(Boolean) : [], map: [[0, 1], [0, 2]] },
   },
   polyline: {
     need: 'multi', min: 2, steps: ['Tap each corner. Tap the last point again (or Finish) to end; tap the first point to close.'],
@@ -192,13 +194,16 @@ export const DRAW = {
       const p = pts.filter((q, i) => !i || !same(q, pts[i - 1]));
       if (p.length < 2) return null;
       const geo = [], cs = [], map = [];
-      for (let i = 0; i + 1 < p.length; i++) {
-        geo.push(L(p[i][0], p[i][1], p[i + 1][0], p[i + 1][1]));
+      const closed = c.closed && p.length >= 3;
+      // closing needs the segment back to the start, unless the last point is already there
+      const q = closed && !same(p.at(-1), p[0]) ? [...p, p[0]] : p;
+      for (let i = 0; i + 1 < q.length; i++) {
+        geo.push(L(q[i][0], q[i][1], q[i + 1][0], q[i + 1][1]));
         if (i) cs.push(con('Coincident', [[i - 1, 2], [i, 1]]));
-        if (o.auto && !c.snaps?.[i + 1] && !(c.closed && i + 2 === p.length)) { const h = hvOf(p[i], p[i + 1], i); if (h) cs.push(h); }
+        if (o.auto && !attached(c.snaps?.[i + 1]) && !(closed && i + 2 === q.length)) { const h = hvOf(q[i], q[i + 1], i); if (h) cs.push(h); }
       }
       p.forEach((_, i) => map.push(i === 0 ? [0, 1] : [i - 1, 2]));
-      if (c.closed && geo.length > 1) { cs.push(con('Coincident', [[geo.length - 1, 2], [0, 1]])); map[map.length - 1] = [geo.length - 1, 2]; }
+      if (closed && geo.length > 2) cs.push(con('Coincident', [[geo.length - 1, 2], [0, 1]]));
       return { geo, con: cs, map };
     },
   },
@@ -218,13 +223,14 @@ export const DRAW = {
       const w = x1 - x0, h = y1 - y0;
       if (w < 1e-6 || h < 1e-6) return null;
       const r = Math.min(o.r, w / 2 - 1e-3, h / 2 - 1e-3);
-      if (r <= 0.01) return { ...rectParts([x0, y0], [x1, y1]), map: [[0, 1], [2, 1]] };
+      // no auto-constraints: the picked corners are not points of the rounded shape, and tying them would move it
+      if (r <= 0.01) return { ...rectParts([x0, y0], [x1, y1]), map: [] };
       const A = (cx, cy, a0, a1) => ({ t: 'arc', cx, cy, r, a0, a1 }), P = Math.PI;
       const geo = [L(x0 + r, y0, x1 - r, y0), L(x1, y0 + r, x1, y1 - r), L(x1 - r, y1, x0 + r, y1), L(x0, y1 - r, x0, y0 + r),
         A(x1 - r, y0 + r, -P / 2, 0), A(x1 - r, y1 - r, 0, P / 2), A(x0 + r, y1 - r, P / 2, P), A(x0 + r, y0 + r, P, (3 * P) / 2)];
       const T = (g1, p1, g2, p2) => con('Tangent', [[g1, p1], [g2, p2]]);
       return {
-        geo, map: [[0, 1], [2, 1]],
+        geo, map: [],
         con: [T(0, 2, 4, 1), T(4, 2, 1, 1), T(1, 2, 5, 1), T(5, 2, 2, 1), T(2, 2, 6, 1), T(6, 2, 3, 1), T(3, 2, 7, 1), T(7, 2, 0, 1),
           con('Horizontal', [[0, 0]]), con('Horizontal', [[2, 0]]), con('Vertical', [[1, 0]]), con('Vertical', [[3, 0]]),
           con('Equal', [[4, 0], [5, 0]]), con('Equal', [[4, 0], [6, 0]]), con('Equal', [[4, 0], [7, 0]])],
@@ -440,6 +446,8 @@ export function plan(model, sel, name) {
         const [a, b] = lines;
         const par = Math.abs(Math.sin(lineAng(model, a) - lineAng(model, b))) < 1e-3;
         if (par && b.g >= 0 && a.g >= 0) return dim('Distance', [[a.g, 1], [b.g, 0]], r3(nearest(b.geo, pointOf(a.geo, 1)).d));
+        const axis = [a, b].find(l => l.geo.t === 'axis'), line = [a, b].find(l => l.g >= 0);
+        if (par && axis && line) return dim('Distance', [[line.g, 1], [axis.g, 0]], r3(Math.abs(pointOf(line.geo, 1)[axis.geo.h ? 1 : 0])));
         return plan(model, sel, 'angle');
       }
       return bad();
@@ -482,7 +490,14 @@ export function transformCopy(model, ids, T, base) {
     if (c.t.startsWith('InternalAlignment') || DATUM.has(c.t) || c.t === 'Block') continue;
     if (!c.r.every(([g]) => idmap.has(g))) continue;
     const r = c.r.map(([g, p]) => [idmap.get(g), swapPos(T, model.geometry[g], p)]);
-    cs.push({ ...c, r, a: flat(r), n: '' });
+    // a turned copy of a horizontal line is vertical after a quarter turn, and neither at other angles
+    let t = c.t;
+    if (t === 'Horizontal' || t === 'Vertical') {
+      const turn = T.a(0);
+      if (Math.abs(Math.cos(turn)) < 1e-9) t = t === 'Horizontal' ? 'Vertical' : 'Horizontal';
+      else if (Math.abs(Math.sin(turn)) > 1e-9) continue;
+    }
+    cs.push({ ...c, t, r, a: flat(r), n: '' });
   }
   return { geo, con: cs, idmap, T, src: pick };
 }
@@ -506,9 +521,16 @@ export function symmetryLinks(model, copy) {
   const out = [];
   copy.src.forEach((g, k) => {
     const sg = model.geometry[g], nid = copy.idmap.get(g);
-    for (const p of pointsOf(sg)) {
-      const q = swapPos(T, sg, p);
-      out.push(con('Symmetric', [[g, p], [nid, q], [T.about.g, T.about.p || 0]]));
+    let points = pointsOf(sg);
+    // two ends and an equal radius already place an arc's centre; only a half circle still needs it
+    if (sg.t === 'arc' && Math.abs(norm2(sg.a1 - sg.a0) - Math.PI) > 1e-6) {
+      points = [1, 2];
+      out.push(con('Equal', [[g, 0], [nid, 0]]));
+    }
+    for (const p of points) {
+      const q = swapPos(T, sg, p), at = pointOf(sg, p);
+      // a point on the mirror line is its own image
+      out.push(same(at, T.pt(at)) ? con('Coincident', [[g, p], [nid, q]]) : con('Symmetric', [[g, p], [nid, q], [T.about.g, T.about.p || 0]]));
     }
     if (sg.t === 'circle') out.push(con('Equal', [[g, 0], [nid, 0]]));
   });

@@ -1,10 +1,11 @@
 import { aiChat } from './aiproxy.js';
 // "Fix with AI" for slice errors: the model reads the slicer's message plus the current settings and proposes setting changes.
 import * as cfg from './slicecfg.js';
+import { printerOf } from './printers.js';
 
 const $ = id => document.getElementById(id);
 
-const SYSTEM = `You fix OrcaSlicer slicing failures for a Flashforge AD5X (0.4 mm nozzle, 220x220x220 mm bed).
+const system = ({ label, bed, nozzle }) => `You fix OrcaSlicer slicing failures for a ${label} (${nozzle} mm nozzle, ${bed.join('x')} mm bed).
 You get the slicer error, the settings the user edited, and facts about the model. Reply with ONLY a JSON object:
 {"explanation": string (one or two plain sentences), "settings": {"process": {...}, "filament": {...}, "machine": {...}}}
 "settings" holds real OrcaSlicer option keys (for example layer_height, wall_loops, sparse_infill_density, enable_support, spiral_mode,
@@ -29,12 +30,14 @@ export function show(err, { params, solids, ctx, reslice }) {
 
   fix.onclick = async () => {
     const c = ctx.cfg();
-    if (!c.aiUrl) { note.textContent = 'Pick an AI model first (the built-in generator cannot diagnose slice errors).'; return; }
+    if (!c.aiUrl) { note.textContent = 'Pick an AI model first.'; return; }
     fix.disabled = true; note.textContent = 'Asking the model…';
     try {
       const s = solids();
       const facts = { objects: s.length, error: err, profiles: params(), edited: { process: cfg.text('process'), filament: cfg.text('filament'), machine: cfg.text('machine') } };
       const reply = await ask(c, facts);
+      // these edits were worked out for the printer that was selected when asking
+      if (ctx.cfg().printerId !== c.printerId) { note.textContent = 'The printer changed, so nothing was applied.'; fix.disabled = false; return; }
       const changed = apply(reply.settings || {});
       note.textContent = reply.explanation || '';
       if (!changed.length) { fix.textContent = 'Ask again'; fix.disabled = false; return; }
@@ -48,8 +51,8 @@ export function show(err, { params, solids, ctx, reslice }) {
   };
 }
 
-async function ask({ aiUrl, aiKey, aiModel }, facts) {
-  const text = await aiChat({ url: aiUrl, key: aiKey, model: aiModel }, [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify(facts) }], { temperature: 0.2 });
+async function ask({ aiUrl, aiKey, aiModel, model }, facts) {
+  const text = await aiChat({ url: aiUrl, key: aiKey, model: aiModel }, [{ role: 'system', content: system(printerOf(model)) }, { role: 'user', content: JSON.stringify(facts) }], { temperature: 0.2 });
   const m = text.match(/\{[\s\S]*\}/);
   if (!m) throw new Error('the model returned no JSON');
   return JSON.parse(m[0]);

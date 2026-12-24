@@ -5,7 +5,8 @@ import { crc32, inflateRawSync } from 'node:zlib';
 const ROLES = { part: 'normal_part', modifier: 'modifier_part', blocker: 'support_blocker', enforcer: 'support_enforcer' };
 const NS = 'http://schemas.microsoft.com/3dmanufacturing/core/2015/02';
 const uuid = n => `${n.toString(16).padStart(8, '0')}-61cb-4c03-9d28-80fed5dfa1dc`;
-// Orca places 3MF build items 10 mm further along X and Y than their transform says (measured on the AD5X profile).
+// Without a bed in the file, Orca places 3MF build items 10 mm further along X and Y than their transform says
+// (measured on the AD5X profile).
 const ORIGIN = 10;
 const KEY = /^[a-z][a-z0-9_]*$/;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
@@ -38,7 +39,10 @@ const settingLines = (settings, type) => Object.entries(settings || {})
 // plate: { objects: [{ name, extruder, settings, volumes: [{ role, name, settings, tris: number[] }] }] }
 // tris are flat x,y,z triples (three per triangle) in millimetres, bed coordinates, Z up.
 // Layout follows OrcaSlicer's own 3MF: each volume is a mesh object, each plate object assembles them as components.
+// plate.bed ({ printable_area, printable_height, bed_exclude_area }) tells Orca which bed the coordinates are for;
+// without it Orca assumes another size and shifts everything on most printers.
 export function build3mf(plate) {
+  const shift = plate.bed ? 0 : ORIGIN;
   let res = '', build = '', cfg = '', inst = '', next = 1;
   const files = [];
   plate.objects.forEach((o, oi) => {
@@ -76,7 +80,7 @@ ${settingLines(v.settings, '     ')}
     });
     const asm = next++;
     res += ` <object id="${asm}" p:UUID="${uuid(asm + 2000)}" type="model">\n  <components>\n${ids.map(i => `   <component p:path="/3D/Objects/object_${i}.model" objectid="${i}" p:UUID="${uuid(i + 1000)}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n`).join('')}  </components>\n </object>\n`;
-    build += `  <item objectid="${asm}" p:UUID="${uuid(asm + 3000)}" transform="1 0 0 0 1 0 0 0 1 ${cx - ORIGIN} ${cy - ORIGIN} 0" printable="1"/>\n`;
+    build += `  <item objectid="${asm}" p:UUID="${uuid(asm + 3000)}" transform="1 0 0 0 1 0 0 0 1 ${cx - shift} ${cy - shift} 0" printable="1"/>\n`;
     cfg += `  <object id="${asm}">
    <metadata key="name" value="${esc(o.name || 'Object ' + (oi + 1))}"/>
    <metadata key="extruder" value="${Math.max(1, Math.min(16, Math.round(+o.extruder) || 1))}"/>
@@ -88,6 +92,7 @@ ${parts}  </object>
   const rels = files.map((f, i) => `<Relationship Target="/${f[0]}" Id="rel-${i + 1}" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>`).join('');
   return zip([
     ...files,
+    ...(plate.bed ? [['Metadata/project_settings.config', JSON.stringify({ ...plate.bed, from: 'project', name: 'project_settings', version: '2.5.4' })]] : []),
     ['3D/_rels/3dmodel.model.rels', `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`],
     ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>'],
     ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'],
@@ -149,17 +154,22 @@ export function read3mf(buf) {
   }
   const RESERVED = new Set(['name', 'extruder', 'matrix', 'source_file', 'source_object_id', 'source_volume_id', 'source_offset_x', 'source_offset_y', 'source_offset_z', 'source_in_inches', 'source_in_meters', 'mesh_stat', 'volume_type', 'face_count']);
   const settingsOf = m => Object.fromEntries(Object.entries(m).filter(([k]) => /^[a-z][a-z0-9_]*$/.test(k) && !RESERVED.has(k)));
-  const ROLE = { normal_part: 'part', modifier_part: 'modifier', support_blocker: 'blocker', support_enforcer: 'enforcer', negative_part: 'part' };
+  // only J3D's own earlier exports (object settings but no bed) were written shifted
+  const shift = files.has('Metadata/model_settings.config') && !files.has('Metadata/project_settings.config') ? ORIGIN : 0;
+  const ROLE = { normal_part: 'part', modifier_part: 'modifier', support_blocker: 'blocker', support_enforcer: 'enforcer' };
   const objects = [];
+  let skipped = 0;
   for (const it of main.matchAll(/<item\b([^>]*)\/>/g)) {
     const id = attr(it[1], 'objectid'), im = mat(attr(it[1], 'transform')), o = local.get(id);
     if (!o) continue;
     const c = cfg.get(id) || { meta: {}, parts: new Map() };
     const vols = [];
-    const world = (tris, cm) => tris.flatMap(t => t.flatMap(v => { const w = apply(im, ...apply(cm, ...v)); return [w[0] + ORIGIN, w[1] + ORIGIN, w[2]]; }));
+    const world = (tris, cm) => tris.flatMap(t => t.flatMap(v => { const w = apply(im, ...apply(cm, ...v)); return [w[0] + shift, w[1] + shift, w[2]]; }));
     const addVolume = (pid, tris, cm) => {
       const pc = c.parts.get(pid);
-      vols.push({ role: ROLE[pc?.subtype] || 'part', name: pc?.meta.name, settings: settingsOf(pc?.meta || {}), tris: world(tris, cm) });
+      // a negative part is a hole; J3D can't cut it, and printing it solid would be worse
+      if (pc?.subtype === 'negative_part') { skipped++; return; }
+      vols.push({ role: ROLE[pc?.subtype] || 'part', name: pc?.meta.name, extruder: +pc?.meta.extruder || 0, settings: settingsOf(pc?.meta || {}), tris: world(tris, cm) });
     };
     if (o.tris) addVolume(id, o.tris, mat());
     for (const comp of o.comps) {
@@ -169,5 +179,5 @@ export function read3mf(buf) {
     if (vols.length) objects.push({ name: c.meta.name || `Object ${objects.length + 1}`, extruder: +c.meta.extruder || 1, settings: settingsOf(c.meta), volumes: vols });
   }
   if (!objects.length) throw new Error('No printable objects found in the 3MF');
-  return { objects };
+  return { objects, skipped };
 }

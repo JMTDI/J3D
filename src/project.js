@@ -12,13 +12,22 @@ const DENSITY = { PLA: 1.24, PETG: 1.27, ABS: 1.04, ASA: 1.07, TPU: 1.21, PA: 1.
 const bom = { rows: [], spares: 10, infill: 35, material: 'PLA', spool: 20 };
 const save = () => localStorage.setItem('j3d-bom', JSON.stringify(bom));
 export const snapshot = () => JSON.parse(JSON.stringify(bom));
+// a parts list from a project file or another device is untrusted and partly ends up in HTML
+function clean() {
+  bom.rows = Array.isArray(bom.rows) ? bom.rows.filter(r => r && typeof r === 'object') : [];
+  if (!Object.hasOwn(DENSITY, bom.material)) bom.material = 'PLA';
+  for (const [k, usual] of [['spares', 10], ['infill', 35], ['spool', 20]]) bom[k] = Number.isFinite(+bom[k]) ? +bom[k] : usual;
+}
+const FIELDS = { 'bom-mat': 'material', 'bom-infill': 'infill', 'bom-spool': 'spool', 'bom-spares': 'spares' };
 export function load(d) {
   if (d && typeof d === 'object') Object.assign(bom, { rows: [], ...d });
   else bom.rows = [];
+  clean();
+  for (const [id, k] of Object.entries(FIELDS)) if ($(id)) $(id).value = bom[k];
   save();
 }
 try { Object.assign(bom, JSON.parse(localStorage.getItem('j3d-bom') || '{}')); } catch { /* keep defaults */ }
-bom.rows = Array.isArray(bom.rows) ? bom.rows : [];
+clean();
 
 // The Strength slider sets the infill used for the weight and cost estimate.
 export function setInfill(v) {
@@ -117,7 +126,7 @@ function renderBom() {
     const act = document.createElement('td');
     const links = query(r).trim() ? shop(query(r)) : {};
     act.className = 'acts';
-    for (const [k, href] of Object.entries(r.url ? { Open: r.url, ...links } : links)) {
+    for (const [k, href] of Object.entries(/^https?:\/\//i.test(r.url) ? { Open: r.url, ...links } : links)) {
       const a = document.createElement('a'); a.textContent = k; a.href = href; a.target = '_blank'; a.rel = 'noopener'; act.appendChild(a);
     }
     const del = document.createElement('button'); del.textContent = '✕'; del.className = 'icon sm'; del.title = 'Remove row';

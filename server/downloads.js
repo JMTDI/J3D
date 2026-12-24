@@ -1,0 +1,91 @@
+// Watches the Downloads folder on this computer. A finished model file (STEP, STL, 3MF, ...) is announced to open
+// J3D tabs, which take it and import it. Browsers do the downloading; J3D only reads the file once it's complete.
+import { watch } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { homedir, networkInterfaces } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+const DIR = process.env.J3D_DOWNLOADS || join(homedir(), 'Downloads');
+const MODEL = /\.(stl|obj|3mf|step|stp|iges|igs|brep|fcstd)$/i;
+const MAX = 120 * 1024 * 1024;
+const KEEP_MS = 60 * 60 * 1000;
+
+const pending = new Map(); // id -> { name, path, at }
+const clients = new Set(); // open SSE responses
+const seen = new Map(); // file name -> mtime ms last announced, so a re-save isn't announced twice
+let started = false;
+
+// The watcher only serves browsers on this computer: the Downloads folder is this computer's.
+// That includes browsing to it by its own network address, not just localhost.
+export function isLocal(req) {
+  const plain = a => (a || '').trim().replace(/^::ffff:/, '');
+  const loopback = a => a === '::1' || a === '127.0.0.1';
+  let ip = plain(req.socket.remoteAddress);
+  // A proxy on this computer (tailscale serve) connects from loopback and names the real device in X-Forwarded-For.
+  const via = req.headers['x-forwarded-for'];
+  if (via && loopback(ip)) ip = plain(via.split(',').pop());
+  return loopback(ip) || Object.values(networkInterfaces()).flat().some(a => a.address === ip);
+}
+
+function announce(event, data) {
+  for (const res of clients) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+// A browser writes the file while downloading, so wait until its size stops changing.
+async function settled(path) {
+  let last = -1;
+  for (let i = 0; i < 20; i++) {
+    const s = await stat(path).catch(() => null);
+    if (!s || !s.isFile()) return null;
+    if (s.size === last && s.size > 0) return s;
+    last = s.size;
+    await new Promise(r => setTimeout(r, 750));
+  }
+  return null;
+}
+
+async function consider(name) {
+  if (!MODEL.test(name)) return;
+  const path = join(DIR, name);
+  const s = await settled(path);
+
+  if (!s || s.size > MAX || seen.get(name) === s.mtimeMs) return;
+  seen.set(name, s.mtimeMs);
+  const id = randomUUID();
+  pending.set(id, { name, path, at: Date.now() });
+  announce('ready', { id, name, size: s.size });
+}
+
+export function startDownloads() {
+  if (started) return;
+  started = true;
+  try {
+    watch(DIR, (_, name) => { if (name) consider(name.toString()).catch(() => {}); });
+    console.log(`  Watching ${DIR} for downloaded model files`);
+  } catch (e) {
+    console.log(`  Not watching ${DIR}: ${e.message}`);
+  }
+  setInterval(() => {
+    const now = Date.now();
+    for (const [id, p] of pending) if (now - p.at > KEEP_MS) pending.delete(id);
+    for (const res of clients) res.write(': ping\n\n');
+  }, 20000).unref();
+}
+
+// Streams announcements to one open tab; anything still waiting is sent first.
+export function subscribe(req, res) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+  res.write(': connected\n\n');
+  for (const [id, p] of pending) res.write(`event: ready\ndata: ${JSON.stringify({ id, name: p.name })}\n\n`);
+  clients.add(res);
+  req.on('close', () => clients.delete(res));
+}
+
+// Returns the file once; a second tab asking for the same file gets null.
+export async function take(id) {
+  const p = pending.get(id);
+  if (!p) return null;
+  pending.delete(id);
+  return { name: p.name, buf: await readFile(p.path) };
+}

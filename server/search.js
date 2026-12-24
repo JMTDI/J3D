@@ -42,7 +42,8 @@ export async function search(q, n = 5, serperKey = '') {
     const html = await (await get(`https://html.duckduckgo.com/html/?q=${enc}`)).text();
     if (/anomaly|captcha/i.test(html) && !/result__a/.test(html)) throw new Error('DuckDuckGo is blocking automated searches from this machine; set SEARXNG_URL or BRAVE_API_KEY before starting the server');
     results = [];
-    const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="result__snippet"[^>]*>([\s\S]*?)<\/a>)?/g;
+    // a result's snippet is looked for only up to the next result
+    const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>(?:(?:(?!class="result__a")[\s\S])*?class="result__snippet"[^>]*>([\s\S]*?)<\/a>)?/g;
     for (let m; (m = re.exec(html)) && results.length < n;) {
       let url = m[1].replace(/&amp;/g, '&');
       const u = /[?&]uddg=([^&]+)/.exec(url);

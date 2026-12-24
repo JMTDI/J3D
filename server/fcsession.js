@@ -2,7 +2,7 @@
 // The live document survives server restarts and FreeCAD crashes through an autosave file.
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -53,6 +53,8 @@ function onData(d) {
 
 function die(reason) {
   proc = null; buf = '';
+  // a pending save would write the restarted, still empty document over the autosave
+  clearTimeout(autosaveTimer); autosaveTimer = null;
   status = { ...status, state: 'idle', error: reason };
   for (const [, p] of pending) { clearTimeout(p.timer); p.no(new Error(reason)); }
   pending.clear();
@@ -67,33 +69,46 @@ const send = (method, params, timeout = TIMEOUT) => new Promise((ok, no) => {
 });
 
 async function start() {
-  if (proc) return;
+  // checked first: proc exists before the autosave has been reopened
   if (starting) return starting;
+  if (proc) return;
   starting = (async () => {
     status = { state: 'starting', freecad: null, error: null };
     const b = await binary();
     status.state = 'starting';
-    const child = spawn(b.cmd, [...b.args, '-c', `exec(open(${JSON.stringify(SERVICE)}).read())`], {
-      env: { ...process.env, QT_QPA_PLATFORM: 'offscreen', ...b.env }, stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const env = { ...process.env, QT_QPA_PLATFORM: 'offscreen', ...b.env };
+    // without a UTF-8 locale, a non-ASCII label crashes FreeCAD
+    if (!/utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || '')) env.LC_ALL = 'C.UTF-8';
+    const child = spawn(b.cmd, [...b.args, '-c', `exec(open(${JSON.stringify(SERVICE)}).read())`], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     proc = child;
     child.stdout.setEncoding('utf8').on('data', onData);
     child.stderr.setEncoding('utf8').on('data', d => { stderrTail = (stderrTail + d).slice(-4000); });
+    // writing to a FreeCAD that just died must not take the server down; "exit" reports it
+    child.stdin.on('error', () => {});
     child.on('exit', c => { if (proc === child) die(`FreeCAD exited (${c}). ${stderrTail.split('\n').filter(Boolean).slice(-2).join(' ')}`); });
     child.on('error', e => { if (proc === child) die(e.message); });
     const ping = await send('ping', {}, 180000);
     status = { state: 'ready', freecad: ping.freecad, error: null };
-    if (existsSync(AUTOSAVE)) await send('open', { path: AUTOSAVE }).catch(() => {});
+    if (existsSync(AUTOSAVE)) {
+      // one that can't be read is set aside, or the next autosave would overwrite it
+      await send('open', { path: AUTOSAVE }).catch(() => rename(AUTOSAVE, AUTOSAVE.replace('.FCStd', `-unreadable-${Date.now()}.FCStd`)).catch(() => {}));
+    }
   })().finally(() => { starting = null; });
   return starting;
 }
 
+// Queued like any other request, and only ever saves the document that is loaded: a restarted FreeCAD is still
+// empty until it has reopened the autosave. Not pushed back by further edits, so it can't be postponed forever.
 function scheduleAutosave() {
-  clearTimeout(autosaveTimer);
-  autosaveTimer = setTimeout(() => { if (proc) send('save', { path: AUTOSAVE }).catch(() => {}); }, 2500);
+  if (autosaveTimer) return;
+  autosaveTimer = setTimeout(() => {
+    autosaveTimer = null;
+    const job = queue.then(() => proc && send('save', { path: AUTOSAVE }, 180000));
+    queue = job.catch(() => {});
+  }, 2500);
 }
 
-const safeName = n => String(n || '').replace(/[^\w\- .]/g, '_').replace(/^\.+/, '').slice(0, 80);
+const safeName = n => String(n || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '').slice(0, 80);
 
 // Serialised: the FreeCAD document is single-threaded state.
 export function rpc(method, params = {}) {
@@ -156,7 +171,7 @@ export async function importFile(name, data) {
   const job = queue.then(async () => {
     await start();
     if (/fcstd$/i.test(ext)) { const r = await send('open', { path }); return { ...r, state: await send('state', {}) }; }
-    return send('import', { path });
+    return send('import', { path, state: false });
   });
   queue = job.catch(() => {});
   try { const r = await job; scheduleAutosave(); return r; } finally { rm(dir, { recursive: true, force: true }); }
@@ -175,4 +190,4 @@ export async function meshFile(name, data) {
 
 export const fcStatus = () => ({ ...status, service: existsSync(SERVICE), installed: existsSync(join(process.env.J3D_FREECAD_ROOT || join(CACHE, 'squashfs-root'), 'AppRun')) || !!process.env.J3D_FREECADCMD || !!APPIMAGE() });
 
-export function stopFreecad() { clearTimeout(autosaveTimer); proc?.kill(); }
+export function stopFreecad() { clearTimeout(autosaveTimer); autosaveTimer = null; proc?.kill(); }

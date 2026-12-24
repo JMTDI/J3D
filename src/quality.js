@@ -3,6 +3,7 @@
 import * as project from './project.js';
 import * as slicecfg from './slicecfg.js';
 import * as cfgedit from './cfgedit.js';
+import { printerOf } from './printers.js';
 
 const $ = id => document.getElementById(id);
 let ctx;
@@ -16,15 +17,21 @@ const STRENGTH = [
   { name: 'Strong', walls: 4, infill: 30, shell: 5 }, { name: 'Heavy', walls: 5, infill: 50, shell: 6 },
   { name: 'Solid', walls: 6, infill: 80, shell: 7 },
 ];
-const LINE = 0.45; // extrusion width for a 0.4 mm nozzle
+// layer heights below are for a 0.4 mm nozzle and scale with the printer's
+const nozzle = () => printerOf($('pr-model')?.value).nozzle || 0.4;
+const lineWidth = () => nozzle() * 1.125;
+const layerOf = d => Math.round(d.layer * nozzle() / 0.4 * 100) / 100;
 const KEYS = ['layer_height', 'wall_loops', 'sparse_infill_density', 'top_shell_layers', 'bottom_shell_layers'];
 const store = { speed: 150, flow: 20 };
 try { Object.assign(store, JSON.parse(localStorage.getItem('j3d-quality') || '{}')); } catch { /* defaults */ }
 
-const pick = () => ({ d: DETAIL[+$('q-detail').value], s: STRENGTH[+$('q-strength').value] });
+const pick = () => {
+  const d = DETAIL[+$('q-detail').value];
+  return { d: { ...d, layer: layerOf(d) }, s: STRENGTH[+$('q-strength').value] };
+};
 
-export const flowFor = (layer, speed) => LINE * layer * speed;
-export const safeSpeed = (layer, maxFlow) => maxFlow / (LINE * layer);
+export const flowFor = (layer, speed) => lineWidth() * layer * speed;
+export const safeSpeed = (layer, maxFlow) => maxFlow / (lineWidth() * layer);
 
 const hm = min => (min >= 60 ? `${Math.floor(min / 60)} h ${Math.round(min % 60)} min` : `${Math.max(1, Math.round(min))} min`);
 
@@ -65,6 +72,8 @@ function reset() {
   cfgedit.renderQuick();
   ctx.toast('Quality settings reset to the profile values.');
 }
+
+export const refresh = () => ctx && update();
 
 export function init(c) {
   ctx = c;
