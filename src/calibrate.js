@@ -145,7 +145,7 @@ async function save(p, v) {
   } else if (p.test === 'flow') settings.filament_flow_ratio = trim(v.value);
   else Object.assign(settings, { enable_pressure_advance: '1', pressure_advance: String(v.value) });
   const name = p.filament.replace(/\s*@.*$/, '').replace(/ cal( \d+)?$/, '') + ' cal';
-  const r = await fetch('/api/profiles/create', { method: 'POST', body: JSON.stringify({ model: p.model, kind: 'filament', base: p.filament, name, settings }) }).then(r => r.json());
+  const r = await fetch('/api/profiles/create', { method: 'POST', body: JSON.stringify({ model: p.model, kind: 'filament', base: p.filament, name, settings, update: true }) }).then(r => r.json());
   if (r.error) throw new Error(r.error);
   await useProfiles({ filament: r.name });
   return r.name;

@@ -5,7 +5,7 @@ import { existsSync, renameSync, rmSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { importProfiles, listUser, userDirs } from './profiles.js';
+import { importProfiles, listUser, userDir, userDirs } from './profiles.js';
 import { LIBRARY, VENDORS, libraryFilaments, use } from './catalog.js';
 import { printerOf } from '../src/printers.js';
 
@@ -168,7 +168,7 @@ const settingsCache = new Map();
 export const clearSettingsCache = () => settingsCache.clear();
 
 // Saves a new user preset: the base preset plus the given settings, named for the printer it was made for.
-export async function createProfile({ model, kind, base, name, settings }) {
+export async function createProfile({ model, kind, base, name, settings, update }) {
   if (kind !== 'process' && kind !== 'filament') throw new Error('unknown kind');
   await use(model);
   const printer = printerOf(model), { profiles } = orcaConfig(model);
@@ -180,16 +180,23 @@ export async function createProfile({ model, kind, base, name, settings }) {
   for (const dir of await userDirs(kind)) {
     try { own = JSON.parse(await readFile(join(dir, safeName(base) + '.json'), 'utf8')); break; } catch { /* not a user preset */ }
   }
-  const data = own ? { ...own } : { inherits: base };
+  const clean = String(name).replace(/[^\p{L}\p{N} .+-]/gu, ' ').replace(/\s+/g, ' ').trim().replace(/^[. ]+/, '').slice(0, 60) || 'AI profile';
+  const taken = async n => { for (const d of dirs) if (existsSync(join(d, n + '.json'))) return true; return false; };
+  let full = `${clean} @${printer.short}`, data;
+  if (update) {
+    // one profile per filament: add to the one made before, if it came from the same place
+    const old = await readFile(join(userDir(kind), safeName(full) + '.json'), 'utf8').then(JSON.parse, () => null);
+    if (old && (base === full || old.inherits === (own ? own.inherits : base))) data = { ...old };
+  }
+  if (!data) {
+    data = own ? { ...own } : { inherits: base };
+    for (let i = 2; await taken(full); i++) full = `${clean} ${i} @${printer.short}`;
+  }
   for (const [k, v] of Object.entries(settings || {})) {
     if (!/^[a-z][a-z0-9_]*$/.test(k) || BLOCKED.test(k)) continue;
     const list = kind === 'filament' || Array.isArray(chain[k]);
     data[k] = !list ? String(v) : /gcode|notes$/.test(k) ? [String(v)] : String(v).split(',').map(x => x.trim());
   }
-  const clean = String(name).replace(/[^\p{L}\p{N} .+-]/gu, ' ').replace(/\s+/g, ' ').trim().replace(/^[. ]+/, '').slice(0, 60) || 'AI profile';
-  const taken = async n => { for (const d of dirs) if (existsSync(join(d, n + '.json'))) return true; return false; };
-  let full = `${clean} @${printer.short}`;
-  for (let i = 2; await taken(full); i++) full = `${clean} ${i} @${printer.short}`;
   Object.assign(data, { type: kind, name: full });
   if (kind === 'filament') data.filament_settings_id = [full]; else data.print_settings_id = full;
   const { added, skipped } = await importProfiles(Buffer.from(JSON.stringify(data)));
