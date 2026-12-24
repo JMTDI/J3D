@@ -164,7 +164,7 @@ function addPart(p, record = true) {
   mesh.scale.set(...(type === 'lathe' || type === 'cad' || type === 'mesh' ? [1, 1, 1] : size));
   mesh.position.set(...(p.position || [0, 0, 0]).map(v => num(v, 0)));
   mesh.rotation.set(...(p.rotation || [0, 0, 0]).map(v => THREE.MathUtils.degToRad(num(v, 0))));
-  mesh.userData = { type, profile: p.profile, name: p.name || type, cadId: p.cadId, role: p.role, orca: p.orca };
+  mesh.userData = { type, profile: p.profile, name: p.name || type, cadId: p.cadId, role: p.role, orca: p.orca, fromCad: p.fromCad };
   orcaLook(mesh);
   scene.add(mesh);
   meshes.push(mesh);
@@ -227,7 +227,7 @@ function updateInfo() {
 
 // ---- undo/redo ----
 const partOf = m => ({
-  type: m.userData.type, profile: m.userData.profile, name: m.userData.name, cadId: m.userData.cadId, role: m.userData.role, orca: m.userData.orca,
+  type: m.userData.type, profile: m.userData.profile, name: m.userData.name, cadId: m.userData.cadId, role: m.userData.role, orca: m.userData.orca, fromCad: m.userData.fromCad,
   position: m.position.toArray(), rotation: [m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg),
   scale: m.scale.toArray(), color: '#' + m.material.color.getHexString(),
 });
@@ -303,8 +303,8 @@ $('color').onchange = pushHistory;
 $('delete').onclick = () => { if (selected) { removeMesh(selected); pushHistory(); } };
 $('duplicate').onclick = () => {
   if (!selected) return;
-  // the copy gets its own slicer settings, not a reference to the original's
-  const m = selected, c = addPart({ ...m.userData, orca: structuredClone(m.userData.orca), color: '#' + m.material.color.getHexString() }, false);
+  // the copy gets its own slicer settings, not a reference to the original's, and stays when CAD sends again
+  const m = selected, c = addPart({ ...m.userData, fromCad: undefined, orca: structuredClone(m.userData.orca), color: '#' + m.material.color.getHexString() }, false);
   c.position.copy(m.position).add(new THREE.Vector3(10, 0, 10));
   c.rotation.copy(m.rotation); c.scale.copy(m.scale);
   select(c); pushHistory();

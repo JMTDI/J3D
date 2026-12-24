@@ -48,7 +48,7 @@ async function api(path) {
 }
 
 // Adds a mesh file's geometry to the scene as a bed-sitting part
-export function addGeometry(geo, name) {
+export function addGeometry(geo, name, extra) {
   geo.deleteAttribute('normal'); geo.deleteAttribute('uv');
   const g = geo.index ? geo.toNonIndexed() : geo;
   g.computeBoundingBox();
@@ -63,10 +63,12 @@ export function addGeometry(geo, name) {
   ctx.cadGeos.set(id, g);
   const m = ctx.addPart({ type: 'mesh', cadId: id, name, position: [0, size.y / 2, 0], color: '#c9ccd1' }, false);
   ctx.restoreLook(m);
+  Object.assign(m.userData, extra);
   return size;
 }
 
-export async function importBuffer(buf, filename) {
+// `extra` goes onto the added mesh's userData
+export async function importBuffer(buf, filename, extra) {
   if (ZIP_FILE.test(filename)) {
     for (const f of unpack(buf)) await importBuffer(f.buf, f.name);
     return;
@@ -93,7 +95,7 @@ export async function importBuffer(buf, filename) {
     }
   } else throw new Error(`.${ext} isn't supported. Use STL, OBJ, 3MF, STEP or FCStd`);
   if (!geo.attributes.position?.count) throw new Error('the file has no triangles');
-  const size = addGeometry(geo, filename.replace(/\.[^.]+$/, ''));
+  const size = addGeometry(geo, filename.replace(/\.[^.]+$/, ''), extra);
   ctx.pushHistory();
   const [bx, by, bz] = ctx.cfg().bed;
   if (size.x > bx || size.z > by || size.y > bz) ctx.toast(`Imported, but ${size.x.toFixed(0)}×${size.z.toFixed(0)}×${size.y.toFixed(0)} mm exceeds the build volume. Scale it before printing`, 7000);

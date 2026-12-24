@@ -32,7 +32,6 @@ const ROT = { 'Placement.roll': 'Rotate X', 'Placement.pitch': 'Rotate Y', 'Plac
 
 let ctx, view, sk, skui, feats, sel = [], multi = false;
 const expanded = new Set();
-let sentMeshes = [];
 
 const toast = (m, ms) => ctx.toast(m, ms);
 const kind = o => {
@@ -241,10 +240,9 @@ async function toPrepare() {
   if (!solids.length) return toast('Nothing to print yet. Add a shape first.');
   try {
     const buf = await download('stl');
-    for (const m of sentMeshes) if (ctx.meshes.includes(m)) ctx.removeMesh(m); else plates.discard(m);
-    const before = ctx.meshes.length;
-    await importBuffer(buf, sendName(solids) + '.stl');
-    sentMeshes = ctx.meshes.slice(before);
+    // replaces what was sent before, on any plate, also from before a reload
+    for (const m of plates.allSolids().filter(m => m.userData.fromCad)) if (ctx.meshes.includes(m)) ctx.removeMesh(m); else plates.discard(m);
+    await importBuffer(buf, sendName(solids) + '.stl', { fromCad: true });
     ctx.pushHistory();
     prepare.setWorkspace('prepare');
   } catch (e) { toast('Send to Prepare failed: ' + e.message, 6000); }

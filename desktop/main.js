@@ -16,6 +16,8 @@ const originOf = url => { try { return new URL(url).origin; } catch { return '';
 
 // ---- the local server ----
 async function startServer() {
+  // the J3D that was already running here may have been closed since
+  if (external && !await hello(localUrl)) external = false;
   if (child || external) return localUrl;
   // J3D already running here (a service, or `npm run lan`) is used as it is: two servers must not share the data
   for (const host of ['127.0.0.1', '[::1]']) {
@@ -25,7 +27,7 @@ async function startServer() {
   const port = await new Promise((ok, no) => {
     proc.once('message', m => (m.port ? ok(m.port) : no(new Error(m.error))));
     proc.once('exit', code => no(new Error(`the server stopped (${code})`)));
-  });
+  }).catch(e => { proc.kill(); throw e; });
   child = proc;
   proc.once('exit', () => {
     if (child !== proc) return;
@@ -53,7 +55,7 @@ function createWindow() {
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.on('closed', () => { win = null; });
-  win.on('page-title-updated', (e, title) => { if (settings.remote) { e.preventDefault(); win.setTitle(`${title} — on ${new URL(settings.remote).hostname}`); } });
+  win.on('page-title-updated', (e, title) => { if (settings.remote && shown === originOf(settings.remote)) { e.preventDefault(); win.setTitle(`${title} — on ${new URL(settings.remote).hostname}`); } });
   const web = url => /^https?:\/\//i.test(url);
   win.webContents.setWindowOpenHandler(({ url }) => {
     // the assembly guide prints from an empty window of its own
@@ -75,16 +77,19 @@ function open() {
 
 async function show() {
   if (!win) createWindow();
-  if (settings.remote && !await hello(settings.remote, 4000)) {
+  let remote = settings.remote;
+  if (remote && !await hello(remote, 4000)) {
     const { response } = await dialog.showMessageBox(win, {
-      type: 'warning', message: `J3D at ${settings.remote} isn't answering`, detail: 'Check that the other computer is on, J3D is running there and sharing is turned on.',
+      type: 'warning', message: `J3D at ${remote} isn't answering`, detail: 'Check that the other computer is on, J3D is running there and sharing is turned on.',
       buttons: ['Try again', 'Use this computer', 'Choose another…'], cancelId: 1,
     });
     if (response === 0) return show();
     if (response === 1) { settings.remote = ''; save(); }
     else choose();
+    // this computer's J3D meanwhile
+    remote = '';
   }
-  let url = settings.remote;
+  let url = remote;
   if (!url || settings.share) {
     const local = await startServer();
     url ||= local;
@@ -112,11 +117,15 @@ async function setShare(on) {
   if (on) showAddresses();
 }
 
-function showAddresses() {
-  const port = new URL(localUrl).port, list = addresses().map(a => `http://${a}:${port}/`);
+async function showAddresses() {
+  const port = new URL(localUrl).port;
+  let list = addresses().map(a => `http://${a}:${port}`);
+  // a J3D this app didn't start may not be listening on the network at all
+  if (external) list = (await Promise.all(list.map(url => hello(url)))).filter(Boolean).map(f => f.url);
   dialog.showMessageBox(win, {
-    message: list.length ? 'Open J3D from another device' : 'This computer has no home-network address',
-    detail: list.length ? `In J3D on another computer choose Network → Use J3D on another computer, or open one of these in a browser:\n\n${list.join('\n')}\n\nIf it doesn't connect, allow J3D through this computer's firewall (port ${port}).` : 'Connect it to your Wi-Fi or router first.',
+    message: list.length ? 'Open J3D from another device' : external ? 'The J3D running on this computer is not shared' : 'This computer has no home-network address',
+    detail: list.length ? `In J3D on another computer choose Network → Use J3D on another computer, or open one of these in a browser:\n\n${list.join('\n')}\n\nIf it doesn't connect, allow J3D through this computer's firewall (port ${port}).`
+      : external ? 'Start it with `npm run lan` (or J3D_LAN=1), or close it and reopen this app.' : 'Connect it to your Wi-Fi or router first.',
   });
 }
 

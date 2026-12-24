@@ -184,6 +184,18 @@ describe('the app', { skip, timeout: 600000 }, () => {
     assert.equal(await plate(), '');
     await run(`document.getElementById('undo').click()`);
     assert.equal(await plate(), before);
+    // sending from CAD again, after a reload, replaces what was sent before instead of adding a second copy
+    const send_ = async () => {
+      await run(`document.querySelector('#tabs button[data-ws=cad]').click(); document.getElementById('print').click()`);
+      await sleep(1500);
+      await waitFor(() => run(`document.body.dataset.ws === 'prepare'`), 60);
+      return run(`document.getElementById('objects').children.length`);
+    };
+    const sent = await send_();
+    await sleep(1000);
+    await reload();
+    await waitFor(async () => (await plate()).split(',').length === sent, 30);
+    assert.equal(await send_(), sent);
     assert.deepEqual(errors, []);
   });
 
