@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { inflateSync } from 'node:zlib';
 import { after, test } from 'node:test';
-import { sandbox, waitFor } from './helpers.js';
+import { sandbox, sleep, waitFor } from './helpers.js';
 
 const { cleanup } = sandbox();
 const prefs = await import('../server/prefs.js');
@@ -38,7 +38,13 @@ const servers = [
     res.end(JSON.stringify({ choices: [{ message: { content } }] }));
   }),
 ];
-after(() => { monitor.stop(); for (const s of servers) { s.closeAllConnections(); s.close(); } cleanup(); });
+after(async () => {
+  monitor.stop();
+  for (const s of servers) { s.closeAllConnections(); s.close(); }
+  // a save still on its way would bring the folder back
+  await sleep(1000);
+  cleanup();
+});
 const url = i => `http://127.0.0.1:${servers[i].address().port}`;
 
 await prefs.writePrefs({

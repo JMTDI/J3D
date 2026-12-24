@@ -1,7 +1,7 @@
 // The app in a real (headless) browser: it loads, and the main path from CAD to a plate works.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { ROOT, freecadRoot, hasFreecad, sandbox, sleep, waitFor } from './helpers.js';
@@ -26,7 +26,7 @@ after(async () => {
 });
 
 describe('the app', { skip, timeout: 600000 }, () => {
-  let run, send;
+  let run, send, chooser;
   const errors = [];
 
   test('loads without errors', async () => {
@@ -39,11 +39,16 @@ describe('the app', { skip, timeout: 600000 }, () => {
     let log = '';
     server.stdout.on('data', d => { log += d; });
     server.stderr.on('data', d => { log += d; });
-    const port = await waitFor(() => /127\.0\.0\.1:(\d+)/.exec(log.replace(/\x1b\[[0-9;]*m/g, ''))?.[1], 60);
+    const port = await waitFor(() => /127\.0\.0\.1:(\d+)/.exec(log.replace(/\x1b\[[0-9;]*m/g, ''))?.[1], 60)
+      .catch(e => { throw new Error(`the server did not start: ${log.slice(-600) || e.message}`); });
 
     const profile = join(home, 'browser');
-    start(browser, ['--headless=new', '--remote-debugging-port=0', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', `--user-data-dir=${profile}`, 'about:blank']);
-    const debug = await waitFor(() => { try { return readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch { return null; } }, 30);
+    const chrome = start(browser, ['--headless=new', '--remote-debugging-port=0', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', `--user-data-dir=${profile}`, 'about:blank']);
+    let said = '';
+    chrome.stdout.on('data', d => { said += d; });
+    chrome.stderr.on('data', d => { said += d; });
+    const debug = await waitFor(() => { try { return readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch { return null; } }, 60)
+      .catch(() => { throw new Error(`the browser did not start: ${said.slice(-800)}`); });
     const page = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${debug}/json/list`)).json()).find(t => t.type === 'page'), 30);
     const ws = socket = new WebSocket(page.webSocketDebuggerUrl);
     await new Promise((r, no) => { ws.onopen = r; ws.onerror = no; });
@@ -52,6 +57,7 @@ describe('the app', { skip, timeout: 600000 }, () => {
     ws.onmessage = e => {
       const m = JSON.parse(e.data);
       if (m.id) waiting.get(m.id)?.(m);
+      if (m.method === 'Page.fileChooserOpened') chooser = m.params;
       if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
     };
     send = (method, params = {}) => new Promise(r => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
@@ -84,7 +90,25 @@ describe('the app', { skip, timeout: 600000 }, () => {
     assert.match(await run(`document.getElementById('objects').textContent`), /Box 20x20x20/);
   });
 
+  test('picking a file imports it, even if memory is cleaned up while the chooser is open', async () => {
+    const file = join(home, 'part.stl');
+    writeFileSync(file, 'solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 10 0\nendloop\nendfacet\nendsolid a\n');
+    await send('DOM.enable');
+    await send('Page.setInterceptFileChooserDialog', { enabled: true });
+    await run(`document.querySelector('#tabs button[data-ws=lib]').click()`);
+    // a real click: only one of those may open a file chooser
+    const [x, y] = await run(`(() => { const r = document.querySelector('.lib-file-btn').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    const { backendNodeId } = await waitFor(() => chooser, 10);
+    await send('HeapProfiler.collectGarbage');
+    await send('DOM.setFileInputFiles', { files: [file], backendNodeId });
+    await waitFor(() => run(`/part/.test(document.getElementById('objects').textContent)`), 20);
+    assert.equal(await run(`document.body.dataset.ws`), 'prepare');
+    assert.deepEqual(errors, []);
+  });
+
   test('an idle view is not redrawn all the time', async () => {
+    await run(`document.querySelector('#tabs button[data-ws=prepare]').click()`);
     await sleep(2000);
     const before = await run(`window.draws`);
     await sleep(3000);

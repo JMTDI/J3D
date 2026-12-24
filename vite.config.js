@@ -245,7 +245,7 @@ function bridge() {
 
 // J3D_LAN=1 serves the app on the home network (iPad, phone).
 const lan = !!process.env.J3D_LAN;
-const libTokens = req => ({ thingiverse: req.headers['x-thingiverse-token'] || '', makerworld: req.headers['x-makerworld-token'] || '', myminifactory: req.headers['x-myminifactory-key'] || '' });
+const libTokens = req => ({ thingiverse: req.headers['x-thingiverse-token'] || '', makerworld: req.headers['x-makerworld-token'] || '', myminifactory: req.headers['x-myminifactory-key'] || '', cults3d: /^[A-Za-z0-9+/=]+$/.exec(req.headers['x-cults-auth'] || '')?.[0] || '' });
 
 export default {
   plugins: [bridge()],

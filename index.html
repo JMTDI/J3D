@@ -58,7 +58,7 @@
       <button id="redo" class="icon" title="Redo (Ctrl+Shift+Z)"><svg class="i"><use href="#i-redo"/></svg></button>
     </div>
     <div class="hgroup">
-      <button id="load" class="ghost" title="Open a saved project"><svg class="i"><use href="#i-open"/></svg>Open</button>
+      <button id="load" class="ghost" title="Open a saved project or a model file"><svg class="i"><use href="#i-open"/></svg>Open</button>
       <button id="save" class="ghost" title="Save project"><svg class="i"><use href="#i-save"/></svg>Save</button>
       <button id="settings" class="icon" title="Settings: AI, printer, build volume"><svg class="i"><use href="#i-gear"/></svg></button>
     </div>
@@ -71,7 +71,7 @@
   <div id="m-scrim"></div>
   <aside id="left">
     <div class="mobile-only pad file-row">
-      <button id="m-open">Open project</button><button id="m-save">Save project</button>
+      <button id="m-open">Open project or model</button><button id="m-save">Save project</button>
     </div>
     <details class="ws-prepare" open><summary><span>Plate</span><em id="plate-name" class="muted"></em></summary><div class="body">
       <ul id="objects"></ul>
@@ -367,7 +367,9 @@
       <label>Thingiverse app token <input id="lib-token" type="password" autocomplete="off" placeholder="from thingiverse.com/developers" /></label>
       <label>MakerWorld token (optional) <input id="lib-mwtoken" type="password" autocomplete="off" placeholder="the 'token' cookie from makerworld.com" /></label>
       <label>MyMiniFactory API key <input id="lib-mmfkey" type="password" autocomplete="off" placeholder="from myminifactory.com/settings/developer" /></label>
-      <p class="muted">Printables and MakerWorld search work without any key, and Printables files download directly. Thingiverse and MyMiniFactory need a free key and are skipped in "All" until you add one. The MakerWorld token only enables direct 3MF downloads. Link/file import always works.</p>
+      <label>Cults3D username <input id="lib-cultsuser" autocomplete="off" /></label>
+      <label>Cults3D API key <input id="lib-cultskey" type="password" autocomplete="off" placeholder="from cults3d.com/en/api/keys" /></label>
+      <p class="muted">Printables and MakerWorld search work without any key, and Printables files download directly. Thingiverse, Cults3D and MyMiniFactory need a free key and are skipped in "All" until you add one. Cults3D never gives apps the files, so you download those on its site. The MakerWorld token only enables direct 3MF downloads. Link/file import always works.</p>
       <div class="two"><button id="ext-download" type="button">Download browser add-on</button><span></span></div>
       <p class="muted">Adds a "Download to J3D" bar to model pages opened from the Library. On the computer running J3D: unzip the file, open brave://extensions, turn on Developer mode, choose Load unpacked and pick the j3d-extension folder. Keep that folder, since the browser runs the add-on from it.</p>
       <h4 id="pr-head">Your printers</h4>

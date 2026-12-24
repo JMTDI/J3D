@@ -5,6 +5,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { unzip } from './threemf.js';
 
 const DIR = process.env.J3D_DOWNLOADS || join(homedir(), 'Downloads');
 const MODEL = /\.(stl|obj|3mf|step|stp|iges|igs|brep|fcstd)$/i;
@@ -45,23 +46,32 @@ async function settled(path) {
   return null;
 }
 
+const hasModels = async path => {
+  try { return [...unzip(await readFile(path))].some(([n]) => MODEL.test(n) && !n.startsWith('__MACOSX/')); } catch { return false; }
+};
+
 async function consider(name) {
-  if (!MODEL.test(name)) return;
+  if (!MODEL.test(name) && !/\.zip$/i.test(name)) return;
   const path = join(DIR, name);
   const s = await settled(path);
 
   if (!s || s.size > MAX || seen.get(name) === s.mtimeMs) return;
+  // any other ZIP in Downloads is none of J3D's business
+  if (/\.zip$/i.test(name) && !await hasModels(path)) return;
   seen.set(name, s.mtimeMs);
   const id = randomUUID();
   pending.set(id, { name, path, at: Date.now() });
   announce('ready', { id, name, size: s.size });
 }
 
+let watching;
+export const stopDownloads = () => watching?.close();
+
 export function startDownloads() {
   if (started) return;
   started = true;
   try {
-    watch(DIR, (_, name) => { if (name) consider(name.toString()).catch(() => {}); });
+    watching = watch(DIR, (_, name) => { if (name) consider(name.toString()).catch(() => {}); });
     console.log(`  Watching ${DIR} for downloaded model files`);
   } catch (e) {
     console.log(`  Not watching ${DIR}: ${e.message}`);

@@ -62,7 +62,7 @@ if (!fleet.exists()) {
 let filling = '';
 function saveSettings() {
   if (filling) return;
-  const ids = ['sl-process', 'sl-filament', 'ai-url', 'ai-key', 'ai-model', 'search-key', 'lib-token', 'lib-mwtoken', 'lib-mmfkey', 'pr-model', 'pr-type', 'pr-format', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
+  const ids = ['sl-process', 'sl-filament', 'ai-url', 'ai-key', 'ai-model', 'search-key', 'lib-token', 'lib-mwtoken', 'lib-mmfkey', 'lib-cultsuser', 'lib-cultskey', 'pr-model', 'pr-type', 'pr-format', 'pr-serial', 'pr-url', 'pr-key', 'bed-x', 'bed-y', 'bed-z'];
   localStorage.setItem('j3d-settings', JSON.stringify({ ...Object.fromEntries(ids.map(i => [i, $(i).value])) }));
   // profile picks belong to a printer only once its lists are the ones on screen
   if (fleet.exists()) fleet.update(formValues(prepare.listedFor() === fleet.active().id));
@@ -541,28 +541,25 @@ $('save').onclick = () => {
   for (const p of d.plates ? d.plates.flatMap(x => x.parts) : d.parts) if (p.cadId && !cad[p.cadId]) cad[p.cadId] = b64(cadGeos.get(p.cadId).attributes.position.array);
   download(JSON.stringify({ v: d.plates ? 5 : 4, ...d, cad, project: project.snapshot() }), 'scene.j3d.json', 'application/json');
 };
-$('load').onclick = () => {
-  const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = '.json';
-  inp.onchange = async () => {
-    try {
-      const d = JSON.parse(await inp.files[0].text());
-      const plated = Array.isArray(d.plates) && d.plates.length > 0;
-      const parts = plated ? d.plates.flatMap(p => p.parts) : Array.isArray(d) ? d : d.parts;
-      // checked first: restoring empties the plate
-      if (!Array.isArray(parts) || !parts.every(o => o && Array.isArray(o.scale))) throw new Error('not a scene');
-      for (const [id, data] of Object.entries(d.cad || {})) {
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.BufferAttribute(unb64(data), 3));
-        g.computeVertexNormals();
-        cadGeos.set(id, g);
-      }
-      restore(JSON.stringify(plated ? { plates: d.plates } : { parts, events: d.events }), [plated ? d.plates[0].id : 1]); pushHistory();
-      project.load(d.project);
-    } catch (e) { toast('Invalid file'); }
-  };
-  inp.click();
-};
+$('load').onclick = () => pickFile('.json,' + library.ACCEPT, async file => {
+  // a model picked here is imported; only scene files replace the plate
+  if (!/\.json$/i.test(file.name)) return library.importFiles([file]);
+  try {
+    const d = JSON.parse(await file.text());
+    const plated = Array.isArray(d.plates) && d.plates.length > 0;
+    const parts = plated ? d.plates.flatMap(p => p.parts) : Array.isArray(d) ? d : d.parts;
+    // checked first: restoring empties the plate
+    if (!Array.isArray(parts) || !parts.every(o => o && Array.isArray(o.scale))) throw new Error('not a scene');
+    for (const [id, data] of Object.entries(d.cad || {})) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(unb64(data), 3));
+      g.computeVertexNormals();
+      cadGeos.set(id, g);
+    }
+    restore(JSON.stringify(plated ? { plates: d.plates } : { parts, events: d.events }), [plated ? d.plates[0].id : 1]); pushHistory();
+    project.load(d.project);
+  } catch (e) { toast('Invalid file'); }
+});
 
 // export / print
 const need = () => (solids().length ? true : (toast('Nothing to export'), false));

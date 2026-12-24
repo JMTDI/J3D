@@ -24,8 +24,9 @@ export function sandbox() {
     symlinkSync(from, to);
     links.push(to);
   };
-  // read by OrcaSlicer (its flatpak, profiles) or large things that are slow to rebuild
-  ['.config', '.var', '.local/share/flatpak', '.cache/j3d/vendor', '.cache/j3d/freecad/squashfs-root'].forEach(link);
+  // read by OrcaSlicer (its flatpak, its profiles) or large things that are slow to rebuild; never your own Orca
+  // settings, which hold printer addresses and keys
+  ['.config/OrcaSlicer/system', '.config/Orca-Flashforge/system', '.var', '.local/share/flatpak', '.cache/j3d/vendor', '.cache/j3d/freecad/squashfs-root'].forEach(link);
   Object.assign(process.env, { HOME: home, J3D_DATA: join(home, 'data'), J3D_PROJECTS: join(home, 'projects'), PYTHONDONTWRITEBYTECODE: '1' });
   delete process.env.XDG_DATA_HOME;
   const cleanup = () => {

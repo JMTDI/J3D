@@ -14,6 +14,7 @@ import * as cfg from './slicecfg.js';
 import * as cfgedit from './cfgedit.js';
 import { TYPE_COLORS, gcodeStats, parseGcode } from './gcode.js';
 import { printerOf } from './printers.js';
+import { pickFile } from './pick.js';
 
 const $ = id => document.getElementById(id);
 let sliceSlots = [1], ctx, gcode = null, name = 'j3d-model.gcode', preview = null, layerEnd = [], layerZ = [], used = new Set();
@@ -72,11 +73,9 @@ async function refreshProfiles(select = {}) {
 }
 
 function importProfilesDialog() {
-  const inp = document.createElement('input');
-  inp.type = 'file'; inp.multiple = true; inp.accept = '.json,.zip,.orca_filament,.orca_printer,.orca_process,.bbsflmt,.bbscfg';
-  inp.onchange = async () => {
+  pickFile('.json,.zip,.orca_filament,.orca_printer,.orca_process,.bbsflmt,.bbscfg', async files => {
     const added = [], skipped = [];
-    for (const f of inp.files) {
+    for (const f of files) {
       const r = await fetch('/api/profiles/import', { method: 'POST', body: await f.arrayBuffer() }).then(r => r.json()).catch(e => ({ error: e.message }));
       if (r.error) skipped.push(`${f.name}: ${r.error}`); else { added.push(...r.added); skipped.push(...r.skipped); }
     }
@@ -89,8 +88,7 @@ function importProfilesDialog() {
     if (skipped.length) $('slice-msg').textContent += ' Skipped: ' + skipped.join('; ');
     saveAfterPick();
     await reloadCfg();
-  };
-  inp.click();
+  }, true);
 }
 const saveAfterPick = () => ctx.saveSettings?.();
 

@@ -3,6 +3,7 @@
 //   printables   unofficial GraphQL API for search and file lists; the files come straight from Printables' public CDN
 //   makerworld   public search; downloads need the user's login token
 //   myminifactory  official API, needs a free API key (https://www.myminifactory.com/settings/developer)
+//   cults3d      official GraphQL API, needs your username and a free API key; search only, it never hands out files
 //   url          any direct link to an STL / 3MF / OBJ file
 import { publicUrl } from './research.js';
 
@@ -25,6 +26,7 @@ export const providers = [
   { id: 'printables', name: 'Printables', needsToken: false },
   { id: 'makerworld', name: 'MakerWorld', needsToken: false },
   { id: 'thingiverse', name: 'Thingiverse', needsToken: true },
+  { id: 'cults3d', name: 'Cults3D', needsToken: true },
   { id: 'myminifactory', name: 'MyMiniFactory', needsToken: true },
 ];
 
@@ -118,7 +120,19 @@ async function mmfFiles(id, key) {
   return (j.files?.items || []).filter(f => MODEL.test(f.filename || '')).map(f => ({ name: f.filename, size: f.size, url: f.download_url }));
 }
 
+// `auth` is base64 of "username:api key"
+async function cultsSearch(q, page, auth) {
+  if (!auth) throw new Error('add your Cults3D username and API key in Settings → Model library');
+  const query = 'query S($q: String!, $o: Int) { creationsSearchBatch(query: $q, limit: 18, offset: $o) { results { name(locale: EN) url(locale: EN) illustrationImageUrl likesCount creator { nick } } } }';
+  const r = await get('https://cults3d.com/graphql', { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json', Accept: 'application/json' }, { method: 'POST', body: JSON.stringify({ query, variables: { q, o: (page - 1) * 18 } }) });
+  const j = await r.json();
+  if (j.errors?.length) throw new Error('Cults3D: ' + j.errors[0].message);
+  return (j.data?.creationsSearchBatch?.results || []).filter(t => /^https:\/\/cults3d\.com\//.test(t.url))
+    .map(t => ({ provider: 'cults3d', id: t.url.split('/').pop(), name: t.name, thumb: t.illustrationImageUrl, author: t.creator?.nick, url: t.url, likes: t.likesCount }));
+}
+
 export async function search(provider, q, page = 1, tokens = {}) {
+  if (provider === 'cults3d') return cultsSearch(q, page, tokens.cults3d);
   if (provider === 'thingiverse') return thingiverseSearch(q, page, tokens.thingiverse);
   if (provider === 'makerworld') return makerworldSearch(q, page);
   if (provider === 'printables') return printablesSearch(q, page);

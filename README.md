@@ -128,11 +128,12 @@ The **Library** tab.
 - **Printables**: search and download work without an account. Older models download directly from Printables' file CDN; Printables refuses anonymous downloads of newer models, which are listed with *download in browser* (use the *View on Printables* link, then drop the file onto J3D).
 - **Thingiverse**: search and download straight into the scene. Needs a free app token (thingiverse.com/developers) in Settings → Model library.
 - **MakerWorld**: search and file lists work without an account. MakerWorld only serves downloads to logged-in users, so download the 3MF on the site and drop it on J3D. Optionally paste your makerworld.com `token` cookie in Settings to try direct download (untested).
+- **Cults3D**: search with your username and a free API key (cults3d.com/en/api/keys) in Settings → Model library. Its API never hands out model files, so **Download on Cults3D** opens the model's page; save the files there and J3D imports them. Not tested with a real key yet.
 - **MyMiniFactory**: search and download with a free API key (myminifactory.com/settings/developer) in Settings → Model library. Not tested with a real key yet.
 - **Link**: paste a direct https link to an STL/3MF/OBJ. Local and private addresses are refused, and files are capped at 120 MB.
-- **File / drag and drop**: STL, OBJ, 3MF, STEP, IGES, BREP and FCStd.
+- **File / drag and drop**: STL, OBJ, 3MF, STEP, IGES, BREP, FCStd, and ZIPs holding any of these. Use **Import file**, the **Open** button at the top, or drop files on the page; several parts that would overlap are arranged.
 - **Download button** (bottom of a model's sheet): imports all of the model's files when the site allows direct download. Otherwise it opens the model's page in a small window, where you log in or pass the site's check yourself and save the files.
-- **Downloads watcher**: model files saved to `~/Downloads` (override with `J3D_DOWNLOADS`) on the computer running J3D are imported automatically into a J3D tab open on that computer. ZIP files are ignored. Other devices use *Import downloaded files*.
+- **Downloads watcher**: model files saved to `~/Downloads` (override with `J3D_DOWNLOADS`) on the computer running J3D are imported automatically into a J3D tab open on that computer, ZIPs too if they contain model files. Other devices use *Import downloaded files*.
 - **"Download to J3D" bar** (optional, computer only): get the add-on from Settings → Model library → *Download browser add-on* and unzip it (or use the `extension` folder of this repo). In Brave open `brave://extensions`, turn on *Developer mode*, choose *Load unpacked* and pick that folder. Model pages opened by the Download button then get a bar at the bottom that presses the site's own download button, one per tap.
 
 Imported models land on the bed; CAD formats open in CAD. "Add & slice" jumps to Prepare. Check each model's license.

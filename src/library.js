@@ -9,22 +9,36 @@ import { call, refresh, state as cad, upload } from './fc/rpc.js';
 import { pickFile } from './pick.js';
 import { ic } from './fc/icons.js';
 import { download } from './print.js';
-import { strToU8, zipSync } from 'three/examples/jsm/libs/fflate.module.js';
+import { strToU8, unzipSync, zipSync } from 'three/examples/jsm/libs/fflate.module.js';
+import { crowded } from './orient.js';
 import extManifest from '../extension/manifest.json?raw';
 import extContent from '../extension/content.js?raw';
 
 const $ = id => document.getElementById(id);
-const NAMES = { printables: 'Printables', makerworld: 'MakerWorld', thingiverse: 'Thingiverse', myminifactory: 'MyMiniFactory' };
+const NAMES = { printables: 'Printables', makerworld: 'MakerWorld', thingiverse: 'Thingiverse', cults3d: 'Cults3D', myminifactory: 'MyMiniFactory' };
 let ctx, seq = 0, page = 1, query = '', tab = 'discover', busy = false, searches = 0, sheetTurn = 0;
 let root, watching = false;
 
 const CAD_FILE = /\.(step|stp|iges|igs|brep|fcstd)$/i;
 const MODEL_FILE = /\.(stl|obj|3mf|step|stp|iges|igs|brep|fcstd)$/i;
-const ACCEPT = '.stl,.obj,.3mf,.step,.stp,.iges,.igs,.brep,.fcstd';
+const ZIP_FILE = /\.zip$/i;
+const IMPORTABLE = /\.(stl|obj|3mf|step|stp|iges|igs|brep|fcstd|zip)$/i;
+export const ACCEPT = '.stl,.obj,.3mf,.step,.stp,.iges,.igs,.brep,.fcstd,.zip';
+
+// Model sites often hand out a ZIP: these are the model files inside it
+function unpack(buf) {
+  let left = 40, room = 400e6;
+  const out = unzipSync(new Uint8Array(buf), { filter: f => MODEL_FILE.test(f.name) && !/(^|\/)(__MACOSX\/|\._)/.test(f.name) && left-- > 0 && (room -= f.originalSize) >= 0 });
+  const files = Object.entries(out).map(([path, data]) => ({ name: path.split('/').pop(), buf: data.slice().buffer }));
+  if (!files.length) throw new Error('there are no STL, OBJ, 3MF, STEP or FCStd files in that ZIP');
+  return files;
+}
 
 const tokenHeader = () => {
   const t = $('lib-token').value.trim(), m = $('lib-mwtoken').value.trim(), k = $('lib-mmfkey').value.trim();
-  return { ...(t && { 'X-Thingiverse-Token': t }), ...(m && { 'X-Makerworld-Token': m }), ...(k && { 'X-Myminifactory-Key': k }) };
+  const cu = $('lib-cultsuser').value.trim(), ck = $('lib-cultskey').value.trim();
+  const cults = cu && ck && btoa(String.fromCharCode(...new TextEncoder().encode(`${cu}:${ck}`)));
+  return { ...(t && { 'X-Thingiverse-Token': t }), ...(m && { 'X-Makerworld-Token': m }), ...(k && { 'X-Myminifactory-Key': k }), ...(cults && { 'X-Cults-Auth': cults }) };
 };
 async function api(path) {
   const r = await fetch(path, { headers: tokenHeader() });
@@ -53,6 +67,10 @@ export function addGeometry(geo, name) {
 }
 
 export async function importBuffer(buf, filename) {
+  if (ZIP_FILE.test(filename)) {
+    for (const f of unpack(buf)) await importBuffer(f.buf, f.name);
+    return;
+  }
   if (CAD_FILE.test(filename)) {
     ctx.toast(`Converting ${filename}…`, 4000);
     const r = await fetch('/api/fc/mesh?name=' + encodeURIComponent(filename), { method: 'POST', body: buf });
@@ -107,9 +125,17 @@ async function toCad(buf, name) {
 }
 
 // CAD files open in FreeCAD, where they stay editable. Meshes go on the plate, unless you're already in CAD.
-function importAny(buf, name) {
+// Returns true when something was put on the plate.
+async function importAny(buf, name) {
+  if (ZIP_FILE.test(name)) {
+    let plate = false;
+    for (const f of unpack(buf)) plate = await importAny(f.buf, f.name) || plate;
+    return plate;
+  }
   const inCad = document.body.dataset.ws === 'cad';
-  return CAD_FILE.test(name) || (inCad && /\.stl$/i.test(name)) ? toCad(buf, name) : importBuffer(buf, name);
+  if (CAD_FILE.test(name) || (inCad && /\.stl$/i.test(name))) { await toCad(buf, name); return false; }
+  await importBuffer(buf, name);
+  return true;
 }
 
 // Model files finished in the Downloads folder on this computer are imported as soon as they're ready.
@@ -129,14 +155,23 @@ function watchDownloads() {
   });
 }
 
-async function importFiles(files) {
+// Files picked or dropped by hand
+export async function importFiles(files) {
+  let added = false;
   for (const f of files) {
-    try { await importAny(await f.arrayBuffer(), f.name); } catch (e) { ctx.toast('Import: ' + e.message, 6000); }
+    try { added = await importAny(await f.arrayBuffer(), f.name) || added; } catch (e) { ctx.toast(`Import ${f.name}: ${e.message}`, 6000); }
   }
+  if (!added) return;
+  if (crowded()) $('arrange').click();
+  // show what arrived
+  setWorkspace('prepare');
 }
 
 // A pasted model page link (not a file link) opens that model's file list
 function modelPage(u) {
+  const cults = /^https?:\/\/(?:www\.)?cults3d\.com\/[a-z]{2}\/[^/]+\/[^/]+\/([^/?#]+)/i.exec(u);
+  // Cults3D's page addresses are translated, so the pasted one is kept
+  if (cults) return { provider: 'cults3d', id: cults[1], name: cults[1].replace(/-/g, ' '), url: u.split(/[?#]/)[0] };
   for (const [provider, re, url] of [
     ['printables', /^https?:\/\/(?:www\.)?printables\.com\/(?:[a-z]{2}\/)?model\/(\d+)(?:-([\w-]+))?/i, 'https://www.printables.com/model/'],
     ['thingiverse', /^https?:\/\/(?:www\.)?thingiverse\.com\/thing:(\d+)/i, 'https://www.thingiverse.com/thing:'],
@@ -185,27 +220,29 @@ async function openModel(it) {
   const close = () => { if (turn === sheetTurn) sheet.hidden = true; };
   sheet.onclick = e => { if (e.target === sheet) close(); };
   try {
-    const list = await api(`/api/library/files?provider=${it.provider}&id=${encodeURIComponent(it.id)}`);
+    // Cults3D never gives apps the files, so there is nothing to ask for
+    const cults = it.provider === 'cults3d';
+    const list = cults ? [] : await api(`/api/library/files?provider=${it.provider}&id=${encodeURIComponent(it.id)}`);
     // another model was opened while this one loaded
     if (turn !== sheetTurn) return;
     const inner = document.createElement('div');
     inner.className = 'lib-sheet-in';
     inner.innerHTML = `<div class="lib-sheet-head"><div class="lib-thumb big"${it.thumb ? ` style="background-image:url('${esc(it.thumb)}')"` : ''}></div>
       <div><h3>${esc(it.name)}</h3><p class="lib-hint">${esc([it.author, it.provider].filter(Boolean).join(' · '))}</p>
-      <a href="${esc(it.url)}" target="_blank" rel="noopener">View on ${esc(it.provider)}</a><p class="lib-hint">Check the licence before printing or sharing.</p></div>
+      <a href="${esc(it.url)}" target="_blank" rel="noopener">View on ${esc(NAMES[it.provider] || it.provider)}</a><p class="lib-hint">Check the licence before printing or sharing.</p></div>
       <button type="button" class="lib-x" title="Close">${ic('x')}</button></div>`;
     inner.querySelector('.lib-x').onclick = close;
     const manual = !list.length || list.some(f => f.manual);
-    if (list.some(f => f.manual)) {
-      const why = it.provider === 'printables' ? 'Printables asks for a human check before downloading.' : it.provider === 'makerworld' ? 'MakerWorld needs you to be logged in (add your token in Settings → Model library).' : 'This site needs you to download in your browser.';
-      const how = watching ? ' Tap Download below and save the files there (single files, not a ZIP): J3D imports them by itself. Or ' : ' Tap Download below and save the files there, then ';
+    if (cults || list.some(f => f.manual)) {
+      const why = cults ? 'Cults3D doesn’t let apps download files.' : it.provider === 'printables' ? 'Printables asks for a human check before downloading.' : it.provider === 'makerworld' ? 'MakerWorld needs you to be logged in (add your token in Settings → Model library).' : 'This site needs you to download in your browser.';
+      const how = watching ? ' Tap Download below and save the files there: J3D imports them by itself, ZIPs included. Or ' : ' Tap Download below and save the files there, then ';
       const note = Object.assign(document.createElement('p'), { className: 'lib-note', textContent: why + how });
       const b = Object.assign(document.createElement('button'), { type: 'button', className: 'primary', textContent: 'Import downloaded files' });
       b.onclick = () => pickFile(ACCEPT, async files => { close(); await importFiles(files); }, true);
       note.append(b);
       inner.append(note);
     }
-    if (!list.length) inner.append(Object.assign(document.createElement('p'), { className: 'lib-note', textContent: 'No STL, 3MF, OBJ, STEP or FCStd files were found for this model.' }));
+    if (!list.length && !cults) inner.append(Object.assign(document.createElement('p'), { className: 'lib-note', textContent: 'No STL, 3MF, OBJ, STEP or FCStd files were found for this model.' }));
     for (const f of list) {
       const row = document.createElement('div');
       row.className = 'lib-file';
@@ -289,15 +326,15 @@ function build() {
     <div class="lib-body">
       <div class="lib-discover">
         <form class="lib-search">
-          <div class="lib-prov"><button type="button" data-p="all" class="on">All sites</button><button type="button" data-p="printables">Printables</button><button type="button" data-p="makerworld">MakerWorld</button><button type="button" data-p="thingiverse">Thingiverse</button><button type="button" data-p="myminifactory">MyMiniFactory</button></div>
+          <div class="lib-prov"><button type="button" data-p="all" class="on">All sites</button><button type="button" data-p="printables">Printables</button><button type="button" data-p="makerworld">MakerWorld</button><button type="button" data-p="thingiverse">Thingiverse</button><button type="button" data-p="cults3d">Cults3D</button><button type="button" data-p="myminifactory">MyMiniFactory</button></div>
           <div class="lib-qrow"><span>${ic('search')}</span><input class="lib-q" type="search" enterkeyhint="search" placeholder="Search models: phone stand, gear, hinge…" autocomplete="off" /><button class="primary">Search</button></div>
           <div class="lib-qrow"><span>${ic('link')}</span><input class="lib-url" type="url" placeholder="…or paste a link to an STL / 3MF / STEP / FCStd file" autocomplete="off" /><button type="button" class="lib-url-go">Import link</button></div>
         </form>
         <p class="lib-msg" hidden></p>
-        <div class="lib-empty">${ic('box')}<b>Find something to print</b><span>Search a model site, paste a file link, or drop an STL, OBJ, 3MF, STEP or FCStd file anywhere on this page.</span></div>
+        <div class="lib-empty">${ic('box')}<b>Find something to print</b><span>Search a model site, paste a file link, or drop an STL, OBJ, 3MF, STEP, FCStd or ZIP file anywhere on this page.</span></div>
         <div class="lib-grid"></div>
         <div class="lib-morerow"><button type="button" class="lib-more" hidden>Load more</button></div>
-        <p class="lib-hint lib-foot">Models belong to their authors. Check each model's licence before printing or sharing it. Thingiverse and MyMiniFactory need a free key and MakerWorld downloads need a login token (Settings → Model library).</p>
+        <p class="lib-hint lib-foot">Models belong to their authors. Check each model's licence before printing or sharing it. Thingiverse, Cults3D and MyMiniFactory need a free key and MakerWorld downloads need a login token (Settings → Model library).</p>
       </div>
       <div class="lib-projects" hidden></div>
     </div>
@@ -343,7 +380,7 @@ export function init(c) {
   // dropping a model file anywhere on the page imports it
   addEventListener('dragover', e => e.preventDefault());
   addEventListener('drop', async e => {
-    const files = [...(e.dataTransfer?.files || [])].filter(f => MODEL_FILE.test(f.name));
+    const files = [...(e.dataTransfer?.files || [])].filter(f => IMPORTABLE.test(f.name));
     if (!files.length) return;
     e.preventDefault();
     await importFiles(files);

@@ -9,7 +9,8 @@
         "https://www.printables.com/*",
         "https://makerworld.com/*",
         "https://www.thingiverse.com/*",
-        "https://www.myminifactory.com/*"
+        "https://www.myminifactory.com/*",
+        "https://cults3d.com/*"
       ],
       "js": ["content.js"],
       "run_at": "document_start"
