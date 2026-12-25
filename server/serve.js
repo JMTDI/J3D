@@ -9,7 +9,7 @@ import { createGzip } from 'node:zlib';
 import { reachable } from './access.js';
 import { bridge } from './bridge.js';
 import { flushFreecad } from './fcsession.js';
-import * as funnel from './funnel.js';
+import * as tunnel from './tunnel.js';
 
 const BUILT = fileURLToPath(new URL('../dist', import.meta.url));
 const TYPES = {
@@ -62,7 +62,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // a CAD change made a moment ago is still waiting to be saved
     await Promise.race([flushFreecad(), new Promise(r => setTimeout(r, 30000))]);
     // the server's "close" comes too late for this: the process is gone by then
-    funnel.stop();
+    tunnel.stop();
     server.close();
     server.closeAllConnections();
     process.exit(0);

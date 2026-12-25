@@ -17,9 +17,13 @@ const clients = new Set(); // open SSE responses
 const seen = new Map(); // file name -> mtime ms last announced, so a re-save isn't announced twice
 let started = false;
 
+// arrived from the internet: on the port the tunnels use, or marked by a tunnel someone set up by hand
+export const outside = req => !!(req.socket.j3dOutside || req.headers['tailscale-funnel-request'] || req.headers['cf-connecting-ip']);
+
 // The watcher only serves browsers on this computer: the Downloads folder is this computer's.
 // That includes browsing to it by its own network address, not just localhost.
 export function isLocal(req) {
+  if (outside(req)) return false;
   const plain = a => (a || '').trim().replace(/^::ffff:/, '');
   const loopback = a => a === '::1' || a === '127.0.0.1';
   let ip = plain(req.socket.remoteAddress);

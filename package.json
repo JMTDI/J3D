@@ -1,6 +1,6 @@
 {
   "name": "j3d",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "Design, prepare and print 3D models",
@@ -54,7 +54,8 @@
       ],
       "category": "Graphics",
       "executableName": "j3d",
-      "syncDesktopName": true
+      "syncDesktopName": true,
+      "icon": "build/icons"
     },
     "win": {
       "target": "nsis"

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { isLocal } from './downloads.js';
+import { isLocal, outside } from './downloads.js';
 import { writeAtomic } from './jsonfile.js';
 import { DATA } from './paths.js';
 
@@ -21,10 +21,8 @@ try { saved = JSON.parse(readFileSync(FILE, 'utf8')); } catch (e) {
 export const enabled = () => !!saved;
 // long enough to stand between the internet and this computer
 export const strong = () => !!saved?.strong;
-// came over the public internet: Tailscale Funnel marks such requests, and drops the mark if a visitor sends it
-export const funneled = req => !!req.headers['tailscale-funnel-request'];
 // this computer itself; a proxy on it (tailscale serve) is someone else
-export const here = req => isLocal(req) && !funneled(req) && !/\.ts\.net(:\d+)?$/i.test(req.headers.host || '');
+export const here = req => isLocal(req) && !/\.ts\.net(:\d+)?$/i.test(req.headers.host || '');
 
 export async function setPassword(password) {
   if (!password) { saved = null; return rm(FILE, { force: true }); }
@@ -46,19 +44,19 @@ function signedIn(req) {
 const loopback = a => /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(a || '');
 // only a proxy on this computer (tailscale serve) may say whom it is asking for; anyone else could make it up
 const who = req => {
-  const from = req.socket.remoteAddress, via = loopback(from) && req.headers['x-forwarded-for'];
+  const from = req.socket.remoteAddress, via = loopback(from) && (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']);
   return String(via || from).split(',').pop().trim();
 };
 // wrong guesses: five a minute from one address, thirty from all of them together
 let tries = [];
 
 async function login(req, res, password) {
-  const address = who(req), outside = funneled(req);
+  const address = who(req), stranger = outside(req);
   tries = tries.filter(t => Date.now() - t.at < 60000);
   // counted apart, so guesses from the internet can't use up the tries of devices at home
-  if (tries.filter(t => t.outside === outside).length >= 30 || tries.filter(t => t.address === address).length >= 5) return reply(res, 429, { error: 'Too many tries. Wait a minute.' });
+  if (tries.filter(t => t.stranger === stranger).length >= 30 || tries.filter(t => t.address === address).length >= 5) return reply(res, 429, { error: 'Too many tries. Wait a minute.' });
   // counted before the slow hash, so a burst can't all get in
-  tries.push({ address, outside, at: Date.now() });
+  tries.push({ address, stranger, at: Date.now() });
   if (!saved.hash || !same(await derive(String(password).slice(0, 200), saved.salt, 32), Buffer.from(saved.hash, 'hex'))) {
     return reply(res, 401, { error: 'Wrong password' });
   }
@@ -98,9 +96,9 @@ const NO_PASSWORD = PAGE(`<form><h1>J3D</h1><div>${UNSET}</div></form>`);
 const PUBLIC = /^\/(favicon\.svg|apple-touch-icon\.png|icon-\d+\.png|manifest\.webmanifest)$/;
 
 // J3D runs programs on this computer, so another device on the network is never served without a password. A proxy
-// on this computer (tailscale serve) connects from loopback: only your own tailnet reaches it. A public (funnel)
-// request is never let in without one.
-export const allowed = req => here(req) || (enabled() ? signedIn(req) : !funneled(req) && loopback(req.socket.remoteAddress));
+// on this computer (tailscale serve) connects from loopback: only your own tailnet reaches it. A visitor from the
+// internet is never let in without one.
+export const allowed = req => here(req) || (enabled() ? signedIn(req) : !outside(req) && loopback(req.socket.remoteAddress));
 
 // Runs before everything else the server does. Returns true when it has answered the request.
 export async function gate(req, res, pathname) {

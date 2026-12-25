@@ -124,7 +124,17 @@ Give the computer a fixed address (router DHCP reservation, or `nmcli con mod <w
 
 **Tailscale** (private, encrypted access from your own devices, at home or away): run `sudo tailscale up` and sign in, then `sudo tailscale serve --bg 6978`, which prints an `https://<computer>.<tailnet>.ts.net` address. Install Tailscale on each device with the same account. Without a J3D password (above), anyone on your tailnet can use it.
 
-**Public address (from anywhere, no app on the other device):** Settings → *Public address* → **Turn on** uses Tailscale Funnel to give `https://<computer>.<tailnet>.ts.net`. It needs Tailscale installed and signed in on the computer running J3D, and a password of at least 12 characters. The first time, Tailscale may ask you to allow Funnel for your account (J3D shows the link), and on Linux to run `sudo tailscale set --operator=$USER` once. Only the computer running J3D can switch it; it is up only while J3D runs, and removing or shortening the password switches it off. **Anyone who finds the address gets your sign-in page, and whoever gets past it can run programs on that computer and control your printers,** so use a long password you use nowhere else and turn it off when you don't need it. On a work or school network, ask whoever manages it first.
+**Public address (from anywhere, no app on the other device):** Settings → *Public address* → choose a provider → **Turn on**.
+
+| Provider | What you need | Address |
+| --- | --- | --- |
+| Tailscale Funnel | Tailscale installed and signed in on the computer running J3D | `https://<computer>.<tailnet>.ts.net`, stays the same |
+| Cloudflare ([quick tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)) | nothing, no account | random `trycloudflare.com` name, new each time J3D starts; Cloudflare offers it without any uptime promise |
+| [zrok](https://zrok.io) | a free account; paste its token once | `https://<name>.shares.zrok.io`, new each time J3D starts |
+
+For Cloudflare and zrok, J3D downloads the official program the first time (about 40 MB, checksum verified). Each provider has its own terms of use. For Tailscale, you may first be asked to allow Funnel for your account (J3D shows the link), and on Linux to run `sudo tailscale set --operator=$USER` once.
+
+You need a password of at least 12 characters. Only the computer running J3D can switch the public address; it is up only while J3D runs, and removing or shortening the password switches it off. **Anyone who finds the address gets your sign-in page, and whoever gets past it can run programs on that computer and control your printers,** so use a long password you use nowhere else and turn it off when you don't need it. On a work or school network, ask whoever manages it first; a network that inspects connections may block all three.
 
 **Where your data is:** `~/.local/share/j3d` in your home folder, on Windows and macOS too (or `J3D_DATA`), holds settings and API keys, imported and calibrated profiles, spools, print history, alert settings, the password and the CAD autosave. Back up that folder and `~/J3D-projects`. `~/.cache/j3d` only holds things J3D can rebuild. Data from older versions, which was kept in the cache folder, is moved over on first start.
 
