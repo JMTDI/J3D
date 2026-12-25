@@ -82,6 +82,23 @@ describe('CAD tools', { skip, timeout: 600000 }, () => {
     assert.deepEqual(await labels(), [box]);
   });
 
+  // the body tube came out half missing when FreeCAD merged the flat faces after this fuse
+  test('combining parts never leaves a broken solid', async () => {
+    await call('new');
+    const add = async (kind, params, pos) => (await call('add', { kind, params, pos })).created[0];
+    const parts = [await add('cylinder', { Radius: 15, Height: 80 }, [110, 110, 0]), await add('cone', { Radius1: 15, Radius2: 0, Height: 40 }, [110, 110, 80])];
+    for (const [pos, size, x1, x2] of [[[125, 108.5, 0], [20, 3], 145, 125], [[95, 108.5, 0], [20, 3], 95, 115], [[108.5, 125, 0], [3, 20], 145, 125]]) {
+      const fin = await add('box', { Length: size[0], Width: size[1], Height: 25 }, pos);
+      const [, , cut] = (await call('sketch', { plane: 'XZ', offset: -110, entities: [{ t: 'poly', pts: [[x1, 0], [x1, 25], [x2, 25]] }],
+        extrude: { mode: 'pocket', length: 5, symmetric: true, cut_from: fin } })).created;
+      parts.push(cut);
+    }
+    const [rocket] = (await call('boolean', { op: 'fuse', objs: parts })).created;
+    const { result } = await call('exec', { code: `s = doc.getObject('${rocket}').Shape\nresult = [s.isValid(), s.Volume]` });
+    assert.equal(result[0], true);
+    assert.ok(result[1] > 65000, `volume ${result[1]}`);
+  });
+
   test('a change still running at shutdown is saved', async () => {
     await call('new');
     await fc.flushFreecad();

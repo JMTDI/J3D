@@ -1819,7 +1819,7 @@ def _body(o, tol):
     bb = shape.BoundBox if all(f.Surface.TypeId in round_ for f in shape.Faces) else shape.optimalBoundingBox()
     sig = '%s|%s|%s' % (shape.hashCode(), tol, o.Placement)
     b = {'name': o.Name, 'label': o.Label, 'sig': sig, 'volume': shape.Volume if shape.Solids else 0,
-         'bbox': [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax], 'sketch': o.TypeId == 'Sketcher::SketchObject'}
+         'bbox': [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax], 'sketch': o.TypeId == 'Sketcher::SketchObject', 'pieces': len(shape.Solids)}
     if shape.Faces:
         v, f = shape.tessellate(tol)
         if f:
@@ -1896,6 +1896,15 @@ if os.environ.get('J3D_FORGE'):
 METHODS = {k[2:]: v for k, v in globals().items() if k.startswith('m_')}
 
 
+def _keep_sound(d):
+    """FreeCAD's merging of flat faces ("Refine") can wreck a good solid: switched off wherever it has."""
+    wrecked = [o for o in d.Objects if getattr(o, 'Refine', False) and not o.Shape.isNull() and not o.Shape.isValid()]
+    for o in wrecked:
+        o.Refine = False
+    if wrecked:
+        d.recompute()
+
+
 def _dispatch(name, p):
     global _group
     fn = METHODS.get(name)
@@ -1919,6 +1928,7 @@ def _dispatch(name, p):
     try:
         res = fn(p)
         d.recompute()
+        _keep_sound(d)
         if strict:
             for o in d.Objects:
                 if 'Invalid' in o.State and o.Name not in broken:

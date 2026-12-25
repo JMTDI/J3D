@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -126,6 +127,59 @@ describe('the app', { skip, timeout: 600000 }, () => {
       assert.match(await answer([]), /101/);
     } finally {
       await password('');
+    }
+  });
+
+  test('the AI chat builds what it can, and a message can be copied, edited or tried again', async () => {
+    const reply = JSON.stringify({ say: 'Made a block.', steps: [{ tool: 'add', args: { kind: 'box', name: 'Block' } }, { tool: 'wobble', args: {} }] });
+    let asked = 0;
+    // an AI that always gets a step wrong, and sometimes runs out of room mid-reply
+    const ai = createServer((req, res) => {
+      let text = '';
+      req.on('data', d => { text += d; }).on('end', () => {
+        const request = JSON.parse(text || '{}').messages?.findLast(m => m.content.includes('Request:'))?.content;
+        if (!request) return res.end('{"data":[]}');
+        asked++;
+        res.setHeader('Content-Type', 'text/event-stream');
+        const content = request.includes('cut short') ? reply.slice(0, reply.indexOf('wobble')) : reply;
+        res.end(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`);
+      });
+    });
+    await new Promise(r => ai.listen(0, '127.0.0.1', r));
+    const objects = () => run(`fetch('/api/fc/rpc', { method: 'POST', body: JSON.stringify({ method: 'state', params: {} }) }).then(r => r.json()).then(s => s.objects.length)`);
+    const chat = () => run(`[...document.querySelectorAll('.fc-ai-log .fc-msg')].map(m => m.innerText.replace(/\\s+/g, ' '))`);
+    const answered = times => waitFor(async () => asked >= times && run(`!document.querySelector('.fc-ai-stop')`), 90);
+    const send = text => run(`document.querySelector('.fc-ai-bar input').value = ${JSON.stringify(text)}; document.querySelector('.fc-ai-bar').requestSubmit()`);
+    const press = act => run(`document.querySelector('.fc-ai-log [data-act=${act}]').click()`);
+    try {
+      await run(`fetch('/api/fc/rpc', { method: 'POST', body: JSON.stringify({ method: 'new', params: {} }) }).then(r => r.status)`);
+      await run(`document.querySelector('#tabs button[data-ws=cad]').click(); document.getElementById('ai-url').value = 'http://127.0.0.1:${ai.address().port}/v1';
+        document.getElementById('ai-model').value = 'stub'; document.getElementById('ask-first').checked = false;
+        document.getElementById('model-pick').append(new Option('stub', 'stub')); document.getElementById('model-pick').value = 'stub'; document.querySelector('.fc-ai-fab').click()`);
+      await send('make a block');
+      await answered(3);
+      let [mine, answer] = await chat();
+      assert.match(answer, /Made a block.*left out.*Try again/);
+      assert.equal(await objects(), 1);
+
+      await press('copy');
+      await waitFor(() => run(`/Copied/.test(document.body.innerText)`), 10);
+      await press('retry');
+      await answered(6);
+      assert.equal((await chat()).length, 2);
+      assert.equal(await objects(), 1, 'tried again, not built twice');
+
+      await press('edit');
+      assert.equal(await run(`document.querySelector('.fc-ai-bar input').value`), 'make a block');
+      await send('make it cut short');
+      await answered(9);
+      [mine, answer] = await chat();
+      assert.match(mine, /cut short/);
+      assert.match(answer, /1 step .*Try again/);
+      assert.equal(await objects(), 1);
+    } finally {
+      ai.close(); ai.closeAllConnections();
+      await run(`document.querySelector('.fc-ai-head [data-a=close]').click(); document.getElementById('ai-url').value = ''; document.querySelector('#tabs button[data-ws=prepare]').click()`);
     }
   });
 
