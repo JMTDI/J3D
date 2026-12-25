@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises';
 
 // the private half is the J3D_SIGNING_KEY secret of the repository
 export const PUBLIC_KEY = createPublicKey(`-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAfW6FbiJkR5COWfRn41zyJdunNLb2pjWBDm3W6khWFmI=
+MCowBQYDK2VwAyEAj6HsDgdi6Z9GpNLlYuxd510+4YlDsNgRORaVkfPVCCg=
 -----END PUBLIC KEY-----
 `);
 
