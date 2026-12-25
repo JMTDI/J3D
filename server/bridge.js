@@ -263,8 +263,8 @@ export function bridge() {
     server?.once('listening', () => { monitor.start(); backups.start(); announce(port()); });
     server?.once('close', () => { monitor.stop(); backups.stop(); stopFreecad(); });
   };
-  // before anything is served: the data folder, and the printer profiles the desktop app brings along
-  const prepare = () => { prepareData(); catalog.seed(); };
+  // before anything is served
+  const prepare = () => { prepareData(); };
   return { handler, prepare, guardSocket, attach };
 }
 

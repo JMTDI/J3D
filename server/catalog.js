@@ -1,7 +1,7 @@
 // Every printer OrcaSlicer has profiles for. OrcaSlicer 2.5 ships them packed, so their JSON is downloaded once
 // (the matching version from its repository) into ~/.cache/j3d/vendor.
 import { execFile, execFileSync } from 'node:child_process';
-import { cpSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -12,7 +12,9 @@ import { bundled, configHome } from './platform.js';
 const run = promisify(execFile);
 const REPO = 'https://github.com/OrcaSlicer/OrcaSlicer.git', FALLBACK = 'v2.5.4';
 const ROOT = join(homedir(), '.cache', 'j3d');
-export const VENDORS = join(ROOT, 'vendor');
+// The desktop app reads the profiles it carries where they are: copying those thousands of small files out on first
+// start took minutes on Windows. From source they are downloaded into the cache.
+export const VENDORS = bundled('profiles') || join(ROOT, 'vendor');
 export const LIBRARY = 'OrcaFilamentLibrary';
 const KINDS = ['machine', 'process', 'filament'];
 
@@ -66,12 +68,6 @@ export async function download(version = orcaVersion(), into = VENDORS) {
     index = null;
     return { vendors, version };
   } finally { await rm(tmp, { recursive: true, force: true }); }
-}
-
-// the desktop app carries the profiles, so nothing has to be downloaded on first use
-export function seed() {
-  const from = bundled('profiles');
-  if (from && !installed()) cpSync(from, VENDORS, { recursive: true });
 }
 
 let failedAt = 0;

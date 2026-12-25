@@ -20,10 +20,10 @@ async function startServer() {
   // the J3D that was already running here may have been closed since
   if (external && !await hello(localUrl)) external = false;
   if (child || external) return localUrl;
-  // J3D already running here (a service, or `npm run lan`) is used as it is: two servers must not share the data
-  for (const host of ['127.0.0.1', '[::1]']) {
-    if (await hello(`http://${host}:${PORT}`)) { external = true; return (localUrl = `http://${host}:${PORT}`); }
-  }
+  // J3D already running here (a service, or `npm run lan`) is used as it is: two servers must not share the data.
+  // Both are asked at once, and briefly: Windows takes seconds to say that nothing is there.
+  const running = (await Promise.all(['127.0.0.1', '[::1]'].map(host => hello(`http://${host}:${PORT}`, 700)))).find(Boolean);
+  if (running) { external = true; return (localUrl = running.url); }
   // OrcaSlicer, FreeCAD and the printer profiles travel inside the app (scripts/fetch-tools.mjs)
   const tools = app.isPackaged ? join(process.resourcesPath, 'tools') : here(`../vendor-tools/${{ win32: 'win', darwin: 'mac' }[process.platform] || 'linux'}-${process.arch}`);
   const proc = utilityProcess.fork(here('server-process.js'), [], { env: { J3D_TOOLS: tools, ...process.env, J3D_LAN: settings.share ? '1' : '' }, serviceName: 'J3D server' });
@@ -80,6 +80,11 @@ function open() {
 
 async function show() {
   if (!win) createWindow();
+  // something to look at while the server starts
+  if (!win.webContents.getURL()) {
+    buildMenu();
+    win.loadFile(here('loading.html')).catch(() => {});
+  }
   let remote = settings.remote;
   if (remote && !await hello(remote, 4000)) {
     const { response } = await dialog.showMessageBox(win, {
