@@ -11,14 +11,14 @@ const summary = names => {
   return `${names.length} object${names.length === 1 ? '' : 's'}: ${some}${new Set(names).size > 4 ? '…' : ''}`;
 };
 
-// `items` are { id, time, names }, newest first
-export function showVersions(title, items, restore) {
+// `items` are { id, time, names } (or a ready `detail` line), newest first
+export function showVersions(title, items, restore, note) {
   const d = el('dialog', { className: 'versions' });
   const rows = items.map(v => el('li', {},
-    el('div', {}, el('b', { textContent: when(v.time) }), el('span', { className: 'muted', textContent: summary(v.names) })),
+    el('div', {}, el('b', { textContent: when(v.time) }), el('span', { className: 'muted', textContent: v.detail ?? summary(v.names) })),
     el('button', { type: 'button', textContent: 'Restore', onclick: () => { d.close(); restore(v.id); } })));
   d.append(el('h3', { textContent: title }),
-    el('p', { className: 'muted', textContent: items.length ? 'What you have now is kept too, so you can switch back.' : 'Nothing yet. A version is kept before something is removed, and every 10 minutes while you work.' }),
+    el('p', { className: 'muted', textContent: note ?? (items.length ? 'What you have now is kept too, so you can switch back.' : 'Nothing yet. A version is kept before something is removed, and every 10 minutes while you work.') }),
     el('ul', {}, ...rows),
     el('button', { type: 'button', textContent: 'Close', onclick: () => d.close() }));
   // the page's shortcuts (delete, undo…) don't apply while this is open

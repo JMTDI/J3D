@@ -2,6 +2,10 @@
 const KEY = 'j3d-theme';
 export const THEMES = [['violet', 'Violet'], ['blue', 'Blue'], ['orange', 'Orange'], ['teal', 'Teal']];
 
+// The page was coloured before the computer's settings arrived, and they may name another theme. Done on import, so
+// it is right before any 3D scene reads the colours.
+document.documentElement.dataset.theme = localStorage.getItem(KEY) || 'violet';
+
 export const color = (name = '--accent-text') => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 // for materials that live as long as the page

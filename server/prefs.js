@@ -3,6 +3,7 @@
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DATA } from './paths.js';
+import { writeAtomic } from './jsonfile.js';
 import { configHome } from './platform.js';
 
 const FILE = join(DATA, 'prefs.json');
@@ -49,6 +50,20 @@ function merge(base, theirs, ours) {
     else delete t[k];
   }
   return JSON.stringify(t);
+}
+
+// runs `change`, which replaces the settings file, between writes. Other devices are told to reload: the revision
+// moves on from the one they have, whatever the file that came back says.
+export function replacePrefs(change) {
+  const r = queue.then(async () => {
+    const rev = (await load()).rev;
+    try { await change(); } finally { state = null; loading = null; }
+    const s = await load();
+    s.rev = Math.max(rev, s.rev) + 1;
+    await writeAtomic(FILE, JSON.stringify(s));
+  });
+  queue = r.catch(() => {});
+  return r;
 }
 
 export function writePrefs({ set = {}, del = [], base = {} }) {

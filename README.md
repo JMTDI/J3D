@@ -66,13 +66,34 @@ The **CAD** tab is the default. It drives a persistent, real FreeCAD document (h
 
 **Settings sync:** printer address / serial / key, slicer edits, filament slots, API keys, parts list and the other saved settings are stored on the computer (`prefs.json` in the data folder, below) and shared by every device. A device that was changed elsewhere shows a Reload bar. Layout choices (AI panel open, navigation style, open sections) stay per device. Printer fields that are still empty are filled from the printer preset in the computer's real OrcaSlicer, and the filament and process presets saved in real OrcaSlicer (`~/.config/OrcaSlicer/user`) appear in the slicer pickers.
 
-With `npm run lan` the server also announces itself as `3d.local` (override with `J3D_HOST`), so `http://3d.local:6978/` works on an iPad or Mac without knowing the IP; the raw IP is printed too. To start it automatically at login: put a user unit like `~/.config/systemd/user/j3d.service` (`J3D_LAN=1`, `node node_modules/vite/bin/vite.js --port 6978 --strictPort`, working directory = this repo) and run `systemctl --user enable --now j3d`. Give the computer a fixed address (router DHCP reservation, or `nmcli con mod <wifi> ipv4.method manual ipv4.addresses <ip>/24 ipv4.gateway <router> ipv4.dns <router>`) so the IP fallback keeps working.
+With `J3D_LAN=1` the server also announces itself as `3d.local` (override with `J3D_HOST`), so `http://3d.local:6978/` works on an iPad or Mac without knowing the IP; the raw IP is printed too.
+
+**Everyday use, starting at login:** run the built app rather than the development server: it loads faster and nothing reloads under you while the code changes. Put this in `~/.config/systemd/user/j3d.service` (adjust the paths) and run `systemctl --user enable --now j3d`. After updating the code, `systemctl --user restart j3d` rebuilds and serves the new version.
+
+```
+[Service]
+WorkingDirectory=/path/to/J3D
+Environment=J3D_LAN=1
+ExecStartPre=/usr/bin/node node_modules/vite/bin/vite.js build --logLevel warn
+ExecStart=/usr/bin/node server/serve.js
+KillMode=mixed
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+Give the computer a fixed address (router DHCP reservation, or `nmcli con mod <wifi> ipv4.method manual ipv4.addresses <ip>/24 ipv4.gateway <router> ipv4.dns <router>`) so the IP fallback keeps working.
 
 **Tailscale** (private, encrypted access from your own devices, at home or away): run `sudo tailscale up` and sign in, then `sudo tailscale serve --bg 6978`, which prints an `https://<computer>.<tailnet>.ts.net` address. Install Tailscale on each device with the same account. Without a J3D password (above), anyone on your tailnet can use it; don't use `tailscale funnel`, which would expose it to the internet. Start J3D without `J3D_LAN=1` to close plain home-network access and keep only this computer and Tailscale.
 
 Environment: `J3D_FREECAD` (AppImage), `J3D_FREECAD_ROOT` / `J3D_FREECADCMD` (an extracted or installed FreeCAD), `J3D_LAN=1`, `J3D_PROJECTS`, `J3D_DATA`. The AppImage is extracted once to `~/.cache/j3d/freecad`.
 
 **Where your data is:** `~/.local/share/j3d` (or `J3D_DATA`) holds settings and API keys, imported and calibrated profiles, spools, print history, alert settings, the password and the CAD autosave. Back up that folder and `~/J3D-projects`. `~/.cache/j3d` only holds things J3D can rebuild. Data from older versions, which was kept in the cache folder, is moved over on first start.
+
+**Backups:** once a day, if something changed, J3D copies your settings, profiles, spools, print history and alert settings to `j3d-backups` beside the data folder (or `J3D_BACKUPS`), keeping 30. Settings → *Backups* has **Back up now** and **Restore…** (on the computer running J3D only; what you have is backed up first, and the password is left as it is). They hold your API keys. They are on the same disk, so point `J3D_BACKUPS` at another drive to survive a disk failure. `~/J3D-projects` is not included.
+
+**Update notices (desktop app):** the app looks for a newer installer in `~/J3D-installers` (or `J3D_INSTALLERS`) on this computer and on the one chosen under *Network → Use J3D on another computer*, a few seconds after starting and every six hours (**Help → Check for updates**). It offers to download it; you then open it. So put new installers in that folder on your main computer.
 
 ## Advanced FreeCAD / Orca integration
 

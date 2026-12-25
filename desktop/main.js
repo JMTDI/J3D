@@ -1,9 +1,10 @@
 // J3D as a desktop app: its own window on this computer's J3D, or on one running on another computer.
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, session, shell, utilityProcess } from 'electron';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PORT, addresses, discover, hello, normalize } from './discover.js';
+import { newer, pick } from './updates.js';
 
 const here = name => fileURLToPath(new URL(name, import.meta.url));
 const settingsFile = () => join(app.getPath('userData'), 'desktop.json');
@@ -151,11 +152,39 @@ ipcMain.handle('connect', async (e, address) => {
   if (!url) return 'That is not an address. Try something like 192.168.1.20';
   if (!await hello(url, 5000)) return `No J3D answers at ${url}. Check that sharing is turned on there.`;
   settings.remote = url;
+  // where to look for updates, even after switching back
+  settings.updatesFrom = url;
   save();
   picker.close();
   open();
   return '';
 });
+
+// ---- updates ----
+// A newer installer on the J3D in use, or one used before: the project is private, so your own computer is where
+// updates come from. Fetched with the window's sign-in, for a J3D that has a password.
+async function checkForUpdate(asked) {
+  let best = null;
+  for (const url of new Set([settings.remote, settings.updatesFrom, localUrl].filter(Boolean))) {
+    try {
+      const r = await net.fetch(url + '/api/installers', { signal: AbortSignal.timeout(5000) });
+      if (!r.ok) continue;
+      const found = pick((await r.json()).files, { platform: process.platform, arch: process.arch, current: app.getVersion(), appImage: !!process.env.APPIMAGE });
+      if (found && (!best || newer(found.version, best.version))) best = { ...found, url };
+    } catch { /* that computer is off, or too old to say */ }
+  }
+  if (!win || (!asked && (!best || settings.skipped === best.version))) return;
+  if (!best) {
+    return dialog.showMessageBox(win, { message: `No newer version found`, detail: `This is J3D ${app.getVersion()}. Updates are looked for on this computer and on the one chosen under Network → Use J3D on another computer.` });
+  }
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'info', message: `J3D ${best.version} is available`,
+    detail: `You have ${app.getVersion()}. The installer (${Math.round(best.size / 1e6)} MB) is on ${new URL(best.url).hostname}. After it downloads, quit J3D and open it.`,
+    buttons: ['Download', 'Later', 'Skip this version'], cancelId: 1,
+  });
+  if (response === 2) { settings.skipped = best.version; save(); }
+  if (response === 0 && win) win.webContents.downloadURL(`${best.url}/api/installers/${best.name}`);
+}
 
 function buildMenu() {
   const useHere = () => { settings.remote = ''; save(); open(); };
@@ -172,6 +201,10 @@ function buildMenu() {
       { label: 'Use J3D on another computer…', click: choose },
       { label: 'Use J3D on this computer', enabled: !!settings.remote, click: useHere },
     ] },
+    { label: 'Help', submenu: [
+      { label: 'Check for updates…', click: () => checkForUpdate(true) },
+      { label: `Version ${app.getVersion()}`, enabled: false },
+    ] },
   ]));
 }
 
@@ -185,6 +218,13 @@ else {
     session.defaultSession.setPermissionRequestHandler((wc, permission, done) => done(allowed.has(permission) && originOf(wc.getURL()) === shown));
     open();
     app.on('activate', () => { if (!win) open(); });
+    // a saved installer is shown in its folder, ready to open
+    session.defaultSession.on('will-download', (_, item) => {
+      if (/^J3D-\d/.test(item.getFilename())) item.once('done', (e, state) => { if (state === 'completed') shell.showItemInFolder(item.getSavePath()); });
+    });
+    const check = () => busy.then(() => checkForUpdate(false)).catch(e => console.warn('[updates]', e.message));
+    setTimeout(check, 10000);
+    setInterval(check, 6 * 3600e3);
   });
   // macOS apps stay in the dock (and keep sharing) with their window closed
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

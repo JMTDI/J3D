@@ -13,8 +13,12 @@ import { isLocal, startDownloads, subscribe, take } from './downloads.js';
 import { readPrefs, writePrefs } from './prefs.js';
 import * as printjobs from './printjobs.js';
 import * as monitor from './monitor.js';
+import * as backups from './backups.js';
+import * as installers from './installers.js';
+import { createReadStream } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { hostname } from 'node:os';
+import { pipeline } from 'node:stream/promises';
 
 // The server's side of J3D, used by the Vite dev/preview server and by server/serve.js (the desktop app): browsers
 // can't talk to Flashforge's HTTP API (no CORS), run a slicer or run FreeCAD, so these endpoints do it here.
@@ -49,6 +53,22 @@ export function bridge() {
       }
       // alerts and print watcher, spools, print history
       if (await printjobs.handle(url, req, res, { body, json })) return;
+      if (url.pathname.startsWith('/api/backups')) {
+        // they hold API keys and replace the settings, so only the computer running J3D
+        if (!auth.here(req)) return json(res, req.method === 'GET' ? 200 : 403, { here: false, error: 'Backups are managed on the computer running J3D' });
+        if (url.pathname === '/api/backups/restore' && req.method === 'POST') await backups.restore(String(JSON.parse((await body(req)).toString() || '{}').id || ''));
+        else if (req.method === 'POST' && !await backups.backUp()) return json(res, 200, { here: true, error: 'There is nothing to back up yet' });
+        return json(res, 200, { here: true, folder: backups.DIR, backups: await backups.list() });
+      }
+      if (url.pathname === '/api/installers') return json(res, 200, { files: await installers.list() });
+      if (url.pathname.startsWith('/api/installers/')) {
+        const file = await installers.find(decodeURIComponent(url.pathname.slice('/api/installers/'.length))).catch(() => null);
+        if (!file) return json(res, 404, { error: 'no such installer' });
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Length', file.size);
+        res.setHeader('Content-Disposition', `attachment; filename="${file.name}"`);
+        return pipeline(createReadStream(file.path), res).catch(() => res.destroy());
+      }
       if (url.pathname === '/api/prefs') {
         if (req.method === 'POST') return json(res, 200, await writePrefs(JSON.parse((await body(req)).toString() || '{}')));
         return json(res, 200, await readPrefs());
@@ -240,8 +260,8 @@ export function bridge() {
   // `port` is read once listening; the monitor's timer and FreeCAD follow the server, so restarts leave neither behind
   const attach = (server, port) => {
     startDownloads();
-    server?.once('listening', () => { monitor.start(); announce(port()); });
-    server?.once('close', () => { monitor.stop(); stopFreecad(); });
+    server?.once('listening', () => { monitor.start(); backups.start(); announce(port()); });
+    server?.once('close', () => { monitor.stop(); backups.stop(); stopFreecad(); });
   };
   // before anything is served: the data folder, and the printer profiles the desktop app brings along
   const prepare = () => { prepareData(); catalog.seed(); };

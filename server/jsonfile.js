@@ -12,6 +12,16 @@ export async function writeAtomic(file, data) {
   await rename(tmp, file);
 }
 
+const stores = [];
+
+// runs `change` while nothing is being written, then has every file read again
+export async function replaceFiles(change) {
+  let release;
+  const held = new Promise(r => { release = r; });
+  await Promise.all(stores.map(s => new Promise(ready => s.hold(() => { ready(); return held; }))));
+  try { await change(); } finally { stores.forEach(s => s.forget()); release(); }
+}
+
 export function jsonFile(name, empty) {
   const file = join(DIR, name);
   let loading = null, queue = Promise.resolve();
@@ -34,5 +44,6 @@ export function jsonFile(name, empty) {
     queue = r.catch(() => {});
     return r;
   };
+  stores.push({ hold: f => { queue = queue.then(f).catch(() => {}); }, forget: () => { loading = null; } });
   return { read, update };
 }

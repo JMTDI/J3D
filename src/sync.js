@@ -66,6 +66,14 @@ async function check() {
   } catch { /* offline: keep working locally */ }
 }
 
+// takes the computer's settings as they are now, dropping this device's copy: for after a backup was restored
+export function adopt() {
+  stale = true;
+  pending = {};
+  savePending();
+  for (const k of Object.keys(localStorage).filter(mine)) localStorage.removeItem(k);
+}
+
 export async function startSync() {
   const set = Storage.prototype.setItem, del = Storage.prototype.removeItem;
   write = (k, v) => { try { set.call(localStorage, k, v); } catch { /* storage full */ } };

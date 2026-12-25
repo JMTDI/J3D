@@ -3,13 +3,17 @@
 // The endpoints run local programs, so requests from outside private address ranges, or carrying a foreign Host
 // header (DNS rebinding), are still refused.
 import { publish } from './mdns.js';
-import { networkInterfaces } from 'node:os';
+import { hostname, networkInterfaces } from 'node:os';
 
 const LAN = !!process.env.J3D_LAN;
 const loopback = a => /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(a || '');
 const v4 = a => (a || '').replace(/^::ffff:/, '');
 const privateAddr = a => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|fe80:|f[cd][0-9a-f]{2}:)/i.test(v4(a));
-const hostOk = h => { const n = (h || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, ''); return /^(localhost|[\w-]+\.local|[\w-]+\.[\w-]+\.ts\.net|\d+\.\d+\.\d+\.\d+|[0-9a-f:]+)$/i.test(n); };
+const hostOk = h => {
+  const n = (h || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  // this computer's own name too, as another device may use it
+  return /^(localhost|[\w-]+\.local|[\w-]+\.[\w-]+\.ts\.net|\d+\.\d+\.\d+\.\d+|[0-9a-f:]+)$/i.test(n) || n.toLowerCase() === hostname().toLowerCase();
+};
 
 // why this request may not reach J3D at all, or null
 export function reachable(req) {
