@@ -98,6 +98,10 @@ def m_open(p):
     return {'doc': doc.Name, 'objects': len(doc.Objects)}
 
 
+# Import.insert reads nothing from IGES when FreeCAD runs without a window
+PART_READS = ('.brep', '.brp', '.iges', '.igs')
+
+
 @mutating
 def m_import(p):
     # STEP/IGES/BREP/STL into the live document as new objects
@@ -116,7 +120,7 @@ def m_import(p):
             o.Shape = Part.makeSolid(sh)
         except Exception:  # an open mesh has no inside; keep its surface
             o.Shape = sh
-    elif ext in ('.brep', '.brp'):
+    elif ext in PART_READS:
         d.addObject('Part::Feature', name).Shape = Part.read(p['path'])
     else:
         Import.insert(p['path'], d.Name)
@@ -1759,7 +1763,7 @@ def m_tomesh(p):
     d = FreeCAD.openDocument(p['path'], True) if fcstd else FreeCAD.newDocument('tomesh', hidden=True)
     try:
         if not fcstd:
-            if p['path'].lower().endswith(('.brep', '.brp')):
+            if p['path'].lower().endswith(PART_READS):
                 d.addObject('Part::Feature', 'Shape').Shape = Part.read(p['path'])
             else:
                 Import.insert(p['path'], d.Name)

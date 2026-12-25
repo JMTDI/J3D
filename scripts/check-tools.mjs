@@ -36,4 +36,24 @@ export async function check(base) {
   const stl = await ask('/api/fc/mesh?name=part.step', step);
   if (stl.length < 100) throw new Error('CAD: the STEP file did not convert');
   console.log('OK: CAD built a part, exported STEP and read it back');
+
+  // everything else CAD offers, so that nothing trimmed from FreeCAD is missed only by a user
+  const fresh = async () => {
+    await rpc('new');
+    return (await rpc('add', { kind: 'box', params: { Length: 60, Width: 40, Height: 10 }, pos: [0, 0, 0] })).created[0];
+  };
+  const sketch = (await rpc('sketch', { plane: 'XY', entities: [{ t: 'circle', cx: 0, cy: 0, r: 5 }] })).created[0];
+  await rpc('extrude', { sketch, length: 10 });
+  await rpc('fillet', { obj: await fresh(), radius: 1 });
+  await rpc('hole', { obj: await fresh(), face: 'Face6', size: 'M5', type: 'clearance', through: true, x: 0, y: 0 });
+  await rpc('text', { obj: await fresh(), face: 'Face6', text: 'J3D', size: 8, depth: 1, raised: true, x: 0, y: 0, angle: 0 });
+  const plate = await fresh();
+  if (!/^<svg/.test((await rpc('drawing', { objs: [plate] })).svg)) throw new Error('CAD: no drawing');
+  await rpc('fem', { obj: plate, fixed: ['Face1'], load: ['Face2'], force: 10, detail: 'coarse' });
+  const iges = (await rpc('exec', { code: 'import numpy, Draft, PartDesign, os, tempfile\n'
+    + 'p = os.path.join(tempfile.mkdtemp(), "a.iges")\ndoc.Objects[0].Shape.exportIges(p)\nresult = open(p, "rb").read().decode("latin1")' })).result;
+  if ((await ask('/api/fc/mesh?name=part.iges', Buffer.from(iges, 'latin1'))).length < 100) throw new Error('CAD: the IGES file did not convert');
+  const mesh = JSON.parse(await ask('/api/fc/import?name=cube.stl', cube()));
+  if (mesh.error || !mesh.created?.length) throw new Error(`CAD: the STL file did not import (${mesh.error})`);
+  console.log('OK: CAD sketch, fillet, hole, text, drawing, stress test, scripts, IGES and STL import');
 }

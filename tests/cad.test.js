@@ -55,6 +55,13 @@ describe('CAD tools', { skip, timeout: 600000 }, () => {
     }
   });
 
+  test('IGES files come in', async () => {
+    await fresh();
+    const { result } = await call('exec', { code: "import os, tempfile\np = os.path.join(tempfile.mkdtemp(), 'a.igs')\ndoc.Objects[0].Shape.exportIges(p)\nresult = open(p).read()" });
+    assert.ok((await fc.meshFile('part.igs', Buffer.from(result))).length > 100);
+    assert.equal((await fc.importFile('part.igs', Buffer.from(result))).created.length, 1);
+  });
+
   test('a change still running at shutdown is saved', async () => {
     await call('new');
     await fc.flushFreecad();

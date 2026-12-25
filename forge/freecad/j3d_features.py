@@ -4,6 +4,7 @@ import glob
 import math
 import os
 import re
+import sys
 
 import FreeCAD
 import Part
@@ -215,6 +216,10 @@ def bolt_shape(size, length, head):
 
 # ---------- fonts and text ----------
 FONT_DIRS = ['/usr/share/fonts', '/usr/local/share/fonts', os.path.expanduser('~/.local/share/fonts'), os.path.expanduser('~/.fonts')]
+if sys.platform == 'win32':
+    FONT_DIRS = [os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts'), os.path.expanduser('~/AppData/Local/Microsoft/Windows/Fonts')]
+elif sys.platform == 'darwin':
+    FONT_DIRS = ['/System/Library/Fonts', '/Library/Fonts', os.path.expanduser('~/Library/Fonts')]
 _fonts = None
 
 
@@ -239,7 +244,7 @@ def font_names():
 
 def default_font():
     names = {os.path.basename(p): p for p in fonts()}
-    for n in ('DejaVuSans-Bold.ttf', 'LiberationSans-Bold.ttf', 'NotoSans-Bold.ttf', 'Ubuntu-B.ttf', 'FreeSansBold.ttf', 'Arial_Bold.ttf'):
+    for n in ('DejaVuSans-Bold.ttf', 'LiberationSans-Bold.ttf', 'NotoSans-Bold.ttf', 'Ubuntu-B.ttf', 'FreeSansBold.ttf', 'Arial_Bold.ttf', 'arialbd.ttf', 'Arial Bold.ttf'):
         if n in names:
             return names[n]
     for n, p in sorted(names.items()):

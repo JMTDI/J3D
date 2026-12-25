@@ -10,6 +10,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { download as downloadProfiles } from '../server/catalog.js';
+import { trim } from './trim-tools.mjs';
 
 const ROOT = fileURLToPath(new URL('../vendor-tools/', import.meta.url));
 const CACHE = join(ROOT, 'downloads');
@@ -91,10 +92,13 @@ for (const arch of arches) {
   await unpack(await get('orca', target), join(out, 'orca'), 'orca-slicer.exe');
   if (system === 'linux') addLibraries(join(out, 'orca'));
   await unpack(await get('freecad', target), join(out, 'freecad'), join('bin', 'freecadcmd.exe'));
+  console.log('Removing the parts J3D does not use…');
+  await trim(out, system, arch);
   console.log(`Downloading printer profiles…`);
   await downloadProfiles(`v${TOOLS.orca.version}`, join(out, 'profiles'));
 
-  let notices = 'J3D includes these programs, unchanged, and runs them as separate programs.\n';
+  let notices = 'J3D includes these programs and runs them as separate programs. Their code is not changed; the parts J3D\n'
+    + 'does not use are left out (see scripts/trim-tools.mjs in J3D).\n';
   for (const t of Object.values(TOOLS)) {
     notices += `\n${t.name} ${t.version} — ${t.license}\nSource code: ${t.source}\nLicence: LICENSE-${t.name}.txt\n`;
     const licence = await fetch(t.licenseUrl);

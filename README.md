@@ -23,7 +23,7 @@ npm run dev
 
 ## Desktop app (Windows, Linux, macOS)
 
-The same J3D in its own window, with no terminal and nothing else to install: `J3D-…-win-x64.exe` (Windows), `.AppImage` or `.deb` (Linux), `.dmg` (macOS; `arm64` for Apple chips, `x64` for Intel). **OrcaSlicer and FreeCAD are inside the app**, with the printer profiles. They are not installed separately, so they get no menu entries or shortcuts of their own, and any copy you already have is left alone. This makes the installers large (around 1 GB).
+The same J3D in its own window, with no terminal and nothing else to install: `J3D-…-win-x64.exe` (Windows), `.AppImage` or `.deb` (Linux), `.dmg` (macOS; `arm64` for Apple chips, `x64` for Intel). **OrcaSlicer and FreeCAD are inside the app**, with the printer profiles. They are not installed separately, so they get no menu entries or shortcuts of their own, and any copy you already have is left alone. To keep the installers small, the parts of the two that J3D never uses (their windows, FreeCAD's building and CNC workbenches, science libraries) are left out (`scripts/trim-tools.mjs`); they are still a few hundred MB.
 
 To build them: push the `installers` branch (or run the **Desktop installers** workflow); GitHub puts them on a draft release, visible to you only. For the computer you are on, `npm run tools` fetches what goes inside (official releases, checked against the checksums in `scripts/tools.json`) and `npm run dist` builds into `release/`. `npm run desktop` runs the app without packaging it.
 
