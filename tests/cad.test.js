@@ -62,6 +62,26 @@ describe('CAD tools', { skip, timeout: 600000 }, () => {
     assert.equal((await fc.importFile('part.igs', Buffer.from(result))).created.length, 1);
   });
 
+  test('cylinders can lie along an axis, placed by their middle', async () => {
+    await call('new');
+    const [wheel] = (await call('add', { kind: 'cylinder', params: { Radius: 12, Height: 10 }, pos: [50, 40, 12], axis: 'y', center: true })).created;
+    const box = (await call('mesh', { objs: [wheel] })).bodies[0].bbox.map(v => Math.round(v));
+    assert.deepEqual(box, [38, 35, 0, 62, 45, 24]);
+  });
+  test('a grouped edit is one undo step, and a step that fails in it leaves nothing behind', async () => {
+    const box = await fresh();
+    const labels = async () => (await call('tree')).objects.map(o => o.name).sort();
+    await call('begin');
+    for (let i = 0; i < 25; i++) await call('add', { kind: 'box', pos: [i * 30, 100, 0], grouped: true });
+    const before = await labels();
+    await assert.rejects(call('fillet', { obj: box, radius: 50, grouped: true }));
+    assert.deepEqual(await labels(), before);
+    await call('end');
+    assert.equal((await labels()).length, 26);
+    await call('undo');
+    assert.deepEqual(await labels(), [box]);
+  });
+
   test('a change still running at shutdown is saved', async () => {
     await call('new');
     await fc.flushFreecad();

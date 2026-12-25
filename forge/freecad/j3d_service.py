@@ -264,6 +264,11 @@ def m_color(p):
 @mutating
 def m_delete(p):
     d = _doc()
+    if p['obj'] == 'all':  # the AI starting over
+        for name in [o.Name for o in d.Objects]:
+            if d.getObject(name):
+                d.removeObject(name)
+        return {}
     target = _obj(p['obj'])
     # taking one feature (a hole, a shell, a pattern...) out keeps everything built on top of it
     if _delete_feature(target):
@@ -308,7 +313,24 @@ def m_add(p):
     if p.get('label'):
         o.Label = p['label']
     _place(o, p)
+    if p.get('axis') or p.get('center'):
+        _aim(o, p)
     return {'created': [o.Name]}
+
+
+def _aim(o, p):
+    """Lies a cylinder, cone or torus along an axis, and/or puts its middle (not its corner or base) at pos."""
+    axis = str(p.get('axis') or 'z').lower()
+    if axis not in _AXES:
+        raise ValueError('axis must be x, y or z')
+    turn = o.Placement.Rotation
+    if o.TypeId in ('Part::Cylinder', 'Part::Cone', 'Part::Torus'):
+        turn = FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), _AXES[axis])
+    at = FreeCAD.Vector(*[float(c) for c in p.get('pos') or (0, 0, 0)])
+    o.Placement = FreeCAD.Placement(at, turn)
+    if p.get('center'):
+        o.recompute()
+        o.Placement = FreeCAD.Placement(at * 2 - o.Shape.BoundBox.Center, turn)
 
 
 @mutating
@@ -1875,17 +1897,25 @@ METHODS = {k[2:]: v for k, v in globals().items() if k.startswith('m_')}
 
 
 def _dispatch(name, p):
+    global _group
     fn = METHODS.get(name)
     if not fn:
         raise ValueError('unknown method %r' % name)
+    # anything from outside a group (the user clicking meanwhile, undo) finishes it first
+    if _group is not None and (name in MUTATING or name in ('undo', 'redo', 'begin')) and not p.get('grouped'):
+        m_end({})
     if name not in MUTATING:
         return fn(p)
     global _rev
     d = _doc()
+    grouped = _group is d
     # a feature edit that stops another feature building is refused rather than left broken
     strict = name in FEATURE_METHODS or name == 'set' and d.getObject(str(p.get('obj'))) is not None and bool(_role(d.getObject(p['obj'])))
     broken = {o.Name for o in d.Objects if 'Invalid' in o.State} if strict else set()
-    d.openTransaction(name)
+    if not grouped:
+        d.openTransaction(name)
+    else:
+        before = {o.Name: o.Visibility for o in d.Objects}
     try:
         res = fn(p)
         d.recompute()
@@ -1901,18 +1931,62 @@ def _dispatch(name, p):
                 if 'Invalid' in o.State:
                     raise ValueError(o.getStatusString())
     except Exception:
-        d.abortTransaction()
+        if grouped:
+            # the caller may carry on without this step, so what it half made goes
+            for n in [o.Name for o in d.Objects if o.Name not in before]:
+                if d.getObject(n):
+                    d.removeObject(n)
+            for n, shown in before.items():
+                if d.getObject(n):
+                    d.getObject(n).Visibility = shown
+        else:
+            d.abortTransaction()
         d.recompute()
         raise
-    # a call that changed nothing (a script that only reads) adds no undo step, so it isn't counted
-    changed = d.HasPendingTransaction
-    d.commitTransaction()
-    if changed:
-        _rev += 1
+    if not grouped:
+        # a call that changed nothing (a script that only reads) adds no undo step, so it isn't counted
+        changed = d.HasPendingTransaction
+        d.commitTransaction()
+        if changed:
+            _rev += 1
     if p.get('state', True):
         res['state'] = m_state({'have': p.get('have'), 'check': True})
         res['ok'] = not res['state']['errors']
     return res
+
+
+# A group makes many changes one undo step: FreeCAD keeps only 20 steps, too few to take back a long AI edit one by one.
+_group = None
+
+
+def m_begin(p):
+    global _group
+    _group = _doc()
+    _group.openTransaction('AI edit')
+    return {}
+
+
+def m_end(p):
+    global _group, _rev
+    if _group is not None:
+        changed = _group.HasPendingTransaction
+        _group.commitTransaction()
+        _group = None
+        if changed:
+            _rev += 1
+    return {'state': m_state({'have': p.get('have'), 'check': True})}
+
+
+def m_abort(p):
+    global _group
+    if _group is not None:
+        _group.abortTransaction()
+        _group.recompute()
+        _group = None
+    return {'state': m_state({'have': p.get('have'), 'check': True})}
+
+
+METHODS.update(begin=m_begin, end=m_end, abort=m_abort)
 
 
 def serve():

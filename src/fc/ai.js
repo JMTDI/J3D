@@ -8,7 +8,8 @@ import * as brief from '../brief.js';
 import { ic } from './icons.js';
 
 const TOOLS = new Set(['add', 'set', 'boolean', 'fillet', 'sketch', 'extrude', 'delete', 'label', 'visible', 'color', 'exec',
-  'shell', 'case', 'hole', 'bolt', 'pattern', 'mirror', 'text', 'loft', 'sweep']);
+  'shell', 'case', 'hole', 'bolt', 'pattern', 'mirror', 'text', 'loft', 'sweep', 'profile']);
+const MAX_STEPS = 60;
 const REF_KEYS = ['obj', 'sketch', 'cut_from', 'profile', 'path'];
 const SHAPES = ['box', 'cylinder', 'sphere', 'cone', 'torus'];
 // "search the web for sizes" counts even with the box unticked
@@ -35,13 +36,15 @@ const system = bed => `You are the AI co-designer inside a CAD tool that runs th
 {"say": "one or two sentences on what you did and why", "steps": [{"tool": string, "args": object}, ...]}
 Units are millimetres, Z is up, the build plate spans X 0..${bed[0]} and Y 0..${bed[1]}, and parts rest on z=0 and fit the ${bed[2]} mm build height.
 Tools:
-- add {kind: "box"|"cylinder"|"sphere"|"cone"|"torus", name?, label?, params?, pos?: [x,y,z]}  params: box {Length,Width,Height}; cylinder {Radius,Height}; sphere {Radius}; cone {Radius1,Radius2,Height}; torus {Radius1,Radius2}. A box's origin is its minimum corner; a cylinder's or cone's is the centre of its base; a sphere's and torus's is the centre.
+- add {kind: "box"|"cylinder"|"sphere"|"cone"|"torus", name?, label?, params?, pos?: [x,y,z], axis?: "x"|"y"|"z", center?: true}  params: box {Length,Width,Height}; cylinder {Radius,Height}; sphere {Radius}; cone {Radius1,Radius2,Height}; torus {Radius1,Radius2}. A box's origin is its minimum corner; a cylinder's or cone's is the centre of its base; a sphere's and torus's is the centre. axis lays a cylinder, cone or torus along that axis (default z, upright). With center, pos is the middle of the solid.
+- profile {points: [[x,z],...], width, y?, cut_from?, name?}  A solid from its side outline: the points are the outline seen from the side (x along, z up), made width mm wide, centred on y (default the middle of the plate). With cut_from it cuts that outline into the solid instead: across the whole width, or as a recess when width is 2 and y is a side face. Its faces, for hole and text: the outline itself is seen on "front" and "back"; the side at the smallest x is "left", at the largest x "right", so a wall plate drawn upright at small x is drilled on "left".
 - set {obj, prop, value}  Change a parameter that exists in the document listing: a dimension, "Placement.x"/"Placement.y"/"Placement.z" (mm), "Placement.yaw"/"Placement.pitch"/"Placement.roll" (degrees about Z, Y, X), "Constraints.Width" (a named sketch dimension), "Size" (fillet or chamfer size), "LengthFwd" (pad length).
 - boolean {op: "fuse"|"cut"|"common", objs: [a, b, ...], name?}  For cut, the first object minus all the others.
 - fillet {obj, radius, chamfer?: true, edges?: [1-based edge numbers]}  All edges when edges is omitted.
 - sketch {plane: "XY"|"XZ"|"YZ", offset?, entities: [{"t":"rect","x","y","w","h"}, {"t":"circle","cx","cy","r"}, {"t":"poly","pts":[[x,y],...]}], extrude?: {mode: "pad"|"pocket"|"revolve", length, reverse?, axis?, angle?, cut_from?}}  Sketch coordinates are (X,Y) on XY, (X,Z) on XZ, (Y,Z) on YZ. A circle or rectangle inside another one in the same sketch becomes a hole. Use mode "pocket" with cut_from to cut a profile into a solid.
 - extrude {sketch, mode, length, cut_from?}  Extrude a sketch that already exists.
 - delete {obj}   label {obj, label}   visible {obj, visible}   color {obj, color: [r,g,b] 0..1}
+  delete {obj: "all"} empties the document.
 - shell {obj, thickness?: 2, faces?: ["top"]}  Hollow a solid with that wall, leaving the named faces open. For a box, case, tray or cup use this (or case) instead of cutting an inner box.
 - case {size?: [x,y,z], thickness?: 2, pos?}  A new open-topped box in one step.
 - hole {obj, size: "M2"|"M2.5"|"M3"|"M4"|"M5"|"M6"|"M8", type?: "clearance"|"tapping"|"counterbore"|"countersink"|"thread", face?: "top", x?, y?, through?, depth?}  A screw hole with correct metric and FDM sizes. x and y are offsets in mm from the middle of the face (x to the right, y up or to the back, looking at the face). Through unless depth is given. Always use this for screw holes. type "thread" models a printable thread (best from M5 up).
@@ -53,13 +56,28 @@ Tools:
 - sweep {profile, path}  Run a closed outline sketch (cross-section) along an open path sketch; the cross-section is moved to the start of the path.
 face is "top" (+Z), "bottom", "front" (-Y), "back", "left" (-X) or "right". Each of these features makes a new solid: later steps use that step's "$N". To change one later use set with its listed param, e.g. "Tool.Size", "Tool.Count", "Tool.Text", "Wall".
 - exec {code}  Python run inside FreeCAD with doc, App, Part, Sketcher in scope. Use it only for what the tools above cannot do. Do not call recompute.
-References: wherever a tool takes an object (obj, objs, sketch, sketches, profile, path, cut_from) give its "name" from the document listing, or "$N" for the first object that step N (1-based) created, "$N.2" for the second.
+References: wherever a tool takes an object (obj, objs, sketch, sketches, profile, path, cut_from) give its "name" from the document listing, the "name" you gave an earlier step, or "$N" for the first object that step N (1-based) created, "$N.2" for the second. Prefer names: give every part you will refer to a name. A name stays with its solid through cuts and fuses.
 Rules:
 - Prefer editing what exists (set, boolean, fillet) over rebuilding. Keep the model parametric: real dimensions, a few well-named features.
-- At most 20 steps. A pad on the XZ plane grows toward -Y. A revolve without "axis" turns around the sketch's own vertical axis.
+- At most ${MAX_STEPS} steps. A pad on the XZ plane grows toward -Y. A revolve without "axis" turns around the sketch's own vertical axis.
 - Plan every step so it succeeds: create objects before using them, and make cutters overlap the solid they cut.
 - Dimensions must be sensible for the object and fit the plate. When asked to "make it bigger", change the real parameters.
 - For a part that must fit something real (car, appliance, product), only call a size real if the user or a web result states it for that exact part. Otherwise say in "say" that the sizes are guesses and name what to measure.
+- When asked to redo something, or told it looks wrong, start with delete {obj: "all"} (if the document only holds that thing) and build it again properly.
+Things with a recognisable shape (vehicles, animals, buildings, figures) are judged by their outline, so never stack plain boxes. Draw the side outline with profile, following the real thing's silhouette with 8 to 20 points (slopes, steps, windscreen, roof), cut details such as windows, add round parts, and fuse everything into one solid. Make the longest side about 120 mm unless told otherwise. Wheels are always cylinders with axis "y" and center true, never boxes: Radius about a tenth of the length, z equal to the Radius so they touch the plate, each overlapping a side of the body by 3 mm and sticking out past it, with the underside of the body at 0.7 × Radius. For example, a simple car on a 220 mm plate:
+{"say": "A small car, 120 mm long.", "steps": [
+{"tool": "profile", "args": {"name": "Body", "width": 50, "y": 110, "points": [[50,8],[50,26],[74,29],[90,45],[128,45],[146,29],[170,24],[170,8]]}},
+{"tool": "profile", "args": {"cut_from": "Body", "width": 2, "y": 85, "points": [[79,30],[92,42],[106,42],[106,30]]}},
+{"tool": "profile", "args": {"cut_from": "Body", "width": 2, "y": 85, "points": [[111,30],[111,42],[126,42],[138,30]]}},
+{"tool": "profile", "args": {"cut_from": "Body", "width": 2, "y": 135, "points": [[79,30],[92,42],[106,42],[106,30]]}},
+{"tool": "profile", "args": {"cut_from": "Body", "width": 2, "y": 135, "points": [[111,30],[111,42],[126,42],[138,30]]}},
+{"tool": "add", "args": {"kind": "cylinder", "name": "WheelA", "params": {"Radius": 12, "Height": 9}, "pos": [74,83.5,12], "axis": "y", "center": true}},
+{"tool": "add", "args": {"kind": "cylinder", "name": "WheelB", "params": {"Radius": 12, "Height": 9}, "pos": [148,83.5,12], "axis": "y", "center": true}},
+{"tool": "add", "args": {"kind": "cylinder", "name": "WheelC", "params": {"Radius": 12, "Height": 9}, "pos": [74,136.5,12], "axis": "y", "center": true}},
+{"tool": "add", "args": {"kind": "cylinder", "name": "WheelD", "params": {"Radius": 12, "Height": 9}, "pos": [148,136.5,12], "axis": "y", "center": true}},
+{"tool": "boolean", "args": {"op": "fuse", "objs": ["Body","WheelA","WheelB","WheelC","WheelD"], "name": "Car"}}]}
+Stands, holders, brackets, hooks and wedges are best drawn as one side outline too: trace round the thin walls themselves, never a filled rectangle, and do not tilt boxes with set. A phone stand with a base, a front lip and a back leaning 12 degrees is just this one step:
+{"tool": "profile", "args": {"name": "Stand", "width": 70, "points": [[70,0],[145,0],[145,6],[132,6],[150,88],[143,90],[124,6],[108,6],[108,16],[102,16],[102,6],[70,6]]}}
 ${PLAYBOOK}`;
 
 // What the model needs to know about the open document.
@@ -73,8 +91,9 @@ function docContext(sel) {
   return JSON.stringify({ selected: sel, objects: objs }).slice(0, 12000);
 }
 
-function resolve(ref, made) {
+function resolve(ref, made, names) {
   if (typeof ref !== 'string') return ref;
+  if (names.has(ref.toLowerCase())) return names.get(ref.toLowerCase());
   const m = /^\$(\d+)(?:\.(\d+))?$/.exec(ref);
   if (m) {
     const n = made[+m[1] - 1]?.[(+m[2] || 1) - 1];
@@ -86,45 +105,107 @@ function resolve(ref, made) {
   return o.name;
 }
 
-async function runPlan(plan, onStep, noExec, signal) {
+async function runPlan(plan, bed, onStep, noExec, signal) {
   const made = [];
+  // what each name the plan gave stands for now, and which solid took the place of one that was cut or fused
+  const names = new Map(), replaced = new Map();
+  const latest = o => { while (replaced.has(o)) o = replaced.get(o); return o; };
+  const skipped = new Set();
   const steps = plan.steps;
-  // FreeCAD only keeps 20 undo steps, so a longer plan could not be rolled back
-  if (steps.length > 20) throw new Error('use at most 20 steps');
+  if (steps.length > MAX_STEPS) throw new Error(`use at most ${MAX_STEPS} steps`);
   // features that were already broken aren't this plan's fault
   const broken = new Set(state.errors.map(x => x.name));
+  // the whole plan is one undo step, so undoing it (or a failure) takes all of it back
+  await call('begin');
   for (let i = 0; i < steps.length; i++) {
     if (signal.aborted) throw new Error('stopped');
-    const s = steps[i];
+    let s = steps[i];
     if (!TOOLS.has(s.tool)) throw new Error(`step ${i + 1}: unknown tool "${s.tool}"`);
     // a web page must never get to run code on this computer
     if (noExec && s.tool === 'exec') throw new Error(`step ${i + 1}: "exec" is off when web pages were read; use the other tools`);
     // small models sometimes leave out the "args" wrapper
     const { tool, ...rest } = s;
-    const args = { ...(s.args || rest) };
+    let args = { ...(s.args || rest) };
     try {
       if (tool === 'add') {
         args.kind = String(args.kind || args.shape || args.type || '').toLowerCase();
         if (!SHAPES.includes(args.kind)) throw new Error(`"args.kind" must be one of ${SHAPES.join(', ')}`);
       }
-      for (const k of REF_KEYS) if (args[k] != null) args[k] = resolve(args[k], made);
-      if (Array.isArray(args.objs)) args.objs = args.objs.map(r => resolve(r, made));
-      if (Array.isArray(args.sketches)) args.sketches = args.sketches.map(r => resolve(r, made));
-      if (s.tool === 'extrude' || (s.tool === 'sketch' && args.extrude?.cut_from)) {
-        const t = s.tool === 'sketch' ? args.extrude : args;
-        if (t.cut_from) t.cut_from = resolve(t.cut_from, made);
+      if (tool === 'profile') s = profileSketch(args, bed), args = s.args;
+      const find = r => resolve(r, made, names);
+      for (const k of REF_KEYS) if (args[k] != null && !(s.tool === 'delete' && args[k] === 'all')) args[k] = find(args[k]);
+      if (Array.isArray(args.sketches)) args.sketches = args.sketches.map(find);
+      const cut = s.tool === 'extrude' ? args : s.tool === 'sketch' ? args.extrude : null;
+      if (cut?.cut_from) cut.cut_from = latest(find(cut.cut_from));
+      // cutting or fusing works on each solid as it is now
+      const operands = cut?.cut_from ? [cut.cut_from] : s.tool === 'boolean' && Array.isArray(args.objs) ? [...new Set(args.objs.map(r => latest(find(r))))] : [];
+      if (s.tool === 'boolean') {
+        // two names for what is by now one solid leave nothing to do
+        if (operands.length === 1) { made.push(operands); continue; }
+        args.objs = operands;
       }
       if (s.tool === 'add' && args.params) args.params = Object.fromEntries(Object.entries(args.params).map(([k, v]) => [k, Number(v)]));
-      onStep?.(i, steps.length, s);
+      onStep?.(i, steps.length, steps[i]);
       // each reply brings the new document state, which later steps need to refer to what this one made
-      const r = await call(s.tool, args);
-      made.push(r.created || []);
-    } catch (e) { throw new Error(`step ${i + 1} (${s.tool}): ${e.message}`); }
+      const r = await call(s.tool, { ...args, grouped: true }).catch(e => {
+        // rounding edges is finishing, and often more than the geometry allows: not worth losing the part over
+        if (s.tool !== 'fillet') throw e;
+        skipped.add('Some edges could not be rounded and were left sharp.');
+        return {};
+      });
+      // "$N" means the finished solid, which a sketch or extrusion lists last; a step that only changed something
+      // still stands for what it changed
+      const created = ['sketch', 'extrude'].includes(s.tool) ? [...(r.created || [])].reverse() : r.created || [];
+      made.push(created.length ? created : typeof args.obj === 'string' ? [args.obj] : []);
+      if (created[0]) {
+        for (const old of operands) {
+          replaced.set(old, created[0]);
+          for (const [name, o] of names) if (o === old) names.set(name, created[0]);
+        }
+        // a cut keeps the name of what it was cut from
+        if (args.name && !cut?.cut_from) names.set(String(args.name).toLowerCase(), created[0]);
+      }
+    } catch (e) { throw new Error(`step ${i + 1} (${steps[i].tool}): ${e.message}`); }
   }
   await refresh();
   const errors = state.errors.filter(x => !broken.has(x.name));
   if (errors.length) throw new Error('FreeCAD reported: ' + errors.slice(0, 3).map(x => `${x.name}: ${x.error}`).join('; '));
-  return made;
+  return [...skipped];
+}
+
+// "profile" is a side outline given in plain x and z: a sketch on XZ (whose offset runs towards -y), padded or cut
+// equally to both sides
+function profileSketch({ points, width, y, cut_from, name }, bed) {
+  if (!Array.isArray(points) || points.length < 3) throw new Error('"points" needs at least 3 [x,z] points');
+  if (!(Number(width) > 0)) throw new Error('"width" must be more than 0');
+  const middle = y == null ? bed[1] / 2 : Number(y);
+  return {
+    tool: 'sketch',
+    args: {
+      name, plane: 'XZ', offset: -middle, entities: [{ t: 'poly', pts: points }],
+      extrude: { mode: cut_from ? 'pocket' : 'pad', length: Number(width), symmetric: true, ...(cut_from && { cut_from }) },
+    },
+  };
+}
+
+// what is wrong with where the finished solids are
+function misplaced([bx, by, bz]) {
+  const solids = state.objects.filter(o => o.shape && !o.consumed && o.visible !== false && o.type !== 'Sketcher::SketchObject');
+  const boxes = solids.map(o => [o.label, state.bodies.get(o.name)?.bbox]).filter(([, b]) => b);
+  const wrong = [];
+  for (const [label, b] of boxes) {
+    if (b[3] > bx + 0.5 || b[4] > by + 0.5 || b[5] > bz + 0.5 || b[0] < -0.5 || b[1] < -0.5) wrong.push(`${label} extends past the ${bx}×${by}×${bz} mm build volume.`);
+    if (b[2] < -0.5) wrong.push(`${label} goes below the plate.`);
+  }
+  if (boxes.length && Math.min(...boxes.map(([, b]) => b[2])) > 0.5) wrong.push('Nothing touches the plate.');
+  // a model asked to redo something tends to build the new one through the old one
+  const size = b => (b[3] - b[0]) * (b[4] - b[1]) * (b[5] - b[2]);
+  const shared = (a, b) => [0, 1, 2].reduce((v, i) => v * Math.max(0, Math.min(a[i + 3], b[i + 3]) - Math.max(a[i], b[i])), 1);
+  boxes.forEach(([label, b], i) => {
+    const under = boxes.slice(0, i).find(([, a]) => shared(a, b) > 0.6 * Math.min(size(a), size(b)));
+    if (under) wrong.push(`${label} is built on top of ${under[0]}. Delete the old one first with delete {obj: "all"}.`);
+  });
+  return wrong;
 }
 
 const parse = text => {
@@ -136,7 +217,7 @@ const parse = text => {
 };
 
 async function rollback(u0) {
-  await refresh();
+  await call('abort');
   for (let n = state.rev - u0; n > 0; n--) await call('undo');
 }
 
@@ -187,41 +268,42 @@ async function submit(text) {
     const u0 = state.rev;
     const msgs = [{ role: 'system', content: system(c.bed) }, ...history.slice(-6),
       { role: 'user', content: `Current document:\n${docContext(getSel())}\n\nRequest: ${ask}` }];
-    let plan, raw = '';
+    let plan, raw = '', fallback = null, skipped = [];
+    const apply = async p => {
+      skipped = await runPlan(p, c.bed, (i, n, s) => status(`Applying ${i + 1}/${n}: ${s.tool}…`), fromWeb, abort.signal);
+    };
     for (let attempt = 0; ; attempt++) {
       status(attempt ? `Fixing the plan (attempt ${attempt + 1})…` : `Asking ${ai.model || 'the model'}…`);
       try {
         const t0 = Date.now();
         const tick = setInterval(() => status(`${attempt ? 'Fixing the plan' : 'Waiting for ' + (ai.model || 'the model')}… ${Math.round((Date.now() - t0) / 1000)} s`), 1000);
         try {
-          raw = await aiChatStream(ai, msgs, { signal: abort.signal, onProgress: p => { clearInterval(tick); status(p.chars ? `Writing the plan… ${p.chars} characters` : `Thinking… ${Math.round((Date.now() - t0) / 1000)} s`); } });
+          raw = await aiChatStream(ai, msgs, { signal: abort.signal, maxTokens: 16000, onProgress: p => { clearInterval(tick); status(p.chars ? `Writing the plan… ${p.chars} characters` : `Thinking… ${Math.round((Date.now() - t0) / 1000)} s`); } });
         } finally { clearInterval(tick); }
         if (!raw.trim()) throw new Error('the model returned an empty answer');
         plan = parse(raw);
         status(plan.steps.length ? 'Applying in FreeCAD…' : 'Done');
-        const made = await runPlan(plan, (i, n, s) => status(`Applying ${i + 1}/${n}: ${s.tool}…`), fromWeb, abort.signal);
-        const last = made.flat().map(byName).filter(o => o && !o.consumed).pop();
-        if (last) setSel([last.name]);
-        fit?.();
+        await apply(plan);
+        const wrong = misplaced(c.bed);
+        // worth one more try, but a model that can't fix it still gets its result, with the warning
+        if (wrong.length && !fallback) { fallback = plan; throw new Error(`the result is badly placed: ${wrong.join(' ')}`); }
         break;
       } catch (e) {
         await rollback(u0).catch(() => {});
         if (abort.signal.aborted) throw new Error('stopped');
-        if (/Cannot reach|stopped answering|AI request failed|empty answer/.test(e.message)) throw e;
-        if (attempt >= 2) throw e;
+        const last = /Cannot reach|stopped answering|AI request failed|empty answer/.test(e.message) || attempt >= 2;
+        if (last && fallback) { plan = fallback; await apply(plan); break; }
+        if (last) throw e;
         msgs.push({ role: 'assistant', content: raw || '(invalid)' }, { role: 'user', content: `That failed and was rolled back: ${e.message}\nThe document is as before. Reply with the full corrected JSON only.` });
       }
     }
+    await call('end');
+    const newest = state.objects.filter(o => o.shape && !o.consumed && o.type !== 'Sketcher::SketchObject').pop();
+    if (state.rev !== u0 && newest) setSel([newest.name]);
+    fit?.();
     // the page text stays out of the history, so later requests (where exec is on) never see it
     history.push({ role: 'user', content: asked }, { role: 'assistant', content: JSON.stringify({ say: plan.say, steps: plan.steps }) });
-    const solids = state.objects.filter(o => o.shape && !o.consumed && o.type !== 'Sketcher::SketchObject');
-    const warn = [];
-    const [bx, by, bz] = c.bed;
-    for (const o of solids) {
-      const b = state.bodies.get(o.name)?.bbox;
-      if (b && (b[3] > bx + 0.5 || b[4] > by + 0.5 || b[5] > bz + 0.5 || b[0] < -0.5 || b[1] < -0.5)) warn.push(`${esc(o.label)} extends past the ${bx}×${by}×${bz} mm build volume.`);
-      if (b && b[2] < -0.5) warn.push(`${esc(o.label)} goes below the plate.`);
-    }
+    const warn = [...misplaced(c.bed).map(esc), ...skipped];
     const changed = state.rev - u0;
     if (unread.length) warn.push(`Could not read ${unread.map(esc).join(', ')}`);
     if (fromWeb) warn.push('The AI can misread web pages: check sizes against the source or measure the real part.');
@@ -230,6 +312,7 @@ async function submit(text) {
       <div class="steps">${plan.steps.length} step${plan.steps.length === 1 ? '' : 's'}${fromWeb ? ` · ${read} web page${read === 1 ? '' : 's'} read` : ''}${changed ? ` · <button class="link" data-undo="${u0}" data-at="${state.rev}" data-opened="${state.opened}">Undo this</button>` : ''}</div></div>`;
     if (fromWeb) bot.querySelector('div').append(sourceList(sources));
   } catch (e) {
+    await call('abort').catch(() => {});
     bot.className = 'fc-msg bot err';
     bot.innerHTML = `${ic('x')}<div>${e.message === 'stopped' ? 'Stopped.' : 'Could not do that: ' + esc(e.message)}<div class="steps">Nothing was changed.</div></div>`;
   } finally { working = false; abort = null; el.querySelector('.fc-ai-stop')?.remove(); el.classList.remove('working'); log.scrollTop = log.scrollHeight; }

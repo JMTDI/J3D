@@ -16,8 +16,9 @@ const CACHE = join(homedir(), '.cache', 'j3d', 'freecad');
 export const PROJECTS = process.env.J3D_PROJECTS || join(homedir(), 'J3D-projects');
 const AUTOSAVE = join(DATA, 'cad', 'autosave.FCStd');
 const APPIMAGE = () => [process.env.J3D_FREECAD, join(homedir(), 'AppImages/freecad.appimage')].filter(Boolean).find(p => existsSync(p) && /appimage$/i.test(p));
-const MUTATING = new Set(['add', 'boolean', 'fillet', 'sketch', 'extrude', 'set', 'label', 'visible', 'color', 'delete', 'exec', 'undo', 'redo', 'import', 'new']);
-const METHODS = new Set([...MUTATING, 'ping', 'state', 'tree', 'mesh', 'recompute', 'params', 'sketch_solve', 'sketch_load', 'faces']);
+// 'begin' … 'end' or 'abort' make the AI's changes in between one undo step
+const MUTATING = new Set(['add', 'boolean', 'fillet', 'sketch', 'extrude', 'set', 'label', 'visible', 'color', 'delete', 'exec', 'undo', 'redo', 'import', 'new', 'end', 'abort']);
+const METHODS = new Set([...MUTATING, 'begin', 'ping', 'state', 'tree', 'mesh', 'recompute', 'params', 'sketch_solve', 'sketch_load', 'faces']);
 const TIMEOUT = 120000;
 // analysis tools (forge/freecad/j3d_analysis.py); a mate moves parts
 for (const m of ['topo', 'measure', 'drawing', 'fem', 'mate']) METHODS.add(m);
