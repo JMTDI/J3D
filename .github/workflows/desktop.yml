@@ -59,7 +59,8 @@ jobs:
           sudo apt-get install -y -q libwebkit2gtk-4.1-0 libopengl0 libegl1 libglx0 libgl1 libsecret-1-0 libmspack0 libsm6 libice6 libwayland-server0 libwayland-egl1 libxkbcommon0
       - run: npm ci
       - run: npm run tools && rm -rf vendor-tools/downloads
-      - run: npm run dist
+      # macOS allows 256 open files by default, too few for packing this many
+      - run: ulimit -n 10240 || true; npm run dist
       - run: node scripts/smoke-desktop.mjs
       # only this step sees the key; the app refuses an update without a matching signature
       - run: node scripts/sign-installers.mjs
