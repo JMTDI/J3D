@@ -110,9 +110,11 @@ async function trimOrca(root, system, arch) {
   const resources = join(root, ...(system === 'mac' ? ['Contents', 'Resources'] : ['resources']));
   if (!existsSync(join(resources, 'profiles'))) throw new Error(`OrcaSlicer is not laid out as expected: no ${resources}/profiles`);
   for (const name of ORCA_UNUSED) await remove(join(resources, name));
-  // the Python its plug-ins run on
-  await remove({ linux: join(root, 'lib', 'python'), win: join(root, 'python'), mac: join(resources, 'python') }[system]);
-  if (system !== 'mac') return;
+  // the Python its plug-ins run on; the Mac build still loads Python's own library from in there
+  const python = { linux: join(root, 'lib', 'python'), win: join(root, 'python'), mac: join(resources, 'python') }[system];
+  if (system !== 'mac') return remove(python);
+  for (const e of await list(python)) if (e.name !== 'lib') await remove(join(python, e.name));
+  for (const e of await list(join(python, 'lib'))) if (!/^libpython.*\.dylib$/.test(e.name)) await remove(join(python, 'lib', e.name));
   await remove(join(root, 'Contents', 'MacOS', 'tools'));
   // one download serves both Mac chips; each installer only needs its own half
   for await (const f of files(join(root, 'Contents'))) {
