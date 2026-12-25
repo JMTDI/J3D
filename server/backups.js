@@ -38,15 +38,29 @@ async function copy(from, to, name) {
 let queue = Promise.resolve();
 const oneAtATime = f => { const r = queue.then(f); queue = r.catch(() => {}); return r; };
 
+// half-made copies left by a run that was killed; young ones may still be in the making
+async function sweep() {
+  for (const n of await readdir(DIR).catch(() => [])) {
+    if (/^\d{13}\.part$/.test(n) && Date.now() - parseInt(n, 10) > 3600e3) await rm(join(DIR, n), { recursive: true, force: true });
+  }
+}
+
 async function make() {
+  await sweep();
   if (!await changed()) return null;
   let id = Date.now();
   while ((await ids()).includes(String(id))) id++;
   // copied under another name first, so a half-made backup is never offered
   const part = join(DIR, `${id}.part`);
-  await mkdir(part, { recursive: true, mode: 0o700 });
-  for (const name of ITEMS) await copy(DATA, part, name);
-  await rename(part, join(DIR, String(id)));
+  try {
+    await mkdir(part, { recursive: true, mode: 0o700 });
+    for (const name of ITEMS) await copy(DATA, part, name);
+    await rename(part, join(DIR, String(id)));
+  } catch (e) {
+    // a full disk must not be filled further by every try
+    await rm(part, { recursive: true, force: true });
+    throw e;
+  }
   for (const old of (await ids()).slice(KEEP)) await rm(join(DIR, old), { recursive: true, force: true });
   return String(id);
 }

@@ -606,6 +606,8 @@ $('load').onclick = () => pickFile('.json,' + library.ACCEPT, async file => {
       g.computeVertexNormals();
       cadGeos.set(id, g);
     }
+    // the file replaces every plate, however many parts it has, so what is there is kept as a version
+    autosave.keepNow();
     restore(JSON.stringify(plated ? { plates: d.plates } : { parts, events: d.events }), [plated ? d.plates[0].id : 1]); pushHistory();
     project.load(d.project);
   } catch (e) { toast('Invalid file'); }

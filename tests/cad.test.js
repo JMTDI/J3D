@@ -1,12 +1,15 @@
 // Real FreeCAD: each tool has to give a solid of a sensible size.
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { freecadRoot, hasFreecad, sandbox } from './helpers.js';
 
 const skip = !hasFreecad() && 'FreeCAD is not installed (start J3D once to unpack it)';
 process.env.J3D_FREECAD_ROOT = freecadRoot();
-const { cleanup } = sandbox();
+const { home, cleanup } = sandbox();
 const fc = await import('../server/fcsession.js');
+const { unzip } = await import('../server/threemf.js');
 after(() => { fc.stopFreecad(); cleanup(); });
 
 describe('CAD tools', { skip, timeout: 600000 }, () => {
@@ -32,6 +35,37 @@ describe('CAD tools', { skip, timeout: 600000 }, () => {
     for (const [r, offset] of [[20, 0], [10, 30]]) sketches.push((await call('sketch', { plane: 'XY', offset, entities: [{ t: 'circle', cx: 0, cy: 0, r }] })).created[0]);
     await made(await call('loft', { sketches }), 20000, 24000);
   });
+  test('what a script built is kept when it is deleted, and restores on a fresh install', async () => {
+    const labels = async () => (await call('tree')).objects.map(o => o.label);
+    const box = await fresh();
+    await call('delete', { obj: box });
+    await call('exec', { code: "doc.addObject('Part::Sphere', 'Ball')" });
+    await call('delete', { obj: 'Ball' });
+    const [newest] = (await call('versions')).versions;
+    assert.deepEqual(newest.names, ['Ball']);
+    // nothing has made the cache folder yet on a computer where FreeCAD came with the app
+    const cache = join(home, '.cache', 'j3d', 'freecad');
+    renameSync(cache, cache + '.away');
+    try {
+      await call('restore', { id: newest.id });
+      assert.deepEqual(await labels(), ['Ball']);
+    } finally {
+      rmSync(cache, { recursive: true, force: true });
+      renameSync(cache + '.away', cache);
+    }
+  });
+
+  test('a change still running at shutdown is saved', async () => {
+    await call('new');
+    await fc.flushFreecad();
+    const adding = call('add', { kind: 'cylinder' });
+    await fc.flushFreecad();
+    const autosave = join(home, 'data', 'cad', 'autosave.FCStd');
+    assert.ok(existsSync(autosave));
+    assert.match(unzip(readFileSync(autosave)).get('Document.xml')(), /Part::Cylinder/);
+    await adding;
+  });
+
   test('drawing sheet and measure', async () => {
     const obj = await fresh();
     assert.match((await call('drawing', { objs: [obj] })).svg, /^<svg[\s\S]*60/);

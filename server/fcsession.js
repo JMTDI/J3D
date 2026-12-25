@@ -131,15 +131,15 @@ function scheduleAutosave() {
 }
 
 // Before a change: keeps the document as it is when something is about to be removed (once for a run of deletions),
-// and otherwise every ten minutes. `CLEARING` methods take things away; exec runs any Python.
+// and otherwise every ten minutes. `CLEARING` methods take things away; exec runs any Python, which may also have
+// built something that wants keeping, so it never counts as part of a run.
 const CLEARING = new Set(['delete', 'new', 'open', 'exec', 'restore']);
-const IN_RUNS = new Set(['delete', 'exec']);
 const EVERY = 10 * 60 * 1000;
-let running = false;
+let deleting = false;
 async function keepVersion(method) {
-  const before = running;
-  running = IN_RUNS.has(method);
-  const due = (CLEARING.has(method) && !(running && before)) || Date.now() - await versions.newest() > EVERY;
+  const inRun = method === 'delete' && deleting;
+  deleting = method === 'delete';
+  const due = (CLEARING.has(method) && !inRun) || Date.now() - await versions.newest() > EVERY;
   if (!due) return;
   // the autosave file is copied, so it has to be up to date first
   if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; await send('save', { path: AUTOSAVE }, 180000); }
@@ -147,10 +147,14 @@ async function keepVersion(method) {
   if (existsSync(AUTOSAVE)) await versions.keep(AUTOSAVE).catch(e => console.warn('[versions]', e.message));
 }
 
-// saves what is still waiting, before the desktop app quits
+// saves what is still waiting or running, before the app quits or the service stops
 export async function flushFreecad() {
-  if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; autosave(); }
-  await queue;
+  for (;;) {
+    // a change still running only asks for its save when it is done
+    const seen = queue;
+    await seen;
+    if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; autosave(); } else if (queue === seen) return;
+  }
 }
 
 const safeName = n => String(n || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '').slice(0, 80);
@@ -182,6 +186,8 @@ export function rpc(method, params = {}) {
       const path = await versions.pathOf(String(params.id));
       // opened from a copy: keeping the present document may push this version off the list
       const copy = join(CACHE, 'restore.FCStd');
+      // the folder is only there already if FreeCAD was unpacked into it
+      await mkdir(CACHE, { recursive: true });
       await copyFile(path, copy);
       await keepVersion(method);
       await send('open', { path: copy });
@@ -228,12 +234,20 @@ export async function importFile(name, data) {
   const { dir, path, ext } = await stash(name, data);
   const job = queue.then(async () => {
     await start();
-    if (/fcstd$/i.test(ext)) { await keepVersion('open'); const r = await send('open', { path }); return { ...r, state: await send('state', {}) }; }
+    if (/fcstd$/i.test(ext)) {
+      await keepVersion('open');
+      const r = await send('open', { path });
+      scheduleAutosave();
+      return { ...r, state: await send('state', {}) };
+    }
     await keepVersion('import');
-    return send('import', { path, state: false });
+    const r = await send('import', { path, state: false });
+    // asked for inside the job, so that a shutdown waiting on the queue sees it
+    scheduleAutosave();
+    return r;
   });
   queue = job.catch(() => {});
-  try { const r = await job; scheduleAutosave(); return r; } finally { rm(dir, { recursive: true, force: true }); }
+  try { return await job; } finally { rm(dir, { recursive: true, force: true }); }
 }
 
 export async function meshFile(name, data) {

@@ -18,7 +18,9 @@ const stores = [];
 export async function replaceFiles(change) {
   let release;
   const held = new Promise(r => { release = r; });
-  await Promise.all(stores.map(s => new Promise(ready => s.hold(() => { ready(); return held; }))));
+  // One at a time, newest store first: a store's writes may wait on the stores it imports (history takes filament
+  // off spools), which were created before it. Holding them all at once would leave each waiting for the other.
+  for (const s of [...stores].reverse()) await new Promise(ready => s.hold(() => { ready(); return held; }));
   try { await change(); } finally { stores.forEach(s => s.forget()); release(); }
 }
 

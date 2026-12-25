@@ -59,7 +59,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(`  J3D is running at http://localhost:${server.address().port}/`);
   const stop = async () => {
     // a CAD change made a moment ago is still waiting to be saved
-    await Promise.race([flushFreecad(), new Promise(r => setTimeout(r, 8000))]);
+    await Promise.race([flushFreecad(), new Promise(r => setTimeout(r, 30000))]);
     server.close();
     server.closeAllConnections();
     process.exit(0);

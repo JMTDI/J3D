@@ -247,6 +247,29 @@ describe('the app', { skip, timeout: 600000 }, () => {
     await run(`document.querySelector('[data-p=versions]').click()`);
     await restoreNewest();
     await waitFor(async () => await names() === drawn, 30);
+
+    // a scene file with as many parts replaces the plate without removing any: it must still be kept
+    await run(`document.querySelector('#tabs button[data-ws=prepare]').click()`);
+    await sleep(1000);
+    const plate = () => run(`[...document.querySelectorAll('#objects li')].map(l => l.textContent).join()`);
+    const mine = await plate();
+    const scene = join(home, 'scene.j3d.json');
+    writeFileSync(scene, JSON.stringify({ events: [], parts: Array.from({ length: before }, (_, i) => (
+      { type: 'box', name: 'loaded', size: [10, 10, 10], position: [i * 15, 5, 0], rotation: [0, 0, 0], scale: [10, 10, 10], color: '#4f9dff' })) }));
+    chooser = null;
+    await send('Runtime.evaluate', { expression: `document.getElementById('load').click()`, userGesture: true });
+    const { backendNodeId } = await waitFor(() => chooser, 10);
+    await send('DOM.setFileInputFiles', { files: [scene], backendNodeId });
+    await waitFor(async () => /loaded/.test(await plate()), 20);
+    await sleep(1000);
+    await send('Page.reload');
+    await sleep(1000);
+    await waitFor(() => run(`!!window.__fc && window.__fc.state.ready`), 180);
+    await run(`document.querySelector('#tabs button[data-ws=prepare]').click()`);
+    await waitFor(async () => /loaded/.test(await plate()), 20);
+    await run(`document.getElementById('earlier').click()`);
+    await restoreNewest();
+    await waitFor(async () => await plate() === mine, 20);
     assert.deepEqual(errors, []);
   });
 

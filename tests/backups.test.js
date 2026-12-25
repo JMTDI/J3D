@@ -1,7 +1,7 @@
 // Daily backups and putting one back, and finding a newer desktop installer.
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { sandbox } from './helpers.js';
@@ -12,6 +12,8 @@ const data = process.env.J3D_DATA;
 const backups = await import('../server/backups.js');
 const prefs = await import('../server/prefs.js');
 const spools = await import('../server/spools.js');
+const history = await import('../server/history.js');
+const { replaceFiles } = await import('../server/jsonfile.js');
 const installers = await import('../server/installers.js');
 const { fetchInstaller, newer, pick, signed } = await import('../desktop/updates.js');
 
@@ -45,6 +47,29 @@ test('a backup puts settings and spools back, and keeps what was there first', a
   assert.equal(kept.length, 2);
   assert.equal(kept[0].detail, '0 prints, 0 spools, 0 own profiles');
   await assert.rejects(backups.restore('../data'), /no longer there/);
+});
+
+test('restoring while a print result is being recorded does not freeze saving', async () => {
+  const print = await history.add({ file: 'a.gcode', type: 'flashforge', start: true }, Buffer.alloc(0));
+  // recording "finished" takes filament off a spool from inside the history's own write
+  const edit = history.edit({ id: print.id, outcome: 'finished' });
+  let timer;
+  await Promise.race([
+    Promise.all([edit, replaceFiles(async () => {})]),
+    new Promise((_, fail) => { timer = setTimeout(() => fail(new Error('saving froze')), 5000); }),
+  ]);
+  clearTimeout(timer);
+});
+
+test('a backup that fails leaves nothing half made behind', async () => {
+  const folders = () => readdirSync(backups.DIR).filter(n => n.endsWith('.part'));
+  // one left by a run that was killed long ago
+  mkdirSync(join(backups.DIR, '1000000000000.part'), { recursive: true });
+  chmodSync(join(data, 'prefs.json'), 0);
+  try {
+    await assert.rejects(backups.backUp(), /EACCES|EPERM/);
+    assert.deepEqual(folders(), []);
+  } finally { chmodSync(join(data, 'prefs.json'), 0o600); }
 });
 
 // a signed installer as CI makes it, with a key of the test's own
