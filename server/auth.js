@@ -1,5 +1,5 @@
-// Optional password for other devices. Off until one is set, and only the computer running J3D can set or remove it,
-// so forgetting it never locks you out: that computer is not asked.
+// The password for other devices. Nothing on the network is served until one is set, and only the computer running
+// J3D can set or remove it, so forgetting it never locks you out: that computer is not asked.
 import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -75,24 +75,32 @@ const readBody = req => new Promise((done, fail) => {
   req.on('data', d => { text += d; if (text.length > 2000) { req.destroy(); fail(new Error('too long')); } }).on('end', () => done(text)).on('error', fail);
 });
 
-const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>J3D</title>
+const PAGE = body => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>J3D</title>
 <style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#12111b;color:#edebf7;font:15px system-ui,sans-serif}
 form{width:min(300px,calc(100vw - 40px));display:flex;flex-direction:column;gap:10px}h1{margin:0;font-size:20px}
 input,button{font:inherit;font-size:16px;padding:10px;border-radius:8px;border:1px solid #322f49;background:#252337;color:inherit}
 button{background:#6d4aff;border-color:#6d4aff;color:#fff}p{margin:0;color:#ff6b6b;min-height:1.3em}</style>
-<form><h1>J3D</h1><input type="password" name="password" placeholder="Password" autocomplete="current-password" required autofocus><button>Sign in</button><p></p></form>
+${body}</html>`;
+
+const SIGN_IN = PAGE(`<form><h1>J3D</h1><input type="password" name="password" placeholder="Password" autocomplete="current-password" required autofocus><button>Sign in</button><p></p></form>
 <script>document.querySelector('form').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:e.target.password.value})});
-if(r.ok)location.reload();else document.querySelector('p').textContent=(await r.json().catch(()=>({}))).error||'Could not sign in'}</script></html>`;
+if(r.ok)location.reload();else document.querySelector('p').textContent=(await r.json().catch(()=>({}))).error||'Could not sign in'}</script>`);
+
+const UNSET = 'Set a password first: on the computer running J3D, open Settings → Password for other devices. Then reload this page.';
+const NO_PASSWORD = PAGE(`<form><h1>J3D</h1><div>${UNSET}</div></form>`);
 
 // icons and the manifest are fetched without the cookie, and say nothing
 const PUBLIC = /^\/(favicon\.svg|apple-touch-icon\.png|icon-\d+\.png|manifest\.webmanifest)$/;
 
-export const allowed = req => !enabled() || here(req) || signedIn(req);
+// J3D runs programs on this computer, so another device on the network is never served without a password. A proxy
+// on this computer (tailscale serve) connects from loopback: only your own tailnet reaches it.
+export const allowed = req => here(req) || (enabled() ? signedIn(req) : loopback(req.socket.remoteAddress));
 
 // Runs before everything else the server does. Returns true when it has answered the request.
 export async function gate(req, res, pathname) {
-  if (PUBLIC.test(pathname) || allowed(req)) return false;
-  if (pathname === '/api/login' && req.method === 'POST') {
+  // judged by the address as sent: "/__open-in-editor/../favicon.svg" reads as an icon here but not to Vite
+  if (PUBLIC.test((req.url || pathname).split('?')[0]) || allowed(req)) return false;
+  if (enabled() && pathname === '/api/login' && req.method === 'POST') {
     try { await login(req, res, JSON.parse(await readBody(req)).password); } catch { if (!res.writableEnded) reply(res, 400, { error: 'bad request' }); }
     return true;
   }
@@ -100,11 +108,11 @@ export async function gate(req, res, pathname) {
     res.statusCode = 401;
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
-    res.end(PAGE);
+    res.end(enabled() ? SIGN_IN : NO_PASSWORD);
   } else {
     // tells an app that is already open to show the sign-in page
     res.setHeader('X-J3D-Signin', '1');
-    reply(res, 401, { error: 'sign in to use J3D' });
+    reply(res, 401, { error: enabled() ? 'sign in to use J3D' : UNSET });
   }
   return true;
 }

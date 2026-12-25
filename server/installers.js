@@ -1,6 +1,6 @@
-// Desktop installers kept on this computer, so the desktop app on others can find a newer one here (the project is
-// private, so there is nowhere public to look). J3D_INSTALLERS, or J3D-installers in the home folder. Each comes with
-// a .sig file, which the app checks (desktop/updates.js); this server only hands it on.
+// Desktop installers kept on this computer, so the desktop app on others can find a newer one here (as well as on
+// GitHub). J3D_INSTALLERS, or J3D-installers in the home folder. Each comes with a .sig file, which the app checks
+// (desktop/updates.js); this server only hands it on.
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';

@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PORT, addresses, discover, hello, normalize } from './discover.js';
-import { fetchInstaller, newer, pick } from './updates.js';
+import { REPOSITORY, fetchInstaller, newer, pick, published } from './updates.js';
 
 const here = name => fileURLToPath(new URL(name, import.meta.url));
 const settingsFile = () => join(app.getPath('userData'), 'desktop.json');
@@ -104,20 +104,40 @@ async function show() {
 
 // ---- network ----
 async function setShare(on) {
-  if (on) {
-    const { response } = await dialog.showMessageBox(win, {
-      type: 'question', message: 'Share J3D with your home network?',
-      detail: 'Other computers, tablets and phones on this network will be able to use J3D here, including your printers. Set a password in Settings → Password unless you trust everyone on the network.',
-      buttons: ['Share', 'Cancel'], cancelId: 1,
-    });
-    if (response !== 0) return buildMenu();
+  try {
+    await busy;
+    if (on) {
+      if (!win) await open();
+      // queued with the other server changes, so a click during one can't start a second server
+      const starting = busy.then(startServer, startServer);
+      busy = starting.catch(() => {});
+      const local = await starting;
+      const password = await (await net.fetch(local + '/api/password')).json();
+      if (!password.on) {
+        await dialog.showMessageBox(win, {
+          message: 'Set a password first',
+          detail: 'J3D can run programs on this computer, so other devices need a password. Set one in Settings → Password for other devices, then turn sharing on again.',
+        });
+        if (shown === originOf(local)) await win.webContents.executeJavaScript(`document.getElementById('settings').click()`);
+        else await stopServer();
+        return buildMenu();
+      }
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question', message: 'Share J3D with your home network?',
+        detail: 'Other computers, tablets and phones on this network will be able to use J3D here, including your printers, after signing in with your password.',
+        buttons: ['Share', 'Cancel'], cancelId: 1,
+      });
+      if (response !== 0) return buildMenu();
+    }
+    settings.share = on;
+    save();
+    await stopServer();
+    await open();
+    if (on) await showAddresses();
+  } catch (e) {
+    dialog.showErrorBox('Sharing was not changed', e.message);
+    buildMenu();
   }
-  settings.share = on;
-  save();
-  await busy;
-  await stopServer();
-  await open();
-  if (on) showAddresses();
 }
 
 async function showAddresses() {
@@ -159,30 +179,39 @@ ipcMain.handle('connect', async (e, address) => {
 });
 
 // ---- updates ----
-// A newer installer on this computer's J3D or the one in use: the project is private, so your own computer is where
-// updates come from. Only installers signed when they were built are offered (updates.js). Fetched with the window's
-// sign-in, for a J3D that has a password.
+// A newer installer among the project's GitHub releases, or on this computer's J3D or the one in use. Only installers
+// signed when they were built are offered (updates.js), wherever they come from. Fetched with the window's sign-in,
+// for a J3D that has a password.
 let downloading = false;
 
 async function checkForUpdate(asked) {
   if (downloading) return;
   let best = null;
+  const computer = { platform: process.platform, arch: process.arch, current: app.getVersion(), appImage: !!process.env.APPIMAGE };
+  const request = url => net.fetch(url, { signal: AbortSignal.timeout(10000) });
+  const offer = (files, from) => {
+    const found = pick(files, computer);
+    if (found && (!best || newer(found.version, best.version))) best = { ...found, ...from(found) };
+  };
+  try {
+    const files = await published(request, computer);
+    offer(files, found => ({ download: files.find(f => f.name === found.name).download }));
+  } catch { /* offline */ }
   // only where J3D is being used now: an address from an earlier network is never asked again
   for (const url of new Set([settings.remote, localUrl].filter(Boolean))) {
     try {
       const r = await net.fetch(url + '/api/installers', { signal: AbortSignal.timeout(5000) });
       if (!r.ok) continue;
-      const found = pick((await r.json()).files, { platform: process.platform, arch: process.arch, current: app.getVersion(), appImage: !!process.env.APPIMAGE });
-      if (found && (!best || newer(found.version, best.version))) best = { ...found, url };
+      offer((await r.json()).files, () => ({ url }));
     } catch { /* that computer is off, or too old to say */ }
   }
   if (!win || (!asked && (!best || settings.skipped === best.version))) return;
   if (!best) {
-    return dialog.showMessageBox(win, { message: `No newer version found`, detail: `This is J3D ${app.getVersion()}. Updates are looked for on this computer and on the one chosen under Network → Use J3D on another computer.` });
+    return dialog.showMessageBox(win, { message: `No newer version found`, detail: `This is J3D ${app.getVersion()}. Updates are looked for on GitHub, on this computer and on the one chosen under Network → Use J3D on another computer.` });
   }
   const { response } = await dialog.showMessageBox(win, {
     type: 'info', message: `J3D ${best.version} is available`,
-    detail: `You have ${app.getVersion()}. The installer (${Math.round(best.size / 1e6)} MB) is on ${new URL(best.url).hostname}. After it downloads, quit J3D and open it.`,
+    detail: `You have ${app.getVersion()}. The installer (${Math.round(best.size / 1e6)} MB) is on ${best.download ? 'GitHub' : new URL(best.url).hostname}. After it downloads, quit J3D and open it.`,
     buttons: ['Download', 'Later', 'Skip this version'], cancelId: 1,
   });
   if (response === 2) { settings.skipped = best.version; save(); }
@@ -220,6 +249,7 @@ function buildMenu() {
     ] },
     { label: 'Help', submenu: [
       { label: 'Check for updates…', click: () => checkForUpdate(true) },
+      { label: 'Source code (AGPL-3.0)', click: () => shell.openExternal(`https://github.com/${REPOSITORY}`) },
       { label: `Version ${app.getVersion()}`, enabled: false },
     ] },
   ]));

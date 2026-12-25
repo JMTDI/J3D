@@ -23,8 +23,19 @@ const call = (path, { from = '10.9.8.7', host = 'localhost', method = 'GET', bod
 });
 const login = (password, from) => call('/api/login', { method: 'POST', body: JSON.stringify({ password }), from });
 
-test('without a password everyone is served', async () => {
-  assert.equal((await call('/api/prefs')).text, 'served');
+test('without a password only this computer is served', async () => {
+  assert.equal((await call('/api/prefs')).text, 'served', 'through tailscale serve, or from this computer');
+  // a device on the network, connecting directly
+  const answer = (path, accept, url = path) => new Promise(done => {
+    const req = { url, method: path === '/api/login' ? 'POST' : 'GET', socket: { remoteAddress: '192.168.1.50' }, headers: { host: 'pc.local', accept } };
+    const res = { setHeader() {}, end(text) { done({ status: res.statusCode, text }); } };
+    auth.gate(req, res, path).then(answered => answered || done({ status: 200 }));
+  });
+  assert.equal((await answer('/api/fc/rpc')).status, 401);
+  assert.equal((await answer('/api/login')).status, 401);
+  assert.match((await answer('/', 'text/html')).text, /Set a password first/);
+  assert.equal((await answer('/favicon.svg')).status, 200);
+  assert.equal((await answer('/favicon.svg', undefined, '/__open-in-editor/../favicon.svg?file=x')).status, 401);
 });
 
 test('with a password other devices sign in first; this computer does not', async () => {

@@ -7,7 +7,7 @@ function draw({ on, here }) {
   $('pw-set').textContent = on ? 'Change password' : 'Set password';
   $('pw-msg').textContent = !here ? `${on ? 'A password is set' : 'No password is set'}. Change it on the computer running J3D.`
     : on ? 'Other devices must sign in. This computer is never asked.'
-      : 'No password: any device on your network or tailnet can use J3D, including your printer.';
+      : 'No password: other devices on your network can’t use J3D until you set one. Devices on your tailnet can.';
 }
 
 async function ask(password) {
@@ -31,6 +31,6 @@ export function init(toast) {
     } catch (e) { $('pw-msg').textContent = e.message; }
   };
   $('pw-set').onclick = () => ($('pw-new').value ? save($('pw-new').value) : ($('pw-msg').textContent = 'Type a password first'));
-  $('pw-remove').onclick = () => confirm('Remove the password? Any device on your network will be able to use J3D.') && save('');
+  $('pw-remove').onclick = () => confirm('Remove the password? Other devices on your network will no longer be able to use J3D.') && save('');
   $('pw-new').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('pw-set').click(); } };
 }

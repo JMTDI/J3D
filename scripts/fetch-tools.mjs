@@ -3,7 +3,7 @@
 // Run on the system being built for: node scripts/fetch-tools.mjs [x64] [arm64]
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -79,9 +79,28 @@ function addLibraries(orca) {
   const missing = [...needed.matchAll(/^\s*(\S+) => not found/gm)].map(m => m[1]);
   if (missing.length) throw new Error(`this computer lacks libraries to copy into the app: ${missing.join(' ')}\nOn Ubuntu: sudo apt-get install libwebkit2gtk-4.1-0 libopengl0`);
   mkdirSync(own, { recursive: true });
+  const licences = join(orca, 'lib', 'j3d-licences');
+  mkdirSync(licences, { recursive: true });
   for (const [, name, path] of needed.matchAll(/^\s*(\S+) => (\/\S+)/gm)) {
-    if (!path.startsWith(orca) && !SYSTEM_LIBS.test(name)) copyFileSync(path, join(own, name));
+    if (!path.startsWith(orca) && !SYSTEM_LIBS.test(name)) {
+      copyFileSync(path, join(own, name));
+      addLicence(path, licences);
+    }
   }
+  // the licences above name these texts instead of repeating them
+  cpSync('/usr/share/common-licenses', join(licences, 'common-licenses'), { recursive: true, dereference: true });
+}
+
+// what the Ubuntu package a copied library came from says about its copyright and licence
+function addLicence(library, to) {
+  const real = realpathSync(library);
+  for (const path of [real, real.replace(/^\/usr/, ''), library]) {
+    try {
+      const name = execFileSync('dpkg', ['-S', path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split(':')[0];
+      return copyFileSync(`/usr/share/doc/${name}/copyright`, join(to, name));
+    } catch { /* the package lists it under another of its names */ }
+  }
+  throw new Error(`no licence found for ${library}`);
 }
 
 const arches = process.argv.slice(2).length ? process.argv.slice(2) : [process.arch];

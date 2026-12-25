@@ -1,6 +1,6 @@
-// Newer installers from a J3D computer (server/installers.js). That computer is reached over plain http and anything
-// could be answering at its address, so nothing it says is taken on trust: every installer comes with a signature
-// made when it was built (scripts/sign-installers.mjs), over its name and the hash of its contents.
+// Newer installers from GitHub releases or from a J3D computer (server/installers.js). The latter is reached over plain
+// http and anything could be answering at its address, so nothing is taken on trust: every installer comes with a
+// signature made when it was built (scripts/sign-installers.mjs), over its name and the hash of its contents.
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
@@ -31,24 +31,50 @@ export const newer = (a, b) => {
   return false;
 };
 
-// the newest genuine installer for this computer that is newer than `current`, or null. Version and system are read
-// from the signed name. A Linux app running as an AppImage gets an AppImage again; an installed one gets a .deb.
-export function pick(files, { platform, arch, current, appImage, key }) {
+// the version of an installer made for this computer and newer than `current`, or undefined
+function fits(name, { platform, arch, current, appImage }) {
   const os = { win32: 'win', darwin: 'mac' }[platform] || 'linux';
   const ext = { win: 'exe', mac: 'dmg', linux: appImage ? 'AppImage' : 'deb' }[os];
+  const [, version, forOs, chip, type] = NAME.exec(name) || [];
+  if (forOs === os && (chip === 'arm64' ? 'arm64' : 'x64') === arch && type === ext && newer(version, current)) return version;
+}
+
+// the newest genuine installer for this computer that is newer than `current`, or null. Version and system are read
+// from the signed name. A Linux app running as an AppImage gets an AppImage again; an installed one gets a .deb.
+export function pick(files, { key, ...computer }) {
   let best = null;
   for (const file of Array.isArray(files) ? files : []) {
     if (!file || !genuine(file, key)) continue;
-    const [, version, forOs, chip, type] = NAME.exec(file.name);
-    if (forOs !== os || (chip === 'arm64' ? 'arm64' : 'x64') !== arch || type !== ext || !newer(version, best?.version || current)) continue;
-    best = { name: file.name, version, sha512: file.sha512, size: Number(file.size) || 0 };
+    const version = fits(file.name, { ...computer, current: best?.version || computer.current });
+    if (version) best = { name: file.name, version, sha512: file.sha512, size: Number(file.size) || 0 };
   }
   return best;
 }
 
+export const REPOSITORY = 'JMTDI/J3D';
+
+// the installers for this computer on the project's GitHub releases, in the form pick() takes, each with the address
+// it downloads from. Pre-releases count; drafts, and a repository that is still private, show nothing.
+export async function published(request, computer) {
+  const res = await request(`https://api.github.com/repos/${REPOSITORY}/releases?per_page=10`);
+  if (!res.ok) return [];
+  const files = [];
+  for (const release of await res.json()) {
+    if (release.draft) continue;
+    const assets = new Map(release.assets.map(a => [a.name, a]));
+    for (const asset of release.assets) {
+      const signature = assets.get(asset.name + '.sig');
+      if (!signature || !fits(asset.name, computer)) continue;
+      const sig = await request(signature.browser_download_url);
+      if (sig.ok) files.push({ ...await sig.json(), name: asset.name, size: asset.size, download: asset.browser_download_url });
+    }
+  }
+  return files;
+}
+
 // Downloads `found` (from pick) into `folder`, and keeps it only if it is the file that was signed. Returns its path.
 export async function fetchInstaller(request, url, found, folder, progress) {
-  const res = await request(`${url}/api/installers/${found.name}`);
+  const res = await request(found.download || `${url}/api/installers/${found.name}`);
   if (!res.ok) throw new Error(`the download failed (${res.status})`);
   const path = join(folder, found.name), part = path + '.part', hash = createHash('sha512');
   let bytes = 0;

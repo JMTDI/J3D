@@ -1,39 +1,76 @@
 # J3D — AI 3D design & print
 
-Browser-based 3D design and print tool: real FreeCAD for CAD with an AI co-designer, a model Library, OrcaSlicer-based slicing and printing. Works from an iPad.
+J3D is a free, open-source app for designing, preparing and printing 3D models. You design in a real FreeCAD (with an AI co-designer if you connect a model), find models in the Library, and slice with the real OrcaSlicer. It is a desktop app for Windows, macOS and Linux, and an iPad or another computer can use it over your network.
 
-- **AI**: any OpenAI-compatible endpoint, including local ones (Ollama, llama.cpp `llama-server`, LM Studio, vLLM). Open Settings → *Detect local AI*; no API key needed. Ollama needs `OLLAMA_ORIGINS=*` for browser access. The AI chat lives in the CAD tab (open and close it with the AI button).
-- **Print**: STL export with build-volume checks; one-click upload to OctoPrint or Moonraker. Slice to G-code in your slicer (or printer-side plugin).
-- **Any printer OrcaSlicer supports**: Settings → Printer → pick the **brand** and **printer model and nozzle** (1,200 combinations from 70 makers). Each comes with its own print and filament presets, plate size and type, and nozzle size. The first time, J3D downloads the profiles matching your OrcaSlicer version (about 75 MB from OrcaSlicer's repository, needs `git`); after updating OrcaSlicer run `npm run profiles`. Every maker's profiles have been test-sliced with one printer each, not on real hardware. Uploading over the network works with OctoPrint, Moonraker (Klipper) and Flashforge LAN; for anything else use **Export G-code**.
+**This is an early pre-release (0.6.0).** J3D is tested by automated slicing and CAD checks, but the Windows and macOS apps have not been clicked through by hand, and prints have not been verified on real hardware. **Check the sliced G-code before printing** (layers, temperatures, the right printer) and watch the print. Please report problems in [Issues](https://github.com/JMTDI/J3D/issues).
+
+## Download
+
+Get the installer for your system from the [Releases page](https://github.com/JMTDI/J3D/releases):
+
+| Your computer | File |
+| --- | --- |
+| Windows (64-bit Intel/AMD) | `J3D-…-win-x64.exe` |
+| Mac with an Apple chip (M1 or later) | `J3D-…-mac-arm64.dmg` |
+| Mac with an Intel chip | `J3D-…-mac-x64.dmg` |
+| Linux, Ubuntu/Debian package (64-bit Intel/AMD) | `J3D-…-linux-amd64.deb` |
+| Linux, single file that runs without installing (64-bit Intel/AMD) | `J3D-…-linux-x86_64.AppImage` |
+
+The `.sig` files beside them are for the app's update check; you don't need to download them. The Linux builds need Ubuntu 24.04 or an equally new system.
+
+**OrcaSlicer and FreeCAD are inside the app**, with the printer profiles, so there is nothing else to install. They get no menu entries or shortcuts of their own, and any copy you already have stays installed as it is. To keep the installers small, the parts of the two that J3D never uses (their windows, FreeCAD's building and CNC workbenches, science libraries) are left out (`scripts/trim-tools.mjs`); they are still a few hundred MB.
+
+**Your system will warn you the first time**, because the installers are not signed with an Apple or Microsoft certificate:
+
+- **Windows:** choose *More info → Run anyway*.
+- **macOS:** open the app once (macOS refuses), then go to *System Settings → Privacy & Security → Open Anyway*.
+- **Linux AppImage:** make it executable (`chmod +x J3D-*.AppImage`) and run it. It needs FUSE 2; on Ubuntu 24.04 that is `sudo apt install libfuse2t64`.
+
+## What it does
+
+- **AI** (optional; you bring the model): any OpenAI-compatible endpoint, including local ones (Ollama, llama.cpp `llama-server`, LM Studio, vLLM). For one on the computer running J3D, open Settings → *Detect local AI*; no API key needed. With a cloud service, what you ask and the details of your design are sent to it. The AI chat lives in the CAD tab (open and close it with the AI button).
+- **Any printer OrcaSlicer supports**: Settings → Printer → pick the **brand** and **printer model and nozzle** (1,200 combinations from 70 makers). Each comes with its own print and filament presets, plate size and type, and nozzle size. The desktop app carries these profiles; when run from source, J3D downloads them the first time (about 75 MB from OrcaSlicer's repository, needs `git`), and `npm run profiles` fetches them again after you update OrcaSlicer. Every maker's profiles have been test-sliced with one printer each, not on real hardware. Uploading over the network works with OctoPrint, Moonraker (Klipper) and Flashforge LAN; for anything else use **Export G-code**.
 - **Several printers, like Orca**: Prepare → Printer card → **Add printer**. Each keeps its own name, model and nozzle, connection, bed size and last-used print and filament profile. Pick one from the list to slice and print for it (printing asks by name first); G-code sliced for a different setup is thrown away when you switch. The **Device** tab shows all of them, with live status for the Flashforge ones. Your slicer setting edits and colours in slots 2–4 are shared by printers of the same model.
 - **Creality Ender-3 V3 SE**: the printer has no network, so slice and use **Export G-code** to put the file on its SD card, or plug it by USB into a computer running OctoPrint and choose OctoPrint as the printer type. J3D does not print over USB itself. Multicolour needs manual filament changes.
-- **Flashforge AD5X + OrcaSlicer**: Settings → printer type *Flashforge*, enter the printer IP, serial number and LAN check code (LAN mode on). **Print** slices the model with your installed OrcaSlicer (flatpak or `orca-slicer`) using the AD5X 0.4 nozzle profiles, then uploads the G-code and optionally starts the print. Pick the print profile and filament in Settings. Profiles are read from `~/.config/Orca-Flashforge/system/Flashforge` (override with `J3D_ORCA_PROFILES`; override the command with `J3D_ORCA`). *Send sliced G-code…* uploads a file you sliced yourself. Slicing and uploads go through the dev server, so use `npm run dev`.
+- **Flashforge AD5X + OrcaSlicer**: Settings → printer type *Flashforge AD5X / 5M (LAN)*, enter the printer IP, serial number and LAN check code (LAN mode on). **Print** slices the model with OrcaSlicer, then uploads it and optionally starts the print. Pick the print profile and filament in Prepare. If Orca-Flashforge is installed, its Flashforge profiles are used first (override the folder with `J3D_ORCA_PROFILES`, and the slicer command with `J3D_ORCA`). *Send sliced G-code…* uploads a file you sliced yourself.
 - **Four workspaces:**
   - **CAD** — real FreeCAD with an AI co-designer (see below).
   - **Library** — search Thingiverse, MakerWorld and Printables, paste a file link, import STL / OBJ / 3MF / STEP / IGES / BREP / FCStd (or drop one anywhere; CAD formats open editable in CAD), reopen saved FreeCAD projects. Send models to the Prepare plate or into CAD.
-  - **Prepare** — Orca-style: printer / filament / process profiles from your Orca-Flashforge install, a *Quick settings* card (layer height, walls, top/bottom, infill, supports, brim, speeds, temperatures) and **All settings…**, a full editor with Orca's own Printer / Filament / Process tabs, pages and groups, Simple / Advanced / Expert levels, search across every tab, edited-value markers and per-setting reset. Option names, tooltips, ranges and choices come from the OrcaSlicer source (`scripts/gen-orca-schema.py` regenerates `server/orca-schema.json`); values come from the selected profiles; machine G-code is editable too. Settings Orca keeps in a preset but doesn't show on its own tabs (e.g. per-filament flush temperatures, ironing expansion) sit on an *Other settings* page, so every FFF option the engine accepts is editable (resin/SLA options are left out). The slicing engine is the installed OrcaSlicer (2.5.4 flatpak), run headless with your edits applied; its GUI is a desktop window and cannot run inside a browser. Edits are validated, reset when you switch profile, and sent to OrcaSlicer as overrides. Auto-arrange packs objects on the plate. *Slice plate* runs OrcaSlicer headless, shows a colour-coded layer preview with a layer slider, time and filament estimates, then Print / Send / Export G-code.
+  - **Prepare** — Orca-style: OrcaSlicer's printer / filament / process profiles, a *Quick settings* card (layer height, walls, top/bottom, infill, supports, brim, speeds, temperatures) and **All settings…**, a full editor with Orca's own Printer / Filament / Process tabs, pages and groups, Simple / Advanced / Expert levels, search across every tab, edited-value markers and per-setting reset. Option names, tooltips, ranges and choices come from the OrcaSlicer source (`scripts/gen-orca-schema.py` regenerates `server/orca-schema.json`); values come from the selected profiles; machine G-code is editable too. Settings Orca keeps in a preset but doesn't show on its own tabs (e.g. per-filament flush temperatures, ironing expansion) sit on an *Other settings* page, so every FFF option the engine accepts is editable (resin/SLA options are left out). The slicing engine is the real OrcaSlicer (2.5.4 in the desktop app; your installed one when run from source), run headless with your edits applied; its GUI is a desktop window and cannot run inside a browser. Edits are validated, reset when you switch profile, and sent to OrcaSlicer as overrides. Auto-arrange packs objects on the plate. *Slice plate* runs OrcaSlicer headless, shows a colour-coded layer preview with a layer slider, time and filament estimates, then Print / Send / Export G-code.
   - **Device** — live Flashforge status (temperatures, progress, layer, time, camera) with Pause / Resume / Cancel / Light.
-  Scripts run in a restricted sandbox and the API only answers requests from localhost.
 - Export: STL, OBJ, GLB.
 
+## Running from source
+
+This is for development, or if you don't want the installers. Nothing is bundled this way, so you need:
+
+- **Node.js** 22.12 or newer, and `git`.
+- **OrcaSlicer**, installed (J3D is tested with 2.5.4). On Linux the flatpak or an `orca-slicer` on your `PATH`; on Windows and macOS a normal install. `J3D_ORCA` sets a different command.
+- **FreeCAD** 1.0 or newer (tested with 1.1). On Windows and macOS a normal install is found. On Linux a distribution package is not picked up by itself: put the official AppImage at `~/AppImages/freecad.appimage`, or set one of the variables below.
+- Optional: `pdftotext`, so the AI can read PDF data sheets.
+
 ```
+git clone https://github.com/JMTDI/J3D.git
+cd J3D
 npm install
 npm run dev
 ```
 
+Then open `http://localhost:6978/`.
+
+Environment: `J3D_FREECAD` (path to the AppImage), `J3D_FREECAD_ROOT` / `J3D_FREECADCMD` (an extracted or installed FreeCAD), `J3D_LAN=1`, `J3D_PROJECTS`, `J3D_DATA`. The AppImage is extracted once to `~/.cache/j3d/freecad`.
+
+### Building the installers
+
+Push the `installers` branch or a `v*` tag, or run the **Desktop installers** workflow. GitHub builds them and attaches them to a draft release, which the maintainer checks and publishes. The workflow needs a signing key (see *Updates* below). For the computer you are on, `npm run tools` fetches what goes inside (official releases, checked against the checksums in `scripts/tools.json`) and `npm run dist` builds into `release/`. `npm run desktop` runs the app without packaging it.
+
 ## Desktop app (Windows, Linux, macOS)
 
-The same J3D in its own window, with no terminal and nothing else to install: `J3D-…-win-x64.exe` (Windows), `.AppImage` or `.deb` (Linux), `.dmg` (macOS; `arm64` for Apple chips, `x64` for Intel). **OrcaSlicer and FreeCAD are inside the app**, with the printer profiles. They are not installed separately, so they get no menu entries or shortcuts of their own, and any copy you already have is left alone. To keep the installers small, the parts of the two that J3D never uses (their windows, FreeCAD's building and CNC workbenches, science libraries) are left out (`scripts/trim-tools.mjs`); they are still a few hundred MB.
-
-To build them: push the `installers` branch (or run the **Desktop installers** workflow); GitHub puts them on a draft release, visible to you only. For the computer you are on, `npm run tools` fetches what goes inside (official releases, checked against the checksums in `scripts/tools.json`) and `npm run dist` builds into `release/`. `npm run desktop` runs the app without packaging it.
-
-The installers are not signed, so the system warns the first time: on Windows choose *More info → Run anyway*; on macOS open it once, then *System Settings → Privacy & Security → Open Anyway*. For the AppImage, make it executable (`chmod +x`). The Linux builds need Ubuntu 24.04 or an equally new system.
-
-OrcaSlicer (AGPL-3.0) and FreeCAD (LGPL-2.1+) run as separate programs inside the app. Their licence texts and source links are in the app's `tools` folder; keep them with any copy you pass on.
+The same J3D in its own window, with no terminal.
 
 **Other computers on the same network** (the app's **Network** menu):
 
-- *Share with other computers on this network* lets other computers, tablets and phones use this computer's J3D: its printers, slicer and FreeCAD. *Addresses for other devices…* lists what to open. Allow J3D through the firewall if asked, and set a password (Settings → Password) unless you trust everyone on the network.
+- *Share with other computers on this network* lets other computers, tablets and phones use this computer's J3D: its printers, slicer and FreeCAD. It asks you to set a password first (Settings → *Password for other devices*), and they sign in with it. *Addresses for other devices…* lists what to open. Allow J3D through the firewall if asked.
 - *Use J3D on another computer…* finds computers that are sharing (or takes a typed address) and shows their J3D in this window. Slicing and printing then happen there. *Use J3D on this computer* switches back.
 
 If J3D is already running on the computer (for example as a service), the app shows that one.
@@ -58,17 +95,17 @@ The **CAD** tab is the default. It drives a persistent, real FreeCAD document (h
 - **Sketcher** (solved by FreeCAD's real Sketcher solver on every edit): sketch on XY / XZ / YZ with an offset, or on any flat face of a solid; edit an existing sketch (inspector button or double-click in the tree). Draw: point, line, polyline, rectangle (corner / centre / rounded), slot, circle (centre / 3-point), arc (centre / 3-point), ellipse, elliptical arc, B-spline (control points / through points / closed), polygon, construction mode, snapping and auto-constraints. Constrain: coincident, point-on-object, horizontal, vertical, parallel, perpendicular, tangent, equal, symmetric, block, lock, distance / horizontal / vertical distance, radius, diameter, angle; driving or reference (named) dimensions, a constraint list with editing, and a live degrees-of-freedom / redundant / conflicting status. Modify: trim, extend, split, fillet, chamfer, mirror, copy, rotate, rectangular array, carbon copy, external geometry from other bodies, delete, undo/redo. Not supported: hyperbola / parabola arcs, offset, scale and move tools.
 - The model tree and the property inspector (steppers, named sketch dimensions, placement) edit the real FreeCAD properties; the model recomputes and updates live. Undo/redo are FreeCAD's own.
 - **Project** menu: new, save (to `~/J3D-projects`, override with `J3D_PROJECTS`), open, import STEP/STL/FCStd, export STEP/STL/FCStd. The document is autosaved and restored on restart.
-- **AI co-designer** (bar at the bottom): describes what you want; the model sees the live document (objects, parameters, sizes) and answers with a list of FreeCAD operations (including raw Python for anything else). The plan runs as one undo group; a failed or invalid plan is rolled back and the model repairs it (twice at most). Result checks (build volume, below the plate) are reported and **Undo this** reverts the whole edit. Tick *Search the web* in the chat (or just ask for it, e.g. "search the web for sizes") and J3D searches, then **reads the pages and PDFs** it finds; a link you paste is always read. The answer lists the sources. Pages that refuse automated reading only give their search summary, and many parts simply have no published sizes, so measure the real part. The Python (`exec`) operation is off for requests that used web pages, so a page can't make the AI run code. Web search uses the same provider as the Sculpt chat (see *Web search for the AI*). Uses the AI endpoint from Settings; calls go through the server, so `localhost` means the computer running the model, also when you use an iPad. For a model on your own network (localhost, a private or Tailscale address, a `.local` name) J3D switches the model's thinking off, so it answers faster and can't use up the reply limit before writing anything.
+- **AI co-designer** (the **AI** button): describes what you want; the model sees the live document (objects, parameters, sizes) and answers with a list of FreeCAD operations (including raw Python for anything else). The plan runs as one undo group; a failed or invalid plan is rolled back and the model repairs it (twice at most). Result checks (build volume, below the plate) are reported and **Undo this** reverts the whole edit. Tick *Search the web* in the chat (or just ask for it, e.g. "search the web for sizes") and J3D searches, then **reads the pages and PDFs** it finds; a link you paste is always read. The answer lists the sources. Pages that refuse automated reading only give their search summary, and many parts simply have no published sizes, so measure the real part. The Python (`exec`) operation is off for requests that used web pages, so a page can't make the AI run code. For the search provider, see *Web search for the AI*. Uses the AI endpoint from Settings; calls go through the server, so `localhost` means the computer running the model, also when you use an iPad. For a model on your own network (localhost, a private or Tailscale address, a `.local` name) J3D switches the model's thinking off, so it answers faster and can't use up the reply limit before writing anything.
 - **Prepare / Slice & Print:** **Slice & Print** at the top exports the solids as STL into the Prepare workspace, where the real OrcaSlicer engine slices and the Flashforge bridge sends the print.
 - The toolbar only shows the tools that fit what is selected: select a sketch for Pad, Pocket, Revolve, Loft and Sweep, two or more solids for Union, Cut and Intersect, and a solid for Fillet and Chamfer. **More** has the other shapes; Copy and Delete are in Properties, the right-click menu and the Del key.
 
-**Use it from an iPad (or any device on your network):** start the server on the computer with `npm run lan` and open the printed URL (or `http://3d.local:6978/`) in Safari. By default there is no password: any device on your home network (private address ranges only, and a matching `Host` header) can use it. **To require a password**, set one in Settings → Password on the computer running J3D; other devices (tailnet ones too) then sign in once, and that computer is never asked. Forgotten it? Set a new one there. Traffic on your home network is plain http, so use a password you don't use elsewhere. Without a password, only run it on a network you trust. Requests made by other websites are refused. The FreeCAD `exec` step runs Python as you. Slicing, FreeCAD and the printer connection all stay on that computer. Choose Share → Add to Home Screen for a full-screen app; the status bar is opaque so the header is never covered (re-add the icon after changing this).
+**Use it from an iPad (or any device on your network):** turn on sharing in the desktop app (above), or from source start the server with `npm run lan`. **Set a password** in Settings → *Password for other devices* on the computer running J3D: until one is set, no other device on your network is served. Then open the printed or listed address (or `http://3d.local:6978/`) in Safari and sign in once. The computer running J3D (localhost) is never asked. Forgotten it? Set a new one there. Devices coming through `tailscale serve` (below) are let in even without a password. Traffic on your home network is plain http, so use a password you don't use elsewhere, and share only on a network you trust. Only private network addresses may connect, and requests made by other websites are refused. The FreeCAD `exec` step runs Python as you. Slicing, FreeCAD and the printer connection all stay on that computer. Choose Share → Add to Home Screen for a full-screen app; the status bar is opaque so the header is never covered (re-add the icon after changing this).
 
-**Settings sync:** printer address / serial / key, slicer edits, filament slots, API keys, parts list and the other saved settings are stored on the computer (`prefs.json` in the data folder, below) and shared by every device. A device that was changed elsewhere shows a Reload bar. Layout choices (AI panel open, navigation style, open sections) stay per device. Printer fields that are still empty are filled from the printer preset in the computer's real OrcaSlicer, and the filament and process presets saved in real OrcaSlicer (`~/.config/OrcaSlicer/user`) appear in the slicer pickers.
+**Settings sync:** printer address / serial / key, slicer edits, filament slots, API keys, parts list and the other saved settings are stored on the computer (`prefs.json` in the data folder, below) and shared by every device. A device that was changed elsewhere shows a Reload bar. Layout choices (AI panel open, navigation style, open sections) stay per device. Printer fields that are still empty are filled from the printer preset in the computer's real OrcaSlicer, and the filament and process presets saved in real OrcaSlicer (the `user` folder of its settings, `~/.config/OrcaSlicer/user` on Linux) appear in the slicer pickers.
 
 With `J3D_LAN=1` the server also announces itself as `3d.local` (override with `J3D_HOST`), so `http://3d.local:6978/` works on an iPad or Mac without knowing the IP; the raw IP is printed too.
 
-**Everyday use, starting at login:** run the built app rather than the development server: it loads faster and nothing reloads under you while the code changes. Put this in `~/.config/systemd/user/j3d.service` (adjust the paths) and run `systemctl --user enable --now j3d`. After updating the code, `systemctl --user restart j3d` rebuilds and serves the new version.
+**Everyday use from source, starting at login (Linux):** run the built app rather than the development server: it loads faster and nothing reloads under you while the code changes. Put this in `~/.config/systemd/user/j3d.service` (adjust the paths) and run `systemctl --user enable --now j3d`. After updating the code, `systemctl --user restart j3d` rebuilds and serves the new version.
 
 ```
 [Service]
@@ -87,21 +124,21 @@ Give the computer a fixed address (router DHCP reservation, or `nmcli con mod <w
 
 **Tailscale** (private, encrypted access from your own devices, at home or away): run `sudo tailscale up` and sign in, then `sudo tailscale serve --bg 6978`, which prints an `https://<computer>.<tailnet>.ts.net` address. Install Tailscale on each device with the same account. Without a J3D password (above), anyone on your tailnet can use it; don't use `tailscale funnel`, which would expose it to the internet. Start J3D without `J3D_LAN=1` to close plain home-network access and keep only this computer and Tailscale.
 
-Environment: `J3D_FREECAD` (AppImage), `J3D_FREECAD_ROOT` / `J3D_FREECADCMD` (an extracted or installed FreeCAD), `J3D_LAN=1`, `J3D_PROJECTS`, `J3D_DATA`. The AppImage is extracted once to `~/.cache/j3d/freecad`.
-
-**Where your data is:** `~/.local/share/j3d` (or `J3D_DATA`) holds settings and API keys, imported and calibrated profiles, spools, print history, alert settings, the password and the CAD autosave. Back up that folder and `~/J3D-projects`. `~/.cache/j3d` only holds things J3D can rebuild. Data from older versions, which was kept in the cache folder, is moved over on first start.
+**Where your data is:** `~/.local/share/j3d` in your home folder, on Windows and macOS too (or `J3D_DATA`), holds settings and API keys, imported and calibrated profiles, spools, print history, alert settings, the password and the CAD autosave. Back up that folder and `~/J3D-projects`. `~/.cache/j3d` only holds things J3D can rebuild. Data from older versions, which was kept in the cache folder, is moved over on first start.
 
 **Backups:** once a day, if something changed, J3D copies your settings, profiles, spools, print history and alert settings to `j3d-backups` beside the data folder (or `J3D_BACKUPS`), keeping 30. Settings → *Backups* has **Back up now** and **Restore…** (on the computer running J3D only; what you have is backed up first, and the password is left as it is). They hold your API keys. They are on the same disk, so point `J3D_BACKUPS` at another drive to survive a disk failure. `~/J3D-projects` is not included.
 
-**Update notices (desktop app):** the app looks for a newer installer in `~/J3D-installers` (or `J3D_INSTALLERS`) on this computer and on the one chosen under *Network → Use J3D on another computer*, a few seconds after starting and every six hours (**Help → Check for updates**). It offers to download it; you then open it. So put new installers, **each with its `.sig` file**, in that folder on your main computer.
+**Updates (desktop app):** a few seconds after starting, and every six hours, the app looks for a newer installer among this project's GitHub releases (pre-releases included, drafts not). **To do this it contacts `api.github.com`**, and downloads signatures and installers from GitHub. It also looks in `~/J3D-installers` (or `J3D_INSTALLERS`) on this computer and on the one chosen under *Network → Use J3D on another computer*, so you can pass installers around your own network (put each there **with its `.sig` file**). **Help → Check for updates** looks right away. The app offers to download a newer version; you then quit J3D and open the installer yourself.
 
-Because that connection is plain http, the app trusts only installers carrying a valid signature, made when GitHub built them with the `J3D_SIGNING_KEY` repository secret; anything else is ignored, and a download that doesn't match its signature is deleted. Installers built with `npm run dist` are unsigned and are not offered as updates. If the secret is lost, make a new Ed25519 pair, put the public half in `desktop/updates.js` and install that version by hand.
+Only installers with a valid Ed25519 signature are offered, wherever they come from; anything else is ignored, and a download that doesn't match its signature is deleted. Installers built with `npm run dist` are unsigned and are not offered as updates.
+
+**If you fork J3D**, you need your own key pair (`openssl genpkey -algorithm ed25519 -out key.pem`, then `openssl pkey -in key.pem -pubout`). Put the public half in `desktop/updates.js`, set `REPOSITORY` there to your repository, and store the private key as the `J3D_SIGNING_KEY` repository secret, never in the code; the build workflow fails without a matching one. The same goes if a key is lost, and people then have to install the next version by hand.
 
 ## Advanced FreeCAD / Orca integration
 
 **FreeCAD (real engine):** every tool below is a FreeCAD operation in the live document.
 
-**OrcaSlicer (real engine, J3D's own UI):** J3D has no embedded Orca window: the Prepare workspace is J3D's own UI, and slicing runs the real OrcaSlicer binary headless (flatpak `com.orcaslicer.OrcaSlicer` or `orca-slicer`; Orca's settings schema comes from its source), so G-code and the Flashforge `.gcode.3mf` are Orca's own output.
+**OrcaSlicer (real engine, J3D's own UI):** J3D has no embedded Orca window: the Prepare workspace is J3D's own UI, and slicing runs the real OrcaSlicer binary headless (the one inside the desktop app, or an installed one; Orca's settings schema comes from its source), so G-code and the Flashforge `.gcode.3mf` are Orca's own output.
 - *Per-object settings* — Prepare → Slicer settings: any Orca process key (`key = value`) applied to one object.
 - *Per-region settings* — "+ Region" adds a modifier box; its settings apply only inside it.
 - *Support control* — "+ Blocker" / "+ Enforcer" boxes (Orca's volumes), or paint supports straight onto the model (see below).
@@ -141,17 +178,17 @@ The **Check** menu in the CAD toolbar:
 
 ## Web search for the AI
 
-The chat has a **Search web** toggle: the dev server looks your request up and gives the top results to the model (dimensions, reference details). Endpoint: `GET /api/search?q=…` (local access only). Provider, by priority:
+The chat has a **Search the web** toggle: the J3D server looks your request up and gives the results to the model (dimensions, reference details). Endpoint: `GET /api/search?q=…` (same access rules as the rest of J3D). Provider, by priority:
 
-1. Serper — [serper.dev](https://serper.dev) (Google results). Paste the key in **Settings → Web search**, or put `SERPER_API_KEY` in a git-ignored `.env` file or the environment (restart the server after changing it).
+1. Serper — [serper.dev](https://serper.dev) (Google results). Paste the key in **Settings → Web search**, or, when running from source, put `SERPER_API_KEY` in a git-ignored `.env` file or the environment (restart the server after changing it).
 2. `SEARXNG_URL` — your own SearXNG instance with JSON output enabled.
 3. `BRAVE_API_KEY` — Brave Search API.
 4. Otherwise DuckDuckGo, which often blocks automated requests, so use one of the above.
 
 ## Interface
 
-Three guided steps (Design → Prepare → Device) with collapsible side panels, a floating transform toolbar,
-an AI chat at the bottom of the viewport (follow-up messages such as "make it taller" edit the last result; the model sees the recent conversation), and a status bar showing printer/AI connection.
+Four tabs (CAD, Library, Prepare, Device) with collapsible side panels, a floating transform toolbar,
+an AI chat in the CAD tab (follow-up messages such as "make it taller" edit the last result; the model sees the recent conversation), and a status bar showing printer/AI connection.
 Shortcuts: W/E/R move/rotate/scale, G drop to bed, Ctrl+D duplicate, Del delete, Enter in the chat to send.
 
 **Exact numbers:** select an object and type its position or rotation. In Prepare the **Object** panel has Position X/Y (the object's centre, from the plate's front-left corner), Z (gap above the plate) and Rotation X/Y/Z in degrees. In CAD the same kind of boxes are in **Properties** under *Position & rotation*.
@@ -178,7 +215,7 @@ The **Library** tab.
 - **File / drag and drop**: STL, OBJ, 3MF, STEP, IGES, BREP, FCStd, and ZIPs holding any of these. Use **Import file**, the **Open** button at the top, or drop files on the page; several parts that would overlap are arranged.
 - **Download button** (bottom of a model's sheet): imports all of the model's files when the site allows direct download. Otherwise it opens the model's page in a small window, where you log in or pass the site's check yourself and save the files.
 - **Downloads watcher**: model files saved to `~/Downloads` (override with `J3D_DOWNLOADS`) on the computer running J3D are imported automatically into a J3D tab open on that computer, ZIPs too if they contain model files. Other devices use *Import downloaded files*.
-- **"Download to J3D" bar** (optional, computer only): get the add-on from Settings → Model library → *Download browser add-on* and unzip it (or use the `extension` folder of this repo). In Brave open `brave://extensions`, turn on *Developer mode*, choose *Load unpacked* and pick that folder. Model pages opened by the Download button then get a bar at the bottom that presses the site's own download button, one per tap.
+- **"Download to J3D" bar** (optional, computer only): get the add-on from Settings → Model library → *Download browser add-on* and unzip it (or use the `extension` folder of this repo). In a Chromium-based browser (Chrome, Brave, Edge) open its extensions page (for example `brave://extensions`), turn on *Developer mode*, choose *Load unpacked* and pick that folder. Model pages opened by the Download button then get a bar at the bottom that presses the site's own download button, one per tap.
 
 Imported models land on the bed; CAD formats open in CAD. "Add & slice" jumps to Prepare. Check each model's license.
 
@@ -246,3 +283,13 @@ All in the **Device** tab. Monitoring runs on the computer hosting J3D, so it wo
 - **History**: every print sent from J3D, with time, grams, cost, outcome, notes and **Print again** (same printer model only, asks first). The sliced files of the newest 20 are kept (500 MB at most). Outcomes are filled in by polling the printer while a print from J3D runs; turn that off under Device → Alerts.
 
 Data is stored in the data folder (`monitor.json`, `spools.json`, `history.json`, `history/`), not in the synced settings.
+
+## License
+
+J3D is licensed under **AGPL-3.0-only** (see the [LICENSE](LICENSE) file). Copyright (C) 2026 JMTDI.
+
+- `server/orca-schema.json` is generated from OrcaSlicer's source (AGPL-3.0).
+- The installers include OrcaSlicer (AGPL-3.0) and FreeCAD (LGPL-2.1+) as separate programs, with unused parts removed (`scripts/trim-tools.mjs`). Their licence texts and source links are in the app's `tools` folder (for the system libraries the Linux builds carry, in `tools/orca/lib/j3d-licences`); keep them with any copy you pass on.
+- 3D models found through the Library belong to their authors; check each model's license.
+- J3D comes with **no warranty**. 3D printers get hot and move, so supervise your prints.
+- J3D is not affiliated with OrcaSlicer, FreeCAD, Flashforge, Creality or the model sites.

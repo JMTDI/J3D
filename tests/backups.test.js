@@ -15,7 +15,7 @@ const spools = await import('../server/spools.js');
 const history = await import('../server/history.js');
 const { replaceFiles } = await import('../server/jsonfile.js');
 const installers = await import('../server/installers.js');
-const { fetchInstaller, newer, pick, signed } = await import('../desktop/updates.js');
+const { fetchInstaller, newer, pick, published, signed } = await import('../desktop/updates.js');
 
 const saved = () => prefs.readPrefs().then(p => p.data['j3d-note']);
 
@@ -105,6 +105,23 @@ test('a newer installer for this kind of computer is picked, and only a signed o
   // the app's own key accepts none of these
   assert.equal(pick(files, { platform: 'win32', arch: 'x64', current: '0.1.0' }), null);
   assert.ok(newer('0.10.0', '0.9.0') && !newer('1.0.0', '1.0.0'));
+});
+
+test('GitHub releases offer signed installers, pre-releases too, but not drafts', async () => {
+  const signature = await installers.find('J3D-0.9.0-win-x64.exe');
+  const asset = name => ({ name, size: 1, browser_download_url: `https://github.example/${name}` });
+  const releases = [
+    { draft: true, assets: [asset('J3D-9.0.0-win-x64.exe'), asset('J3D-9.0.0-win-x64.exe.sig')] },
+    { prerelease: true, assets: [asset('J3D-0.9.0-win-x64.exe'), asset('J3D-0.9.0-win-x64.exe.sig'), asset('J3D-0.9.0-mac-arm64.dmg')] },
+  ];
+  const asked = [];
+  const request = async url => { asked.push(url); return Response.json(url.includes('api.github.com') ? releases : signature); };
+  const computer = { platform: 'win32', arch: 'x64', current: '0.8.0' };
+  const files = await published(request, computer);
+  assert.equal(asked.length, 2);
+  assert.equal(files[0].download, 'https://github.example/J3D-0.9.0-win-x64.exe');
+  assert.equal(pick(files, { ...computer, key: publicKey }).version, '0.9.0');
+  assert.deepEqual(await published(async () => new Response('', { status: 404 }), computer), []);
 });
 
 test('a download is kept only if it is the file that was signed', async () => {
