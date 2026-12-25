@@ -8,6 +8,7 @@ import * as catalog from './catalog.js';
 import { exportFile, fcStatus, importFile, meshFile, rpc, stopFreecad } from './fcsession.js';
 import { access, announce, reachable } from './access.js';
 import * as auth from './auth.js';
+import * as funnel from './funnel.js';
 import { prepareData } from './paths.js';
 import { isLocal, startDownloads, subscribe, take } from './downloads.js';
 import { readPrefs, writePrefs } from './prefs.js';
@@ -36,7 +37,7 @@ export function bridge() {
     let url;
     try { url = new URL('http://x' + req.url); } catch { return next(); }
     // lets the desktop app find J3D computers on the network; says nothing a network scan wouldn't
-    if (url.pathname === '/api/hello' && !reachable(req)) return json(res, 200, { app: 'j3d', name: hostname(), password: auth.enabled() });
+    if (url.pathname === '/api/hello' && !reachable(req) && !auth.funneled(req)) return json(res, 200, { app: 'j3d', name: hostname(), password: auth.enabled() });
     // with a password set, nothing at all is served to another device that hasn't given it
     if (await auth.gate(req, res, url.pathname)) return;
     if (!url.pathname.startsWith('/api/')) return next();
@@ -48,8 +49,15 @@ export function bridge() {
         if (req.method === 'POST') {
           if (!auth.here(req)) return json(res, 403, { error: 'Set the password on the computer running J3D' });
           await auth.setPassword(String(JSON.parse((await body(req)).toString() || '{}').password || ''));
+          await funnel.passwordChanged();
         }
         return json(res, 200, { on: auth.enabled(), here: auth.here(req) });
+      }
+      // the public address (Tailscale Funnel)
+      if (url.pathname === '/api/public') {
+        if (!auth.here(req)) return json(res, req.method === 'GET' ? 200 : 403, { here: false, error: 'The public address is switched on the computer running J3D' });
+        if (req.method === 'POST') await funnel.set(!!JSON.parse((await body(req)).toString() || '{}').on);
+        return json(res, 200, { here: true, ...await funnel.status() });
       }
       // alerts and print watcher, spools, print history
       if (await printjobs.handle(url, req, res, { body, json })) return;
@@ -260,8 +268,8 @@ export function bridge() {
   // `port` is read once listening; the monitor's timer and FreeCAD follow the server, so restarts leave neither behind
   const attach = (server, port) => {
     startDownloads();
-    server?.once('listening', () => { monitor.start(); backups.start(); announce(port()); });
-    server?.once('close', () => { monitor.stop(); backups.stop(); stopFreecad(); });
+    server?.once('listening', () => { monitor.start(); backups.start(); announce(port()); funnel.start(port()).catch(e => console.warn('[public address]', e.message)); });
+    server?.once('close', () => { monitor.stop(); backups.stop(); stopFreecad(); funnel.stop(); });
   };
   // before anything is served
   const prepare = () => { prepareData(); };

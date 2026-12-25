@@ -18,6 +18,7 @@ import { webSearch } from './websearch.js';
 import { autoName, bounds, download, flashforgeDetail, sendFlashforge, toGLB, toOBJ, toSTL } from './print.js';
 import { frameGate } from './redraw.js';
 import * as password from './password.js';
+import * as publicAddress from './public.js';
 import * as backups from './backups.js';
 import { PRINTERS, fetchPrinter, printerOf } from './printers.js';
 import * as transform from './transform.js';
@@ -513,8 +514,9 @@ $('send-gcode').onclick = () => {
     } catch (e) { toast('Printer error: ' + e.message, 6000); }
   });
 };
-$('settings').onclick = () => { $('settings-dlg').showModal(); password.show(); backups.show(); };
-password.init(toast);
+$('settings').onclick = () => { $('settings-dlg').showModal(); password.show(); publicAddress.show(); backups.show(); };
+password.init(toast, publicAddress.show);
+publicAddress.init(toast);
 backups.init(toast);
 $('settings-dlg').addEventListener('close', () => {
   saveSettings();

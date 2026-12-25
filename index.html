@@ -370,9 +370,13 @@
       <datalist id="ai-model-list"></datalist>
       <p class="muted" id="ai-msg">Settings are saved on the computer running J3D and shared with your other devices. Leave the URL blank to turn AI off.</p>
       <h4>Password</h4>
-      <label>Password for other devices <input id="pw-new" type="password" autocomplete="new-password" maxlength="200" placeholder="at least 6 characters" /></label>
+      <label>Password for other devices <input id="pw-new" type="password" autocomplete="new-password" maxlength="200" placeholder="at least 6 characters (12 for a public address)" /></label>
       <div class="two"><button id="pw-set" type="button">Set password</button><button id="pw-remove" type="button" class="danger" hidden>Remove</button></div>
       <p class="muted" id="pw-msg"></p>
+      <h4>Public address</h4>
+      <p class="muted">Use J3D from anywhere, through Tailscale Funnel.</p>
+      <div class="two"><button id="pub-on" type="button" disabled>Turn on</button><button id="pub-copy" type="button" hidden>Copy address</button></div>
+      <p class="muted" id="pub-msg"></p>
       <h4>Backups</h4>
       <div class="two"><button id="bk-now" type="button">Back up now</button><button id="bk-restore" type="button">Restore…</button></div>
       <p class="muted" id="bk-msg"></p>

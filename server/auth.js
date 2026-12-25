@@ -19,15 +19,19 @@ try { saved = JSON.parse(readFileSync(FILE, 'utf8')); } catch (e) {
 }
 
 export const enabled = () => !!saved;
+// long enough to stand between the internet and this computer
+export const strong = () => !!saved?.strong;
+// came over the public internet: Tailscale Funnel marks such requests, and drops the mark if a visitor sends it
+export const funneled = req => !!req.headers['tailscale-funnel-request'];
 // this computer itself; a proxy on it (tailscale serve) is someone else
-export const here = req => isLocal(req) && !/\.ts\.net(:\d+)?$/i.test(req.headers.host || '');
+export const here = req => isLocal(req) && !funneled(req) && !/\.ts\.net(:\d+)?$/i.test(req.headers.host || '');
 
 export async function setPassword(password) {
   if (!password) { saved = null; return rm(FILE, { force: true }); }
   if (password.length < 6 || password.length > 200) throw new Error('Use a password of 6 to 200 characters');
   const salt = randomBytes(16).toString('hex');
   // a new secret signs out every device
-  saved = { salt, hash: (await derive(password, salt, 32)).toString('hex'), secret: randomBytes(32).toString('hex') };
+  saved = { salt, hash: (await derive(password, salt, 32)).toString('hex'), secret: randomBytes(32).toString('hex'), strong: password.length >= 12 };
   await writeAtomic(FILE, JSON.stringify(saved));
 }
 
@@ -49,11 +53,12 @@ const who = req => {
 let tries = [];
 
 async function login(req, res, password) {
-  const address = who(req);
+  const address = who(req), outside = funneled(req);
   tries = tries.filter(t => Date.now() - t.at < 60000);
-  if (tries.length >= 30 || tries.filter(t => t.address === address).length >= 5) return reply(res, 429, { error: 'Too many tries. Wait a minute.' });
+  // counted apart, so guesses from the internet can't use up the tries of devices at home
+  if (tries.filter(t => t.outside === outside).length >= 30 || tries.filter(t => t.address === address).length >= 5) return reply(res, 429, { error: 'Too many tries. Wait a minute.' });
   // counted before the slow hash, so a burst can't all get in
-  tries.push({ address, at: Date.now() });
+  tries.push({ address, outside, at: Date.now() });
   if (!saved.hash || !same(await derive(String(password).slice(0, 200), saved.salt, 32), Buffer.from(saved.hash, 'hex'))) {
     return reply(res, 401, { error: 'Wrong password' });
   }
@@ -93,8 +98,9 @@ const NO_PASSWORD = PAGE(`<form><h1>J3D</h1><div>${UNSET}</div></form>`);
 const PUBLIC = /^\/(favicon\.svg|apple-touch-icon\.png|icon-\d+\.png|manifest\.webmanifest)$/;
 
 // J3D runs programs on this computer, so another device on the network is never served without a password. A proxy
-// on this computer (tailscale serve) connects from loopback: only your own tailnet reaches it.
-export const allowed = req => here(req) || (enabled() ? signedIn(req) : loopback(req.socket.remoteAddress));
+// on this computer (tailscale serve) connects from loopback: only your own tailnet reaches it. A public (funnel)
+// request is never let in without one.
+export const allowed = req => here(req) || (enabled() ? signedIn(req) : !funneled(req) && loopback(req.socket.remoteAddress));
 
 // Runs before everything else the server does. Returns true when it has answered the request.
 export async function gate(req, res, pathname) {

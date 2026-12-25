@@ -22,10 +22,11 @@ export function show() {
   ask().then(draw, e => { $('pw-msg').textContent = e.message; });
 }
 
-export function init(toast) {
+export function init(toast, changed) {
   const save = async password => {
     try {
       draw(await ask(password));
+      changed();
       $('pw-new').value = '';
       toast(password ? 'Password set. Other devices have to sign in' : 'Password removed');
     } catch (e) { $('pw-msg').textContent = e.message; }

@@ -1,6 +1,6 @@
 {
   "name": "j3d",
-  "version": "0.6.4",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "Design, prepare and print 3D models",
