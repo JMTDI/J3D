@@ -61,6 +61,10 @@ jobs:
       - run: npm run tools && rm -rf vendor-tools/downloads
       - run: npm run dist
       - run: node scripts/smoke-desktop.mjs
-      - run: ls -l release && gh release upload "${{ needs.release.outputs.tag }}" ${{ matrix.files }} --clobber
+      # only this step sees the key; the app refuses an update without a matching signature
+      - run: node scripts/sign-installers.mjs
+        env:
+          J3D_SIGNING_KEY: ${{ secrets.J3D_SIGNING_KEY }}
+      - run: ls -l release && gh release upload "${{ needs.release.outputs.tag }}" ${{ matrix.files }} release/*.sig --clobber
         env:
           GH_TOKEN: ${{ github.token }}

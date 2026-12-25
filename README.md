@@ -93,7 +93,9 @@ Environment: `J3D_FREECAD` (AppImage), `J3D_FREECAD_ROOT` / `J3D_FREECADCMD` (an
 
 **Backups:** once a day, if something changed, J3D copies your settings, profiles, spools, print history and alert settings to `j3d-backups` beside the data folder (or `J3D_BACKUPS`), keeping 30. Settings → *Backups* has **Back up now** and **Restore…** (on the computer running J3D only; what you have is backed up first, and the password is left as it is). They hold your API keys. They are on the same disk, so point `J3D_BACKUPS` at another drive to survive a disk failure. `~/J3D-projects` is not included.
 
-**Update notices (desktop app):** the app looks for a newer installer in `~/J3D-installers` (or `J3D_INSTALLERS`) on this computer and on the one chosen under *Network → Use J3D on another computer*, a few seconds after starting and every six hours (**Help → Check for updates**). It offers to download it; you then open it. So put new installers in that folder on your main computer.
+**Update notices (desktop app):** the app looks for a newer installer in `~/J3D-installers` (or `J3D_INSTALLERS`) on this computer and on the one chosen under *Network → Use J3D on another computer*, a few seconds after starting and every six hours (**Help → Check for updates**). It offers to download it; you then open it. So put new installers, **each with its `.sig` file**, in that folder on your main computer.
+
+Because that connection is plain http, the app trusts only installers carrying a valid signature, made when GitHub built them with the `J3D_SIGNING_KEY` repository secret; anything else is ignored, and a download that doesn't match its signature is deleted. Installers built with `npm run dist` are unsigned and are not offered as updates. If the secret is lost, make a new Ed25519 pair, put the public half in `desktop/updates.js` and install that version by hand.
 
 ## Advanced FreeCAD / Orca integration
 

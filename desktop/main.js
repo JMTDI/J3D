@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PORT, addresses, discover, hello, normalize } from './discover.js';
-import { newer, pick } from './updates.js';
+import { fetchInstaller, newer, pick } from './updates.js';
 
 const here = name => fileURLToPath(new URL(name, import.meta.url));
 const settingsFile = () => join(app.getPath('userData'), 'desktop.json');
@@ -152,8 +152,6 @@ ipcMain.handle('connect', async (e, address) => {
   if (!url) return 'That is not an address. Try something like 192.168.1.20';
   if (!await hello(url, 5000)) return `No J3D answers at ${url}. Check that sharing is turned on there.`;
   settings.remote = url;
-  // where to look for updates, even after switching back
-  settings.updatesFrom = url;
   save();
   picker.close();
   open();
@@ -161,11 +159,16 @@ ipcMain.handle('connect', async (e, address) => {
 });
 
 // ---- updates ----
-// A newer installer on the J3D in use, or one used before: the project is private, so your own computer is where
-// updates come from. Fetched with the window's sign-in, for a J3D that has a password.
+// A newer installer on this computer's J3D or the one in use: the project is private, so your own computer is where
+// updates come from. Only installers signed when they were built are offered (updates.js). Fetched with the window's
+// sign-in, for a J3D that has a password.
+let downloading = false;
+
 async function checkForUpdate(asked) {
+  if (downloading) return;
   let best = null;
-  for (const url of new Set([settings.remote, settings.updatesFrom, localUrl].filter(Boolean))) {
+  // only where J3D is being used now: an address from an earlier network is never asked again
+  for (const url of new Set([settings.remote, localUrl].filter(Boolean))) {
     try {
       const r = await net.fetch(url + '/api/installers', { signal: AbortSignal.timeout(5000) });
       if (!r.ok) continue;
@@ -183,7 +186,21 @@ async function checkForUpdate(asked) {
     buttons: ['Download', 'Later', 'Skip this version'], cancelId: 1,
   });
   if (response === 2) { settings.skipped = best.version; save(); }
-  if (response === 0 && win) win.webContents.downloadURL(`${best.url}/api/installers/${best.name}`);
+  if (response === 0) await download(best);
+}
+
+async function download(found) {
+  downloading = true;
+  try {
+    const path = await fetchInstaller(url => net.fetch(url), found.url, found, app.getPath('downloads'), done => win?.setProgressBar(done));
+    // shown in its folder, ready to open
+    shell.showItemInFolder(path);
+  } catch (e) {
+    dialog.showErrorBox('The update was not downloaded', e.message);
+  } finally {
+    downloading = false;
+    win?.setProgressBar(-1);
+  }
 }
 
 function buildMenu() {
@@ -218,10 +235,6 @@ else {
     session.defaultSession.setPermissionRequestHandler((wc, permission, done) => done(allowed.has(permission) && originOf(wc.getURL()) === shown));
     open();
     app.on('activate', () => { if (!win) open(); });
-    // a saved installer is shown in its folder, ready to open
-    session.defaultSession.on('will-download', (_, item) => {
-      if (/^J3D-\d/.test(item.getFilename())) item.once('done', (e, state) => { if (state === 'completed') shell.showItemInFolder(item.getSavePath()); });
-    });
     const check = () => busy.then(() => checkForUpdate(false)).catch(e => console.warn('[updates]', e.message));
     setTimeout(check, 10000);
     setInterval(check, 6 * 3600e3);

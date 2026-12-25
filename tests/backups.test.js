@@ -1,6 +1,7 @@
 // Daily backups and putting one back, and finding a newer desktop installer.
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { sandbox } from './helpers.js';
@@ -12,7 +13,7 @@ const backups = await import('../server/backups.js');
 const prefs = await import('../server/prefs.js');
 const spools = await import('../server/spools.js');
 const installers = await import('../server/installers.js');
-const { newer, pick } = await import('../desktop/updates.js');
+const { fetchInstaller, newer, pick, signed } = await import('../desktop/updates.js');
 
 const saved = () => prefs.readPrefs().then(p => p.data['j3d-note']);
 
@@ -46,21 +47,47 @@ test('a backup puts settings and spools back, and keeps what was there first', a
   await assert.rejects(backups.restore('../data'), /no longer there/);
 });
 
-test('a newer installer for this kind of computer is picked', async () => {
+// a signed installer as CI makes it, with a key of the test's own
+const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+const release = (name, contents = 'x', key = privateKey) => {
+  writeFileSync(join(process.env.J3D_INSTALLERS, name), contents);
+  const sha512 = createHash('sha512').update(contents).digest('hex');
+  writeFileSync(join(process.env.J3D_INSTALLERS, name + '.sig'), JSON.stringify({ sha512, signature: sign(null, signed(name, sha512), key).toString('base64') }));
+};
+
+test('a newer installer for this kind of computer is picked, and only a signed one', async () => {
   process.env.J3D_INSTALLERS = join(home, 'installers');
   mkdirSync(process.env.J3D_INSTALLERS);
-  for (const name of ['J3D-0.3.0-linux-amd64.deb', 'J3D-0.10.0-linux-x86_64.AppImage', 'J3D-0.9.0-linux-x86_64.AppImage', 'J3D-0.9.0-mac-arm64.dmg', 'J3D-0.9.0-win-x64.exe', 'secret.txt']) {
-    writeFileSync(join(process.env.J3D_INSTALLERS, name), 'x');
-  }
+  for (const name of ['J3D-0.3.0-linux-amd64.deb', 'J3D-0.10.0-linux-x86_64.AppImage', 'J3D-0.9.0-linux-x86_64.AppImage', 'J3D-0.9.0-mac-arm64.dmg', 'J3D-0.9.0-win-x64.exe']) release(name);
+  writeFileSync(join(process.env.J3D_INSTALLERS, 'secret.txt'), 'x');
+  // what an impostor could put up: unsigned, signed by someone else, or a genuine signature under a higher version
+  writeFileSync(join(process.env.J3D_INSTALLERS, 'J3D-99.0.0-win-x64.exe'), 'x');
+  release('J3D-98.0.0-win-x64.exe', 'evil', generateKeyPairSync('ed25519').privateKey);
+  writeFileSync(join(process.env.J3D_INSTALLERS, 'J3D-97.0.0-win-x64.exe'), 'x');
+  writeFileSync(join(process.env.J3D_INSTALLERS, 'J3D-97.0.0-win-x64.exe.sig'), readFileSync(join(process.env.J3D_INSTALLERS, 'J3D-0.9.0-win-x64.exe.sig')));
+
   const files = await installers.list();
-  assert.equal(files.length, 5);
+  assert.equal(files.length, 8);
   await assert.rejects(installers.find('secret.txt'));
   await assert.rejects(installers.find('../installers/secret.txt'));
-  const on = (platform, arch, current, appImage) => pick(files, { platform, arch, current, appImage })?.name;
+  const on = (platform, arch, current, appImage) => pick(files, { platform, arch, current, appImage, key: publicKey })?.name;
   assert.equal(on('linux', 'x64', '0.3.0', true), 'J3D-0.10.0-linux-x86_64.AppImage');
   assert.equal(on('linux', 'x64', '0.2.0', false), 'J3D-0.3.0-linux-amd64.deb');
   assert.equal(on('darwin', 'arm64', '0.3.0'), 'J3D-0.9.0-mac-arm64.dmg');
   assert.equal(on('darwin', 'x64', '0.3.0'), undefined);
+  assert.equal(on('win32', 'x64', '0.8.0'), 'J3D-0.9.0-win-x64.exe');
   assert.equal(on('win32', 'x64', '0.9.0'), undefined);
+  // the app's own key accepts none of these
+  assert.equal(pick(files, { platform: 'win32', arch: 'x64', current: '0.1.0' }), null);
   assert.ok(newer('0.10.0', '0.9.0') && !newer('1.0.0', '1.0.0'));
+});
+
+test('a download is kept only if it is the file that was signed', async () => {
+  const found = pick(await installers.list(), { platform: 'win32', arch: 'x64', current: '0.8.0', key: publicKey });
+  const folder = join(home, 'downloads');
+  mkdirSync(folder);
+  const serving = text => () => new Response(text);
+  await assert.rejects(fetchInstaller(serving('something else'), 'http://pc', found, folder), /not the installer that was signed/);
+  assert.deepEqual(readdirSync(folder), []);
+  assert.equal(readFileSync(await fetchInstaller(serving('x'), 'http://pc', found, folder), 'utf8'), 'x');
 });
