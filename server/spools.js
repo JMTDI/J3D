@@ -38,7 +38,8 @@ export function remove(id) {
 
 export function assign(printerId, slot, spoolId) {
   const key = text(printerId, 40), n = Math.round(+slot);
-  if (!/^\w+$/.test(key) || !(n >= 1 && n <= 4)) throw new Error('unknown printer slot');
+  // "__proto__" or "constructor" would name something every object has, and writing there would change them all
+  if (!/^\w+$/.test(key) || key in Object.prototype || !(n >= 1 && n <= 4)) throw new Error('unknown printer slot');
   return store.update(d => {
     if (spoolId && !d.spools.some(s => s.id === spoolId)) throw new Error('unknown spool');
     // a roll can only be loaded in one place

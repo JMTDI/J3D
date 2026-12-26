@@ -16,14 +16,22 @@ import * as printjobs from './printjobs.js';
 import * as monitor from './monitor.js';
 import * as backups from './backups.js';
 import * as installers from './installers.js';
+import { claim, send } from './outbound.js';
 import { createReadStream } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { pipeline } from 'node:stream/promises';
 
+// SHA-256 of the script in index.html that sets the theme before the page is drawn (the desktop app's package has no
+// index.html to read it from; tests/serve.test.js keeps the two in step)
+const THEME_HASH = 'ir4AftRKPW5R0BECIUQawA9fcK5aFRtY8/+1kvGAI3c=';
+
 // The server's side of J3D, used by the Vite dev/preview server and by server/serve.js (the desktop app): browsers
 // can't talk to Flashforge's HTTP API (no CORS), run a slicer or run FreeCAD, so these endpoints do it here.
 export function bridge() {
+  // whatever text ends up in a page, no script runs but J3D's own files and the two inline ones named here (the
+  // theme in index.html and the sign-in page's); and nothing may frame J3D, to have its buttons pressed unseen
+  const csp = `script-src 'self' 'wasm-unsafe-eval' 'sha256-${THEME_HASH}' ${auth.SIGN_IN_HASH}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`;
   const body = req => new Promise((res, rej) => {
     const c = [];
     req.on('data', d => c.push(d)).on('end', () => res(Buffer.concat(c))).on('error', rej);
@@ -31,13 +39,18 @@ export function bridge() {
   const json = (res, code, obj) => { res.statusCode = code; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(obj)); };
   // whole addresses only: a name like 10.example.com or a path smuggled into "ip" must not get through
   const priv = /^((10|127)(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}|[\w-]+\.local|localhost)$/;
+  // For what only this computer may do: J3D's own page sends an Origin with a POST (access() has checked that it
+  // matches), and the requests J3D makes for a caller (the AI, an alert test) send none.
+  const fromPage = req => req.method !== 'POST' || !!req.headers.origin;
 
   const handler = async (req, res, next) => {
+    res.setHeader('Content-Security-Policy', csp);
     // parsed against a fixed origin: a path starting with // would otherwise be read as a host, and throw
     let url;
     try { url = new URL('http://x' + req.url); } catch { return next(); }
-    // lets the desktop app find J3D computers on the network; says nothing a network scan wouldn't
-    if (url.pathname === '/api/hello' && !reachable(req) && !outside(req)) return json(res, 200, { app: 'j3d', name: hostname(), password: auth.enabled() });
+    // lets the desktop app find J3D computers on the network; says nothing a network scan wouldn't. From the internet
+    // (the public address) it only says that this is J3D, so the app knows to show the sign-in page.
+    if (url.pathname === '/api/hello' && !reachable(req)) return json(res, 200, outside(req) ? { app: 'j3d' } : { app: 'j3d', name: hostname(), password: auth.enabled() });
     // with a password set, nothing at all is served to another device that hasn't given it
     if (await auth.gate(req, res, url.pathname)) return;
     if (!url.pathname.startsWith('/api/')) return next();
@@ -47,7 +60,7 @@ export function bridge() {
     try {
       if (url.pathname === '/api/password') {
         if (req.method === 'POST') {
-          if (!auth.here(req)) return json(res, 403, { error: 'Set the password on the computer running J3D' });
+          if (!auth.here(req) || !fromPage(req)) return json(res, 403, { error: 'Set the password on the computer running J3D' });
           await auth.setPassword(String(JSON.parse((await body(req)).toString() || '{}').password || ''));
           await tunnel.passwordChanged();
         }
@@ -55,7 +68,7 @@ export function bridge() {
       }
       // the public address (Tailscale Funnel, Cloudflare or zrok)
       if (url.pathname === '/api/public') {
-        if (!auth.here(req)) return json(res, req.method === 'GET' ? 200 : 403, { here: false, error: 'The public address is switched on the computer running J3D' });
+        if (!auth.here(req) || !fromPage(req)) return json(res, req.method === 'GET' ? 200 : 403, { here: false, error: 'The public address is switched on the computer running J3D' });
         if (req.method === 'POST') {
           const want = JSON.parse((await body(req)).toString() || '{}');
           await tunnel.set(!!want.on, want.provider && String(want.provider), String(want.token || '').trim());
@@ -66,7 +79,7 @@ export function bridge() {
       if (await printjobs.handle(url, req, res, { body, json })) return;
       if (url.pathname.startsWith('/api/backups')) {
         // they hold API keys and replace the settings, so only the computer running J3D
-        if (!auth.here(req)) return json(res, req.method === 'GET' ? 200 : 403, { here: false, error: 'Backups are managed on the computer running J3D' });
+        if (!auth.here(req) || !fromPage(req)) return json(res, req.method === 'GET' ? 200 : 403, { here: false, error: 'Backups are managed on the computer running J3D' });
         if (url.pathname === '/api/backups/restore' && req.method === 'POST') await backups.restore(String(JSON.parse((await body(req)).toString() || '{}').id || ''));
         else if (req.method === 'POST' && !await backups.backUp()) return json(res, 200, { here: true, error: 'There is nothing to back up yet' });
         return json(res, 200, { here: true, folder: backups.DIR, backups: await backups.list() });
@@ -97,7 +110,7 @@ export function bridge() {
           return res.end(await readFile(path));
         } finally { rm(path, { force: true }); }
       }
-      if (url.pathname.startsWith('/api/downloads/') && !isLocal(req)) return json(res, 403, { error: 'the download watcher only works on the computer running J3D' });
+      if (url.pathname.startsWith('/api/downloads/') && (!isLocal(req) || !fromPage(req))) return json(res, 403, { error: 'the download watcher only works on the computer running J3D' });
       if (url.pathname === '/api/downloads/events') return subscribe(req, res);
       if (url.pathname === '/api/downloads/take' && req.method === 'POST') {
         const f = await take(url.searchParams.get('id') || '');
@@ -124,7 +137,7 @@ export function bridge() {
         const arm = ms => { clearTimeout(timer); timer = setTimeout(() => ac.abort(new Error('the AI model stopped answering')), ms); };
         arm(get ? 30000 : 240000);
         try {
-          const r = await fetch(a.url.replace(/\/$/, '') + String(a.path || '/chat/completions'), {
+          const r = await send(a.url.replace(/\/$/, '') + String(a.path || '/chat/completions'), {
             method: get ? 'GET' : 'POST', signal: ac.signal,
             headers: { ...(get ? {} : { 'Content-Type': 'application/json' }), ...(a.key ? { Authorization: `Bearer ${a.key}` } : {}) },
             body: get ? undefined : JSON.stringify(a.body ?? {}),
@@ -233,7 +246,7 @@ export function bridge() {
         const timeout = AbortSignal.timeout(120000);
 
         if (url.pathname.endsWith('/detail')) {
-          const r = await fetch(`${base}/detail`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(auth), signal: timeout });
+          const r = await send(`${base}/detail`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(auth), signal: timeout });
           return json(res, 200, await r.json());
         }
         if (url.pathname.endsWith('/control') && req.method === 'POST') {
@@ -241,7 +254,7 @@ export function bridge() {
           const payload = act === 'light' ? { cmd: 'lightControl_cmd', args: { status: q.get('value') === 'open' ? 'open' : 'close' } }
             : ['pause', 'continue', 'cancel'].includes(act) ? { cmd: 'jobCtl_cmd', args: { jobID: '', action: act } } : null;
           if (!payload) return json(res, 400, { error: 'unknown command' });
-          const r = await fetch(`${base}/control`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...auth, payload }), signal: timeout });
+          const r = await send(`${base}/control`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...auth, payload }), signal: timeout });
           return json(res, 200, await r.json());
         }
         if (url.pathname.endsWith('/upload') && req.method === 'POST') {
@@ -249,7 +262,7 @@ export function bridge() {
           const name = (q.get('name') || 'j3d.gcode').replace(/[^\w.\- ]/g, '_');
           const form = new FormData();
           form.append('gcodeFile', new Blob([data]), name);
-          const r = await fetch(`${base}/uploadGcode`, {
+          const r = await send(`${base}/uploadGcode`, {
             method: 'POST', signal: timeout, body: form,
             headers: {
               ...auth, fileSize: String(data.length), printNow: q.get('print') === '1' ? 'true' : 'false',
@@ -266,11 +279,12 @@ export function bridge() {
       json(res, 404, { error: 'not found' });
     } catch (e) { json(res, 502, { error: e.message }); }
   };
-  // the live-reload websocket never reaches the middleware, yet it can read the app's files: same password rule
-  const guardSocket = s => s.httpServer?.prependListener('upgrade', (req, socket) => { if (!auth.allowed(req)) socket.destroy(); });
+  // the live-reload websocket never reaches the middleware, yet it can read the app's files: same Host and password rules
+  const guardSocket = s => s.httpServer?.prependListener('upgrade', (req, socket) => { if (reachable(req) || !auth.allowed(req)) socket.destroy(); });
   // `port` is read once listening; the monitor's timer and FreeCAD follow the server, so restarts leave neither behind
   const attach = (server, port) => {
     startDownloads();
+    claim(server);
     server?.once('listening', () => { monitor.start(); backups.start(); announce(port()); tunnel.attach(server, port()).catch(e => console.warn('[public address]', e.message)); });
     server?.once('close', () => { monitor.stop(); backups.stop(); stopFreecad(); tunnel.stop(); });
   };

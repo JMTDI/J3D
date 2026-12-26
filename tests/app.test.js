@@ -61,11 +61,15 @@ describe('the app', { skip, timeout: 600000 }, () => {
       if (m.id) waiting.get(m.id)?.(m);
       if (m.method === 'Page.fileChooserOpened') chooser = m.params;
       if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+      if (m.method === 'Runtime.bindingCalled') errors.push(`blocked by the Content-Security-Policy: ${m.params.payload}`);
     };
     send = (method, params = {}) => new Promise(r => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
     run = async expression => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.result.value;
     await send('Runtime.enable');
     await send('Page.enable');
+    // what the policy blocks throws nothing, so it is collected with the errors
+    await send('Runtime.addBinding', { name: 'blocked' });
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `addEventListener('securitypolicyviolation', e => window.blocked(e.violatedDirective + ' ' + e.blockedURI))` });
     await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
     // software rendering at full frame rate would take the whole machine
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), 100);
@@ -109,6 +113,28 @@ describe('the app', { skip, timeout: 600000 }, () => {
     assert.deepEqual(errors, []);
   });
 
+  test('what a sliced file says is shown as text, and could not run anyway', async () => {
+    // imported names and custom G-code are copied into the G-code the result is read from
+    const markup = '<img src=x onerror="window.injected=1">';
+    const gcode = [`; estimated printing time (normal mode) = ${markup}`, ';LAYER_CHANGE', ';TYPE:Outer wall', 'G1 X10 Y10 Z0.2', 'G1 X30 Y10 E1', ''].join('\n');
+    await run(`window.realFetch = fetch; window.fetch = (u, o) => u === '/api/slice' ? Promise.resolve(new Response(${JSON.stringify(gcode)})) : realFetch(u, o);
+      document.querySelector('#tabs button[data-ws=prepare]').click(); document.getElementById('slice').click()`);
+    try {
+      await waitFor(() => run(`/Time/.test(document.getElementById('stats').textContent)`), 20);
+      assert.ok((await run(`document.getElementById('stats').textContent`)).includes(markup));
+      assert.equal(await run(`document.querySelectorAll('#stats img').length`), 0);
+      assert.deepEqual(errors, []);
+      // were markup to get in somewhere else, the page's policy would still not let it run
+      await run(`document.body.insertAdjacentHTML('beforeend', '<button id="sneaky" onclick="window.injected=1"></button>'); sneaky.click(); sneaky.remove()`);
+      await waitFor(() => errors.length, 10);
+      assert.match(errors[0], /Content-Security-Policy: script-src/);
+      assert.equal(await run(`window.injected`), undefined);
+      errors.length = 0;
+    } finally {
+      await run(`window.fetch = window.realFetch; document.getElementById('vp-model').click()`);
+    }
+  });
+
   test('with a password, the live-reload websocket is closed to other devices', async () => {
     // a raw handshake, as a device that never signed in would send it
     const answer = from => new Promise(done => {
@@ -130,8 +156,10 @@ describe('the app', { skip, timeout: 600000 }, () => {
     }
   });
 
-  test('the AI chat builds what it can, and a message can be copied, edited or tried again', async () => {
+  test('the AI chat builds what it can, asks before running code, and a message can be copied, edited or tried again', async () => {
     const reply = JSON.stringify({ say: 'Made a block.', steps: [{ tool: 'add', args: { kind: 'box', name: 'Block' } }, { tool: 'wobble', args: {} }] });
+    const code = "doc.addObject('Part::Box', 'ByCode')";
+    const scripted = JSON.stringify({ say: 'Done.', steps: [{ tool: 'exec', args: { code } }] });
     let asked = 0;
     // an AI that always gets a step wrong, and sometimes runs out of room mid-reply
     const ai = createServer((req, res) => {
@@ -141,7 +169,7 @@ describe('the app', { skip, timeout: 600000 }, () => {
         if (!request) return res.end('{"data":[]}');
         asked++;
         res.setHeader('Content-Type', 'text/event-stream');
-        const content = request.includes('cut short') ? reply.slice(0, reply.indexOf('wobble')) : reply;
+        const content = request.includes('with code') ? scripted : request.includes('cut short') ? reply.slice(0, reply.indexOf('wobble')) : reply;
         res.end(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`);
       });
     });
@@ -177,6 +205,22 @@ describe('the app', { skip, timeout: 600000 }, () => {
       assert.match(mine, /cut short/);
       assert.match(answer, /1 step .*Try again/);
       assert.equal(await objects(), 1);
+
+      // code from the model is shown, and runs only if allowed
+      const shown = () => waitFor(() => run(`document.querySelector('dialog.fc-dlg pre')?.textContent`), 60);
+      const choose = label => run(`[...document.querySelectorAll('dialog.fc-dlg button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
+      await send('make it with code');
+      assert.equal(await shown(), code);
+      await choose('Don’t run');
+      await answered(10);
+      assert.match((await chat()).at(-1), /code was not run/);
+      assert.equal(await objects(), 1);
+      await run(`[...document.querySelectorAll('.fc-ai-log [data-act=retry]')].at(-1).click()`);
+      await shown();
+      await choose('Run code');
+      await answered(11);
+      assert.equal(await objects(), 2);
+      assert.deepEqual(errors, []);
     } finally {
       ai.close(); ai.closeAllConnections();
       await run(`document.querySelector('.fc-ai-head [data-a=close]').click(); document.getElementById('ai-url').value = ''; document.querySelector('#tabs button[data-ws=prepare]').click()`);
@@ -336,5 +380,25 @@ describe('the app', { skip, timeout: 600000 }, () => {
     // every frame would be about 30 in this time; idle is four a second at most
     assert.ok(idle > 0 && idle <= 15, `${idle} draws in three seconds`);
     assert.deepEqual(errors, []);
+  });
+
+  test('another device signs in on the sign-in page, under the same policy', async () => {
+    const password = p => run(`fetch('/api/password', { method: 'POST', body: JSON.stringify({ password: '${p}' }) }).then(r => r.status)`);
+    assert.equal(await password('correct horse'), 200);
+    // from here on the browser looks like a device that came through a proxy
+    await send('Network.enable');
+    await send('Network.setExtraHTTPHeaders', { headers: { 'X-Forwarded-For': '10.1.1.1' } });
+    try {
+      await send('Page.reload');
+      await sleep(1000);
+      await waitFor(() => run(`!!document.querySelector('input[name=password]')`), 30);
+      await run(`document.querySelector('input[name=password]').value = 'correct horse'; document.querySelector('form').requestSubmit()`);
+      await sleep(1000);
+      await waitFor(async () => errors.length || run(`!!window.__fc && window.__fc.state.ready`), 180);
+      assert.deepEqual(errors, []);
+    } finally {
+      await send('Network.setExtraHTTPHeaders', { headers: {} });
+      assert.equal(await password(''), 200);
+    }
   });
 });

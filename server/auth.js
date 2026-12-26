@@ -1,6 +1,6 @@
 // The password for other devices. Nothing on the network is served until one is set, and only the computer running
 // J3D can set or remove it, so forgetting it never locks you out: that computer is not asked.
-import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -42,25 +42,29 @@ function signedIn(req) {
 }
 
 const loopback = a => /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(a || '');
-// only a proxy on this computer (tailscale serve) may say whom it is asking for; anyone else could make it up
+// only a proxy on this computer may say whom it is asking for; anyone else could make it up. Cf-Connecting-Ip counts
+// only where the tunnels arrive, and tunnel.js drops it there unless the tunnel is Cloudflare's
 const who = req => {
-  const from = req.socket.remoteAddress, via = loopback(from) && (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']);
+  const from = req.socket.remoteAddress;
+  const via = loopback(from) && ((req.socket.j3dOutside && req.headers['cf-connecting-ip']) || req.headers['x-forwarded-for']);
   return String(via || from).split(',').pop().trim();
 };
 // wrong guesses: five a minute from one address, thirty from all of them together
 let tries = [];
 
 async function login(req, res, password) {
-  const address = who(req), stranger = outside(req);
+  // only what arrives by this computer's proxies can be from the internet
+  const address = who(req), stranger = outside(req) && loopback(req.socket.remoteAddress);
+  // counted apart, so guesses from the internet can't use up the tries of devices at home, whatever address they claim
+  const mine = t => t.address === address && t.stranger === stranger;
   tries = tries.filter(t => Date.now() - t.at < 60000);
-  // counted apart, so guesses from the internet can't use up the tries of devices at home
-  if (tries.filter(t => t.stranger === stranger).length >= 30 || tries.filter(t => t.address === address).length >= 5) return reply(res, 429, { error: 'Too many tries. Wait a minute.' });
+  if (tries.filter(t => t.stranger === stranger).length >= 30 || tries.filter(mine).length >= 5) return reply(res, 429, { error: 'Too many tries. Wait a minute.' });
   // counted before the slow hash, so a burst can't all get in
   tries.push({ address, stranger, at: Date.now() });
   if (!saved.hash || !same(await derive(String(password).slice(0, 200), saved.salt, 32), Buffer.from(saved.hash, 'hex'))) {
     return reply(res, 401, { error: 'Wrong password' });
   }
-  tries = tries.filter(t => t.address !== address);
+  tries = tries.filter(t => !mine(t));
   const expires = Math.floor(Date.now() / 1000) + AGE;
   const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE}=${expires}.${sign(expires)}; Path=/; Max-Age=${AGE}; HttpOnly; SameSite=Strict${secure}`);
@@ -85,9 +89,12 @@ input,button{font:inherit;font-size:16px;padding:10px;border-radius:8px;border:1
 button{background:#6d4aff;border-color:#6d4aff;color:#fff}p{margin:0;color:#ff6b6b;min-height:1.3em}</style>
 ${body}</html>`;
 
+const SIGN_IN_SCRIPT = `document.querySelector('form').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:e.target.password.value})});
+if(r.ok)location.reload();else document.querySelector('p').textContent=(await r.json().catch(()=>({}))).error||'Could not sign in'}`;
 const SIGN_IN = PAGE(`<form><h1>J3D</h1><input type="password" name="password" placeholder="Password" autocomplete="current-password" required autofocus><button>Sign in</button><p></p></form>
-<script>document.querySelector('form').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:e.target.password.value})});
-if(r.ok)location.reload();else document.querySelector('p').textContent=(await r.json().catch(()=>({}))).error||'Could not sign in'}</script>`);
+<script>${SIGN_IN_SCRIPT}</script>`);
+// for the Content-Security-Policy, which otherwise lets no inline script run
+export const SIGN_IN_HASH = `'sha256-${createHash('sha256').update(SIGN_IN_SCRIPT).digest('base64')}'`;
 
 const UNSET = 'Set a password first: on the computer running J3D, open Settings → Password for other devices. Then reload this page.';
 const NO_PASSWORD = PAGE(`<form><h1>J3D</h1><div>${UNSET}</div></form>`);

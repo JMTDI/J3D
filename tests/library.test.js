@@ -1,6 +1,11 @@
-// The model library's server side: Cults3D results, and which downloaded ZIPs are picked up.
+// The model library's server side: Cults3D results, fetching from public addresses only, and which downloaded ZIPs
+// are picked up.
 import assert from 'node:assert/strict';
+import dns from 'node:dns';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
+import { BlockList } from 'node:net';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { sandbox, waitFor } from './helpers.js';
@@ -28,6 +33,22 @@ test('Cults3D needs a key, and its results become library cards', async t => {
   assert.deepEqual(await library.search('cults3d', 'benchy', 2, { cults3d: 'dXNlcjprZXk=' }), [
     { provider: 'cults3d', id: 'benchy', name: 'Benchy', thumb: 'https://images.example/b.jpg', author: 'maker', url: 'https://cults3d.com/en/3d-model/art/benchy', likes: 3 },
   ]);
+});
+
+test('a model is fetched from the address that was checked, not wherever its name points a moment later', async t => {
+  // 127.0.0.2 plays a public address, 127.0.0.1 a device on the local network
+  const answer = (text, host, port) => new Promise(done => { const s = createServer((req, res) => res.end(text)).listen(port, host, () => done(s)); });
+  const outside = await answer('checked', '127.0.0.2', 0);
+  const { port } = outside.address();
+  const inside = await answer('inside', '127.0.0.1', port);
+  const check = BlockList.prototype.check;
+  t.mock.method(BlockList.prototype, 'check', function (address, type) { return address !== '127.0.0.2' && check.call(this, address, type); });
+  // the name answers with the first while it is being checked, and with the second from then on
+  t.mock.method(dns.promises, 'lookup', async () => [{ address: '127.0.0.2', family: 4 }]);
+  t.mock.method(dns, 'lookup', (host, options, done) => (options.all ? done(null, [{ address: '127.0.0.1', family: 4 }]) : done(null, '127.0.0.1', 4)));
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); outside.close(); inside.close(); });
+  assert.equal(String((await library.download(`http://rebind.test:${port}/part.stl`)).buf), 'checked');
 });
 
 // a ZIP holding one empty file of the given name

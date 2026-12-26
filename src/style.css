@@ -510,6 +510,7 @@ body[data-ws=cad] #fc {
 dialog.fc-dlg { background: var(--panel); color: var(--text); border: 1px solid var(--line2); border-radius: 3px; padding: 20px; width: min(440px, calc(100vw - 28px)); --fc-line: var(--line); --fc-muted: var(--muted); --fc-card2: var(--panel2); --fc-accent: var(--accent); --fc-accent2: var(--accent-text); }
 dialog.fc-dlg.wide { width: min(560px, calc(100vw - 28px)); }
 .fc-dlg h3 { margin: 0 0 12px; font-size: 17px; }
+.fc-dlg pre { margin: 10px 0 0; max-height: 46dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--field); border: 1px solid var(--fc-line); border-radius: 3px; padding: 8px 10px; font-size: 12px; }
 .fc-dlg button { font: inherit; color: var(--text); background: var(--fc-card2); border: 1px solid var(--fc-line); border-radius: 3px; padding: 0 14px; min-height: 42px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
 .fc-dlg button.on { background: var(--fc-accent); border-color: var(--fc-accent); color: #fff; }
 .fc-dlg input { font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--fc-line); border-radius: 3px; padding: 0 10px; min-height: 40px; font-size: 16px; }

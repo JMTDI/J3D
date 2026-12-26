@@ -3,6 +3,7 @@
 // whose outcome is still unknown.
 import { randomBytes } from 'node:crypto';
 import { jsonFile } from './jsonfile.js';
+import { send } from './outbound.js';
 import { readPrefs } from './prefs.js';
 import * as history from './history.js';
 import * as watcher from './watcher.js';
@@ -27,7 +28,8 @@ export async function printers() {
   const { data } = await readPrefs();
   let fleet = [];
   try { fleet = JSON.parse(data['j3d-fleet']).printers || []; } catch { /* no printers saved yet */ }
-  return fleet.filter(p => p?.['pr-type'] === 'flashforge' && p['pr-serial'] && LAN_HOST.test(hostOf(p['pr-url'])))
+  // an id like "__proto__" would have the watcher write its notes onto every object there is
+  return fleet.filter(p => p?.['pr-type'] === 'flashforge' && p['pr-serial'] && LAN_HOST.test(hostOf(p['pr-url'])) && !(String(p.id) in Object.prototype))
     .map(p => ({ id: String(p.id), name: String(p.name || 'Printer').slice(0, 60), host: hostOf(p['pr-url']), serial: String(p['pr-serial']).trim(), code: String(p['pr-key'] || '').trim() }));
 }
 
@@ -53,7 +55,7 @@ function classify(status) {
 
 // ---- alerts ----
 export async function push({ server, topic }, title, message, urgent = false) {
-  const r = await fetch(server, {
+  const r = await send(server, {
     method: 'POST', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ topic, title, message, priority: urgent ? 5 : 3, tags: [urgent ? 'warning' : 'printer'] }),
   }).catch(e => { throw new Error('cannot reach the ntfy server: ' + (e.cause?.code || e.message)); });

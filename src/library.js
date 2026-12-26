@@ -111,11 +111,17 @@ async function fetchFile(url, name) {
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const msg = (t, bad) => { const m = root.querySelector('.lib-msg'); m.textContent = t || ''; m.classList.toggle('bad', !!bad); m.hidden = !t; };
 
+// set as a property: a quote in the address can't end the url() and add styles of its own
+function picture(el, url) {
+  if (url) el.querySelector('.lib-thumb').style.backgroundImage = `url(${JSON.stringify(String(url))})`;
+}
+
 function card(it) {
   const c = document.createElement('button');
   c.type = 'button'; c.className = 'lib-card';
-  c.innerHTML = `<div class="lib-thumb"${it.thumb ? ` style="background-image:url('${esc(it.thumb)}')"` : ''}>${it.thumb ? '' : ic('box')}</div>
+  c.innerHTML = `<div class="lib-thumb">${it.thumb ? '' : ic('box')}</div>
     <b>${esc(it.name)}</b><span>${esc([it.author, it.likes != null && '♥ ' + it.likes].filter(Boolean).join(' · '))}</span><i class="lib-src">${esc(NAMES[it.provider] || it.provider)}</i>`;
+  picture(c, it.thumb);
   c.onclick = () => openModel(it);
   return c;
 }
@@ -229,10 +235,11 @@ async function openModel(it) {
     if (turn !== sheetTurn) return;
     const inner = document.createElement('div');
     inner.className = 'lib-sheet-in';
-    inner.innerHTML = `<div class="lib-sheet-head"><div class="lib-thumb big"${it.thumb ? ` style="background-image:url('${esc(it.thumb)}')"` : ''}></div>
+    inner.innerHTML = `<div class="lib-sheet-head"><div class="lib-thumb big"></div>
       <div><h3>${esc(it.name)}</h3><p class="lib-hint">${esc([it.author, it.provider].filter(Boolean).join(' · '))}</p>
-      <a href="${esc(it.url)}" target="_blank" rel="noopener">View on ${esc(NAMES[it.provider] || it.provider)}</a><p class="lib-hint">Check the licence before printing or sharing.</p></div>
+      <a href="${esc(/^https?:\/\//i.test(it.url) ? it.url : '#')}" target="_blank" rel="noopener">View on ${esc(NAMES[it.provider] || it.provider)}</a><p class="lib-hint">Check the licence before printing or sharing.</p></div>
       <button type="button" class="lib-x" title="Close">${ic('x')}</button></div>`;
+    picture(inner, it.thumb);
     inner.querySelector('.lib-x').onclick = close;
     const manual = !list.length || list.some(f => f.manual);
     if (cults || list.some(f => f.manual)) {

@@ -1,8 +1,9 @@
-// The model side: 3MF projects and cutting.
+// The model side: 3MF projects, cutting and reading sliced files.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Module from 'manifold-3d';
 import { splitSolid, toSolid } from '../src/cut.js';
+import { gcodeStats } from '../src/gcode.js';
 import { copyPaint } from '../src/paintcopy.js';
 import { decode, encode, split } from '../src/painttree.js';
 import { build3mf, read3mf } from '../server/threemf.js';
@@ -20,6 +21,11 @@ test('3MF keeps plates, pauses and paint', () => {
   assert.equal(back.plates.length, 2);
   assert.equal(back.plates[0].events[0].type, 'pause');
   assert.equal(JSON.stringify(back).includes(`"2":"${encode(3)}"`), true);
+});
+
+test('the print time comes from its own line, not from a name copied into a comment', () => {
+  const name = 'part; estimated printing time (normal mode) = <img src=x>';
+  assert.equal(gcodeStats(`; printing object ${name} id:0\nG1 X1\n; estimated printing time (normal mode) = 1h 2m 3s\n`).time, '1h 2m 3s');
 });
 
 test('a cut gives two watertight halves', () => {

@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as auth from './auth.js';
 import { writeAtomic } from './jsonfile.js';
+import { claim } from './outbound.js';
 import { CACHE, DATA } from './paths.js';
 import { downloaded, program } from './tunnelprograms.js';
 
@@ -21,7 +22,7 @@ const settings = () => {
 };
 const save = next => writeAtomic(FILE, JSON.stringify(saved = next));
 
-let main = null, mainPort = 0, door = null, stopTunnel = null, url = '', error = '', retry = null, working = Promise.resolve();
+let main = null, mainPort = 0, door = null, through = '', stopTunnel = null, url = '', error = '', retry = null, working = Promise.resolve();
 
 // ---- the public port ----
 // what comes through a tunnel is given a local name and then handled like any request to J3D
@@ -33,12 +34,15 @@ function relay(req, res) {
   // J3D's own page at its public address may call it; a page from anywhere else stays refused
   if (from && (from === host || (url && from === new URL(url).host))) req.headers.origin = 'http://localhost';
   req.headers['x-forwarded-proto'] = 'https';
+  // only Cloudflare names the caller there; through the other tunnels a stranger can write anything into it
+  if (through !== 'cloudflare') delete req.headers['cf-connecting-ip'];
   main.emit('request', req, res);
 }
 
 async function openDoor() {
   if (door?.listening) return door.address().port;
   door = createServer(relay);
+  claim(door);
   door.on('connection', socket => { socket.j3dOutside = true; });
   const listen = port => new Promise((ok, no) => {
     door.once('error', no);
@@ -194,6 +198,7 @@ function close() {
   const stop = stopTunnel;
   stopTunnel = null;
   url = '';
+  through = '';
   stop?.();
 }
 
@@ -214,6 +219,7 @@ async function change(on, provider, token, restoring) {
     if (!auth.strong()) throw new Error('Set a password of at least 12 characters first');
     if (!Object.hasOwn(PROVIDERS, provider)) throw new Error('there is no such provider');
     const port = await openDoor();
+    through = provider;
     const live = await PROVIDERS[provider].start(port, token);
     stopTunnel = live.stop;
     url = live.url;

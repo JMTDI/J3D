@@ -2,6 +2,7 @@
 import { randomInt } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
 import { isLocal } from '../src/aiproxy.js';
+import { send } from './outbound.js';
 import { readPrefs } from './prefs.js';
 
 const MAX_FRAME = 8e6;
@@ -51,7 +52,7 @@ export async function grabFrame(address, host) {
 const CANT_SEE = 'The AI model can’t read images. Pick a vision model in Settings.';
 
 async function ask(ai, prompt, image) {
-  const send = extra => fetch(ai.url + '/chat/completions', {
+  const post = extra => send(ai.url + '/chat/completions', {
     method: 'POST', signal: AbortSignal.timeout(180000),
     headers: { 'Content-Type': 'application/json', ...(ai.key ? { Authorization: `Bearer ${ai.key}` } : {}) },
     body: JSON.stringify({
@@ -60,8 +61,8 @@ async function ask(ai, prompt, image) {
     }),
   }).catch(e => { throw new Error('cannot reach the AI model: ' + (e.cause?.code || e.message)); });
   // thinking only slows a yes/no answer down
-  let r = await send(isLocal(ai.url) ? { chat_template_kwargs: { enable_thinking: false } } : {});
-  if (r.status === 400 && isLocal(ai.url)) r = await send({});
+  let r = await post(isLocal(ai.url) ? { chat_template_kwargs: { enable_thinking: false } } : {});
+  if (r.status === 400 && isLocal(ai.url)) r = await post({});
   const body = await r.text();
   if (!r.ok) {
     if (/image|vision|multi-?modal|mmproj/i.test(body)) throw Object.assign(new Error(CANT_SEE), { blind: true });

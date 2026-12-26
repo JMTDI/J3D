@@ -66,7 +66,8 @@ const call = (path, { to = port, headers = {}, method = 'GET', body } = {}) => n
     res.on('data', d => { text += d; }).on('end', () => done({ status: res.statusCode, text, cookie: res.headers['set-cookie']?.[0] }));
   }).on('error', fail).end(body);
 });
-const post = (path, data, options) => call(path, { ...options, method: 'POST', body: JSON.stringify(data) });
+// like J3D's own page, which names itself in Origin
+const post = (path, data, { headers, ...options } = {}) => call(path, { ...options, method: 'POST', body: JSON.stringify(data), headers: { origin: `http://127.0.0.1:${options.to || port}`, ...headers } });
 const publicAddress = async want => JSON.parse((await (want === undefined ? call('/api/public') : post('/api/public', want))).text);
 const password = p => post('/api/password', { password: p });
 const LONG = 'a long enough password';
@@ -86,8 +87,10 @@ test('what arrives through the tunnel is a stranger, whatever it says', async ()
   const to = +started().args.at(-1).split(':').pop();
   const lies = { host: 'localhost', 'x-forwarded-for': '127.0.0.1' };
   for (const headers of [{ host: 'quick-test-words.trycloudflare.com' }, lies]) {
-    for (const path of ['/', '/api/prefs', '/api/hello', '/api/public', '/api/downloads/events']) assert.equal((await call(path, { to, headers })).status, 401, path);
+    for (const path of ['/', '/api/prefs', '/api/public', '/api/downloads/events']) assert.equal((await call(path, { to, headers })).status, 401, path);
     assert.equal((await post('/api/fc/rpc', { method: 'ping' }, { to, headers })).status, 401);
+    // enough for the desktop app to know it may show the sign-in page, and nothing about the computer
+    assert.deepEqual(JSON.parse((await call('/api/hello', { to, headers })).text), { app: 'j3d' });
   }
   const origin = 'https://quick-test-words.trycloudflare.com', headers = { host: 'quick-test-words.trycloudflare.com', origin };
   const signedIn = await post('/api/login', { password: LONG }, { to, headers });
@@ -111,6 +114,10 @@ test('zrok asks for its token once, and switching provider ends the other tunnel
   assert.match(s.error, /does not look like/);
   s = await publicAddress({ on: true, provider: 'zrok', token: 'AbC123token' });
   assert.deepEqual([s.on, s.url, s.providers.zrok.signedIn], [true, 'https://abc123.shares.zrok.io', true]);
+  // only Cloudflare says whom a request is from: through the others that header is the stranger's own words
+  const to = +started().args[2].split(':').pop(), guesses = [];
+  for (let i = 1; i <= 6; i++) guesses.push((await post('/api/login', { password: 'wrong' }, { to, headers: { 'cf-connecting-ip': `198.51.100.${i}` } })).status);
+  assert.deepEqual(guesses, [401, 401, 401, 401, 401, 429]);
   const zrok = started().pid;
   await publicAddress({ on: false });
   await waitFor(() => !alive(zrok), 10);

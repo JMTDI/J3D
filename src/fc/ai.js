@@ -108,14 +108,14 @@ function resolve(ref, made, names) {
 }
 
 // Runs a plan as one undo step. A step that fails ends it, unless `lenient`: then that step (and whatever needed
-// what it would have made) is left out and the rest is built.
+// what it would have made) is left out and the rest is built. Code the user doesn't allow is left out the same way.
 async function runPlan(plan, bed, onStep, noExec, signal, lenient) {
   const made = [];
   // what each name the plan gave stands for now, and which solid took the place of one that was cut or fused
   const names = new Map(), replaced = new Map();
   const latest = o => { while (replaced.has(o)) o = replaced.get(o); return o; };
   const notes = new Set();
-  let done = 0;
+  let done = 0, declined = false;
   if (plan.steps.length > MAX_STEPS && !lenient) throw new Error(`use at most ${MAX_STEPS} steps`);
   const steps = plan.steps.slice(0, MAX_STEPS);
   // features that were already broken aren't this plan's fault
@@ -152,6 +152,12 @@ async function runPlan(plan, bed, onStep, noExec, signal, lenient) {
       }
       if (s.tool === 'add' && args.params) args.params = Object.fromEntries(Object.entries(args.params).map(([k, v]) => [k, Number(v)]));
       onStep?.(i, steps.length, steps[i]);
+      // text from files and web pages reaches the model, so its code only runs once the user has seen it and agreed
+      if (s.tool === 'exec' && !await mayRun(String(args.code ?? ''))) {
+        notes.add('The code was not run, so that part was left out.');
+        declined = lenient = true;
+        continue;
+      }
       // each reply brings the new document state, which later steps need to refer to what this one made
       const r = await call(s.tool, { ...args, grouped: true }).catch(e => {
         // rounding edges is finishing, and often more than the geometry allows: not worth losing the part over
@@ -180,7 +186,31 @@ async function runPlan(plan, bed, onStep, noExec, signal, lenient) {
   await refresh();
   const errors = state.errors.filter(x => !broken.has(x.name));
   if (errors.length && !lenient) throw Object.assign(new Error('FreeCAD reported: ' + errors.slice(0, 3).map(x => `${x.name}: ${x.error}`).join('; ')), { reached: steps.length });
-  return { done, notes: [...notes] };
+  return { done, declined, notes: [...notes] };
+}
+
+function mayRun(code) {
+  return new Promise(done => {
+    const d = document.createElement('dialog');
+    d.className = 'fc-dlg wide';
+    const form = Object.assign(document.createElement('form'), { method: 'dialog' });
+    const row = Object.assign(document.createElement('div'), { className: 'fc-dlg-actions' });
+    const no = Object.assign(document.createElement('button'), { value: '', textContent: 'Don’t run' });
+    row.append(no, Object.assign(document.createElement('button'), { value: 'run', textContent: 'Run code' }));
+    form.append(
+      Object.assign(document.createElement('h3'), { textContent: 'Run this Python code?' }),
+      Object.assign(document.createElement('p'), { textContent: 'The AI wrote it. It can do anything on the computer running J3D.' }),
+      // show what will run: Python starts a new line at a lone CR, and invisible or text-direction characters mislead
+      Object.assign(document.createElement('pre'), { textContent: code.replace(/\r\n?/g, '\n').replace(/\p{Cf}/gu, '\ufffd') }),
+      row);
+    d.append(form);
+    d.addEventListener('keydown', e => e.stopPropagation());
+    d.onclose = () => { d.remove(); done(d.returnValue === 'run'); };
+    document.body.append(d);
+    d.showModal();
+    // Enter, perhaps still being typed into the chat, must not run it
+    no.focus();
+  });
 }
 
 // "profile" is a side outline given in plain x and z: a sketch on XZ (whose offset runs towards -y), padded or cut
@@ -364,7 +394,7 @@ async function submit(text, again) {
         result = await apply(plan);
         const wrong = misplaced(c.bed).filter(w => !already.includes(w));
         // worth one more try, but a model that can't fix it still gets its result, with the warning
-        if (wrong.length && !retried && attempt < 2) {
+        if (wrong.length && !retried && !result.declined && attempt < 2) {
           retried = true;
           keep(plan, Infinity);
           throw new Error(`the result is badly placed: ${wrong.join(' ')}${wrong.some(w => w.includes('on top of')) ? ' If you are building something again, start with delete {obj: "all"}.' : ''}`);
@@ -386,7 +416,7 @@ async function submit(text, again) {
         if (best) {
           plan = best.plan;
           result = await apply(plan, true);
-          if (result.done) break;
+          if (result.done || result.declined) break;
           await rollback(u0);
         }
         if (!words) throw e;

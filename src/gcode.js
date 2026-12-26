@@ -83,7 +83,8 @@ export function gcodeStats(text) {
   // one value per filament slot
   const sum = list => (list ? String(list.split(',').reduce((s, v) => s + (parseFloat(v) || 0), 0)) : undefined);
   return {
-    time: g(/; estimated printing time \(normal mode\) = (.+)/) || g(/total estimated time: ([^;\n]+)/),
+    // a line of its own: object names are copied into comments too
+    time: g(/^; estimated printing time \(normal mode\) = (.+)/m) || g(/total estimated time: ([^;\n]+)/),
     grams: g(/; total filament used \[g\] = ([\d.]+)/) || sum(g(/; (?:total )?filament (?:used|weight) \[g\] ?[=:] ?([\d., ]+)/)),
     mm: sum(g(/; (?:total )?filament (?:used|length) \[mm\] ?[=:] ?([\d., ]+)/)),
     layers: g(/; total layer number: (\d+)/) || g(/; total layers count = (\d+)/),

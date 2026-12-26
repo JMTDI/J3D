@@ -5,15 +5,15 @@
 //   myminifactory  official API, needs a free API key (https://www.myminifactory.com/settings/developer)
 //   cults3d      official GraphQL API, needs your username and a free API key; search only, it never hands out files
 //   url          any direct link to an STL / 3MF / OBJ file
-import { publicUrl } from './research.js';
+import { publicFetch, publicUrl } from './research.js';
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) J3D/1.0';
 const MAX = 120 * 1024 * 1024;
 const MODEL = /\.(stl|3mf|obj|step|stp|iges|igs|brep|fcstd)$/i;
 const CADFILE = /\.(step|stp|iges|igs|brep|fcstd)$/i;
 
-async function get(url, headers = {}, init = {}) {
-  const r = await fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal: AbortSignal.timeout(20000), ...init });
+async function get(url, headers = {}, init = {}, open = fetch) {
+  const r = await open(url, { headers: { 'User-Agent': UA, ...headers }, signal: AbortSignal.timeout(20000), ...init });
   if (!r.ok && !(init.redirect === 'manual' && r.status >= 300 && r.status < 400)) {
     const body = (await r.text().catch(() => '')).slice(0, 120);
     if (/Cloudflare|Attention Required/i.test(body) || r.status === 403 && /cloudflare/i.test(r.headers.get('server') || '')) throw new Error('the provider blocked this connection (Cloudflare)');
@@ -183,7 +183,7 @@ export async function download(url, tokens = {}) {
     const target = new URL(u);
     if (on('myminifactory') && tokens.myminifactory && !target.searchParams.has('key')) target.searchParams.set('key', tokens.myminifactory);
     const h = tokens.thingiverse && on('thingiverse') ? { Authorization: `Bearer ${tokens.thingiverse}` } : {};
-    const r = await get(target.href, h, { redirect: 'manual', signal });
+    const r = await get(target.href, h, { redirect: 'manual', signal }, publicFetch);
     const next = r.headers.get('location');
     if (r.status >= 300 && r.status < 400 && next) {
       await r.body?.cancel();

@@ -80,6 +80,21 @@ test('a forged proxy header does not reset the guess limit', async () => {
   assert.deepEqual(answers, [401, 401, 401, 401, 401, 429]);
 });
 
+test('guesses from the internet are counted apart from those at home, whatever they claim', async () => {
+  const guess = (socket, headers = {}) => new Promise(done => {
+    const req = Object.assign(Readable.from([JSON.stringify({ password: 'nope' })]), { method: 'POST', socket, headers: { host: 'localhost', ...headers } });
+    const res = { setHeader() {}, end() { done(res.statusCode); } };
+    auth.gate(req, res, '/api/login');
+  });
+  // a Funnel set up by hand to the ordinary port passes a stranger's own Cf-Connecting-Ip on
+  const answers = [];
+  for (let i = 1; i <= 6; i++) answers.push(await guess({ remoteAddress: '127.0.0.1' }, { 'tailscale-funnel-request': '?1', 'x-forwarded-for': '203.0.113.5', 'cf-connecting-ip': `198.51.100.${i}` }));
+  assert.deepEqual(answers, [401, 401, 401, 401, 401, 429]);
+  // and one who claims the address of a device at home doesn't use up its tries
+  for (let i = 0; i < 5; i++) await guess({ remoteAddress: '127.0.0.1', j3dOutside: true }, { 'x-forwarded-for': '192.168.1.61' });
+  assert.equal(await guess({ remoteAddress: '192.168.1.61' }), 401);
+});
+
 test('removing the password opens it again', async () => {
   await auth.setPassword('');
   assert.equal((await call('/api/prefs')).text, 'served');

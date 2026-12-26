@@ -159,7 +159,7 @@ function buildPreview(text) {
   const s = $('layer-slider');
   s.max = layerEnd.length; s.value = layerEnd.length;
   used = new Set(text.match(/^;TYPE:.*$/gm)?.map(t => t.slice(6).trim()));
-  $('legend').innerHTML = [...used].filter(t => TYPE_COLORS[t] && t !== 'Custom').map(t => `<div><i style="background:${TYPE_COLORS[t]}"></i>${t}</div>`).join('');
+  $('legend').innerHTML = [...used].filter(t => Object.hasOwn(TYPE_COLORS, t) && t !== 'Custom').map(t => `<div><i style="background:${TYPE_COLORS[t]}"></i>${t}</div>`).join('');
   setLayer(layerEnd.length);
   return true;
 }
@@ -238,8 +238,13 @@ export async function slice() {
     gcode = text;
     name = autoName(ctx.solids(), 'j3d-model') + (plates.count() > 1 ? `-plate${plates.indexOf(on) + 1}` : '') + '.gcode';
     const st = gcodeStats(gcode);
-    $('stats').innerHTML = [['Time', st.time], ['Filament', st.grams && `${(+st.grams).toFixed(1)} g · ${(st.mm / 1000).toFixed(2)} m`], ['Layers', st.layers || layerEnd.length]]
-      .filter(r => r[1]).map(r => `<div class="stat"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('');
+    // never as HTML: imported files can put text of their own into the G-code these values are read from
+    $('stats').replaceChildren(...[['Time', st.time], ['Filament', st.grams && `${(+st.grams).toFixed(1)} g · ${(st.mm / 1000).toFixed(2)} m`], ['Layers', st.layers || layerEnd.length]]
+      .filter(r => r[1]).map(([label, value]) => {
+        const row = Object.assign(document.createElement('div'), { className: 'stat' });
+        row.append(Object.assign(document.createElement('span'), { textContent: label }), Object.assign(document.createElement('b'), { textContent: value }));
+        return row;
+      }));
     const probs = checks.quickProblems();
     $('slice-msg').textContent = `Sliced in ${Math.round((Date.now() - t0) / 1000)} s`;
     if (probs.length) toast('Heads-up: ' + probs[0], 8000);

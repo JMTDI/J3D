@@ -2,7 +2,11 @@
 // the best pages (including PDFs) and keeps the lines that matter.
 import { execFile } from 'node:child_process';
 import { lookup as resolveHost } from 'node:dns/promises';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
+import { pipeline, Readable } from 'node:stream';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { search } from './search.js';
 import { materialOf } from '../src/aiprofile-rules.js';
 import { printerOf } from '../src/printers.js';
@@ -18,20 +22,46 @@ const local = new BlockList();
 for (const [a, p] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 3]]) local.addSubnet(a, p, 'ipv4');
 for (const [a, p] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) local.addSubnet(a, p, 'ipv6');
 
-// Search results are outside input: never follow one into this machine or the local network.
-export async function publicUrl(url) {
+// Search results are outside input: never follow one into this machine or the local network. Returns the addresses
+// behind `url` if every one of them is public, else null.
+async function publicAddresses(url) {
   const u = new URL(url);
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
   const host = u.hostname.replace(/^\[|\]$/g, '');
-  const addresses = isIP(host) ? [{ address: host }] : await resolveHost(host, { all: true });
-  return addresses.length > 0 && addresses.every(a => !local.check(a.address, a.address.includes(':') ? 'ipv6' : 'ipv4'));
+  const found = isIP(host) ? [{ address: host, family: isIP(host) }] : await resolveHost(host, { all: true });
+  return found.length && found.every(a => !local.check(a.address, a.address.includes(':') ? 'ipv6' : 'ipv4')) ? found : null;
+}
+export const publicUrl = async url => !!await publicAddresses(url);
+
+const DECODE = new Map([['gzip', createGunzip], ['x-gzip', createGunzip], ['deflate', createInflate], ['br', createBrotliDecompress]]);
+
+// fetch() for such a link. It connects to the very addresses that were just checked, as a name can answer differently
+// the next time it is asked (DNS rebinding). Redirects aren't followed: each one has to come back through here.
+export async function publicFetch(url, { method = 'GET', headers = {}, signal } = {}) {
+  const u = new URL(url), found = await publicAddresses(u);
+  if (!found) throw new Error('not a public address');
+  const res = await new Promise((done, fail) => {
+    (u.protocol === 'https:' ? httpsRequest : httpRequest)(u, {
+      method, signal, agent: false,
+      headers: { accept: '*/*', 'accept-encoding': 'gzip, deflate, br', ...headers },
+      lookup: (host, options, cb) => (options.all ? cb(null, found) : cb(null, found[0].address, found[0].family)),
+    }, done).on('error', fail).on('close', () => fail(new Error('no answer'))).end();
+  });
+  const seen = new Headers();
+  for (let i = 0; i < res.rawHeaders.length; i += 2) seen.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
+  const status = res.statusCode >= 200 && res.statusCode <= 599 ? res.statusCode : 502;
+  if (method === 'HEAD' || status === 204 || status === 205 || status === 304) {
+    res.resume();
+    return new Response(null, { status, headers: seen });
+  }
+  const decode = DECODE.get(String(res.headers['content-encoding']).toLowerCase());
+  return new Response(Readable.toWeb(decode ? pipeline(res, decode(), () => {}) : res), { status, headers: seen });
 }
 
 async function download(url) {
   const signal = AbortSignal.timeout(10000);
   for (let hop = 0; hop < 5; hop++) {
-    if (!(await publicUrl(url))) throw new Error('not a public address');
-    const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'text/html,application/pdf;q=0.9,*/*;q=0.5' }, redirect: 'manual', signal });
+    const r = await publicFetch(url, { headers: { 'User-Agent': UA, Accept: 'text/html,application/pdf;q=0.9,*/*;q=0.5' }, signal });
     if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { await r.body?.cancel(); url = new URL(r.headers.get('location'), url).href; continue; }
     if (!r.ok) throw new Error(`answered ${r.status}`);
     const chunks = [];

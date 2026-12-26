@@ -10,7 +10,7 @@ const { migrate } = await import('../server/paths.js');
 const prefs = await import('../server/prefs.js');
 const spools = await import('../server/spools.js');
 const history = await import('../server/history.js');
-const { cleanNtfy } = await import('../server/monitor.js');
+const { cleanNtfy, printers } = await import('../server/monitor.js');
 
 test('old cache files move to the data folder, and never over newer ones', () => {
   const from = join(home, 'old'), to = join(home, 'new');
@@ -49,6 +49,14 @@ test('a print takes filament off its spool, and a stopped one only part of it', 
   await send();
   await history.report('p1', 'a.gcode', 'finished', { watched: true });
   assert.equal(await left(), 75);
+});
+
+test('a printer id that names something every object has is refused', async () => {
+  const roll = await spools.save({ name: 'PETG' });
+  for (const id of ['__proto__', 'constructor']) await assert.rejects(async () => spools.assign(id, 1, roll.id), /unknown printer slot/);
+  assert.equal({}[1], undefined);
+  await prefs.writePrefs({ set: { 'j3d-fleet': JSON.stringify({ printers: [{ id: '__proto__', 'pr-type': 'flashforge', 'pr-serial': 's', 'pr-url': '192.168.1.5' }] }) } });
+  assert.deepEqual(await printers(), []);
 });
 
 test('phone alert settings are checked', () => {

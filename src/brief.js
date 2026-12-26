@@ -77,6 +77,8 @@ function dialog(prompt, brief) {
   return new Promise(done => {
     const dlg = $('brief-dlg'), form = $('brief-form');
     form.innerHTML = '';
+    // Enter in an answer must not reload the page (an onsubmit attribute would be blocked by the Content-Security-Policy)
+    form.onsubmit = e => e.preventDefault();
     brief.questions.forEach((q, i) => form.appendChild(field(q, i)));
     const v = $('brief-verdict');
     v.hidden = !brief.note;
