@@ -9,7 +9,8 @@ import { pipeline } from 'node:stream/promises';
 import { CACHE } from './paths.js';
 
 const CLOUDFLARE = 'https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/';
-const ZROK = 'https://github.com/openziti/zrok/releases/download/v2.0.12/zrok_2.0.12_';
+// digests from the release index, which zgrok signs (key at https://zgrok.io/security); no build for Intel Macs or ARM Linux
+const ZGROK = 'https://downloads.zgrok.io/v0.30.7/zgrok-';
 const exe = process.platform === 'win32' ? '.exe' : '';
 const target = `${process.platform}-${process.arch}`;
 
@@ -24,14 +25,12 @@ export const PROGRAMS = {
       'darwin-arm64': [`${CLOUDFLARE}cloudflared-darwin-arm64.tgz`, '9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3'],
     },
   },
-  zrok: {
-    name: 'zrok2', file: `zrok-2.0.12${exe}`, override: 'J3D_ZROK',
+  zgrok: {
+    name: 'zgrok', file: `zgrok-0.30.7${exe}`, override: 'J3D_ZGROK',
     from: {
-      'linux-x64': [`${ZROK}linux_amd64.tar.gz`, '36ef9f8637ca241d50a9af5055e6625cca66dea58ee4b77863ace6638c8e9302'],
-      'linux-arm64': [`${ZROK}linux_arm64.tar.gz`, '49f5cce01198f3eeec3b207b0ad24b97b0bffd226957b682df4e2bbdbb669f37'],
-      'win32-x64': [`${ZROK}windows_amd64.tar.gz`, '139eb5c3cdadb960fedd45210ce87d7f9cdd60c325a2ce6e253b2e1231d8ab83'],
-      'darwin-x64': [`${ZROK}darwin_amd64.tar.gz`, '52f292e814c32546c8a9cfb10599a46530e9e5e0782f117a8389b223924e8d0d'],
-      'darwin-arm64': [`${ZROK}darwin_arm64.tar.gz`, '34078522b9149560c51f9e68d3c193fd45ca2b4c572e72e976ccb440aa12cc1a'],
+      'linux-x64': [`${ZGROK}linux-x64`, 'afff0bbe2b88d68621c3d89d36df73d8ecae5fe83ab33c7d366ae3f405a78157'],
+      'win32-x64': [`${ZGROK}windows-x64.exe`, 'f8fe920f1640268a61081d17c7117f0678c0af67c2774db1a75bdc27b19a4dd7'],
+      'darwin-arm64': [`${ZGROK}macos-arm64`, '4b288509e37f61d8bf0ce3dc8444a67b5a883b9914bcfdbd0beeb95cb7caba34'],
     },
   },
 };
@@ -39,6 +38,8 @@ export const PROGRAMS = {
 const DIR = join(CACHE, 'tunnel');
 
 export const downloaded = kind => !!process.env[PROGRAMS[kind].override] || existsSync(join(DIR, PROGRAMS[kind].file));
+// whether there is one for this kind of computer
+export const available = kind => !!(process.env[PROGRAMS[kind].override] || PROGRAMS[kind].from[target]);
 
 // the path of the program, downloading it first if this computer doesn't have it yet
 export async function program(kind, { request = fetch, from = PROGRAMS[kind].from[target], dir = DIR } = {}) {

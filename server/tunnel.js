@@ -1,4 +1,4 @@
-// A public address for this J3D, through Tailscale Funnel, Cloudflare or zrok. Off unless switched on at the computer
+// A public address for this J3D, through Tailscale Funnel, Cloudflare or zgrok. Off unless switched on at the computer
 // running J3D, only with a long password, and only while J3D runs. What comes through a tunnel arrives on a port of
 // its own and is treated as a stranger, whatever it says about itself.
 import { execFile, execFileSync, spawn } from 'node:child_process';
@@ -11,23 +11,31 @@ import * as auth from './auth.js';
 import { writeAtomic } from './jsonfile.js';
 import { claim } from './outbound.js';
 import { CACHE, DATA } from './paths.js';
-import { downloaded, program } from './tunnelprograms.js';
+import { available, downloaded, program } from './tunnelprograms.js';
 
 const FILE = join(DATA, 'public.json');
-// what was asked for, through which provider, and the port it came in on
+// what was asked for, through which provider, the port it came in on and the zgrok key pasted here
 let saved;
 const settings = () => {
   if (!saved) try { saved = JSON.parse(readFileSync(FILE, 'utf8')); } catch { saved = { on: false }; }
+  // zrok was replaced by zgrok, which needs a key of its own
+  if (saved.provider === 'zrok') saved = { ...saved, provider: 'zgrok', on: false };
   return saved;
 };
 const save = next => writeAtomic(FILE, JSON.stringify(saved = next));
 
-let main = null, mainPort = 0, door = null, through = '', stopTunnel = null, url = '', error = '', retry = null, working = Promise.resolve();
+let main = null, mainPort = 0, doors = [], through = '', stopTunnel = null, url = '', error = '', retry = null, working = Promise.resolve();
 
 // ---- the public port ----
 // what comes through a tunnel is given a local name and then handled like any request to J3D
 function relay(req, res) {
   const { origin, host } = req.headers;
+  // Cloudflare also answers plain http, where a password would travel unprotected
+  if (through === 'cloudflare' && req.headers['x-forwarded-proto'] === 'http') {
+    const get = req.method === 'GET' || req.method === 'HEAD';
+    res.writeHead(get && url ? 308 : 403, get && url ? { location: url + req.url } : {});
+    return res.end();
+  }
   let from = '';
   try { from = new URL(origin).host; } catch { /* no Origin */ }
   req.headers.host = 'localhost';
@@ -39,40 +47,62 @@ function relay(req, res) {
   main.emit('request', req, res);
 }
 
+const listen = (server, port, host) => new Promise((ok, no) => {
+  server.once('error', no);
+  server.listen({ port, host }, () => { server.removeListener('error', no); ok(server.address().port); });
+});
+
+function publicServer() {
+  const server = createServer(relay);
+  claim(server);
+  server.on('connection', socket => { socket.j3dOutside = true; });
+  doors.push(server);
+  return server;
+}
+
 async function openDoor() {
-  if (door?.listening) return door.address().port;
-  door = createServer(relay);
-  claim(door);
-  door.on('connection', socket => { socket.j3dOutside = true; });
-  const listen = port => new Promise((ok, no) => {
-    door.once('error', no);
-    door.listen({ port, host: '127.0.0.1' }, () => { door.removeListener('error', no); ok(); });
-  });
+  if (doors[0]?.listening) return doors[0].address().port;
   // the port of last time if free, so that what Tailscale still holds is recognised as J3D's
-  await listen(settings().port || 0).catch(() => listen(0));
-  return door.address().port;
+  for (const wanted of [settings().port || 0, 0, 0]) {
+    try {
+      const port = await listen(publicServer(), wanted, '127.0.0.1');
+      // zgrok connects to "localhost", which may mean ::1: that is held too, so visitors can't reach another program
+      await listen(publicServer(), port, '::1').catch(e => { if (e.code === 'EADDRINUSE') throw e; });
+      return port;
+    } catch (e) {
+      closeDoor();
+      if (e.code !== 'EADDRINUSE') throw e;
+    }
+  }
+  throw new Error('no free port for the public address');
 }
 
 function closeDoor() {
-  door?.closeAllConnections();
-  door?.close();
-  door = null;
+  for (const server of doors) {
+    server.closeAllConnections();
+    server.close();
+  }
+  doors = [];
 }
 
 // ---- running the tunnel programs ----
 const run = (command, args, timeout = 20000) => new Promise(done => execFile(command, args, { timeout },
   (e, out, err) => done({ ok: !e, out: String(out), text: `${out}\n${err}` })));
 
-const explain = said => (/x509|certificate signed by unknown authority/i.test(said)
-  ? 'This network is inspecting the connection, so the tunnel can’t be made. Ask whoever manages the network.'
-  : `The tunnel did not start: ${said.trim().split('\n').pop().slice(0, 300) || 'no reason given'}`);
+const explain = said => {
+  if (/x509|certificate signed by unknown authority|invalid peer certificate|UnknownIssuer/i.test(said)) return 'This network is inspecting the connection, so the tunnel can’t be made. Ask whoever manages the network.';
+  if (/Could not reach \S+ within/.test(said)) return 'zgrok.io could not be reached. It needs outgoing UDP port 4433, which some networks block.';
+  const refused = /Authentication failed:?\s*([^\n]*)/.exec(said);
+  if (refused) return `zgrok did not accept the API key${refused[1] ? ` (${refused[1].trim().slice(0, 150)})` : ''}. Paste a new one.`;
+  return `The tunnel did not start: ${said.trim().split('\n').pop().slice(0, 300) || 'no reason given'}`;
+};
 
-// runs a tunnel program; resolves once it has said its address
-function tunnel(command, args, address, waiting = 90000) {
+// runs a tunnel program; resolves once it has said its address, and passes on any later change of it
+function tunnel(command, args, address, { env, waiting = 90000 } = {}) {
   return new Promise((ok, no) => {
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env });
     const ended = new Promise(r => child.once('exit', r));
-    let said = '', settled = false;
+    let said = '', settled = false, current = '', moved = () => {};
     const fail = why => {
       if (settled) return;
       settled = true;
@@ -82,11 +112,15 @@ function tunnel(command, args, address, waiting = 90000) {
     };
     const read = data => {
       said = (said + data).slice(-20000);
-      const found = !settled && address(said);
-      if (!found) return;
+      // a refused key won't be accepted later either
+      if (!settled && /Authentication failed/.test(said)) return fail(explain(said));
+      const found = address(said);
+      if (!found || found === current) return;
+      current = found;
+      if (settled) return moved(found);
       settled = true;
       clearTimeout(timer);
-      ok({ url: found, stop: () => child.kill(), ended });
+      ok({ url: found, stop: () => child.kill(), ended, onMove: f => { moved = f; f(current); } });
     };
     child.stdout.on('data', read);
     child.stderr.on('data', read);
@@ -170,29 +204,38 @@ const cloudflare = {
   },
 };
 
-// ---- zrok ----
-const zrokEnabled = () => existsSync(join(homedir(), '.zrok2', 'environment.json'));
-const zrok = {
+// ---- zgrok ----
+// the key pasted into J3D, else the one the user's own `zgrok login` left in ~/.zgrok
+const loggedIn = () => {
+  try { return /^\s*api_key:\s*\S/m.test(readFileSync(join(homedir(), '.zgrok', 'config.yaml'), 'utf8')); } catch { return false; }
+};
+const zgrok = {
   async status() {
-    return { installed: true, signedIn: zrokEnabled(), downloaded: downloaded('zrok') };
+    return { installed: available('zgrok'), signedIn: !!settings().zgrokKey || loggedIn(), downloaded: downloaded('zgrok') };
   },
   async start(port, token) {
-    const command = await program('zrok');
-    if (!zrokEnabled()) {
-      if (!token) throw new Error('Paste the account token from your free zrok.io account first');
-      if (!/^\w[\w-]{5,100}$/.test(token)) throw new Error('That does not look like a zrok account token');
-      const enabled = await run(command, ['enable', token, '--headless'], 60000);
-      if (!enabled.ok) throw new Error(explain(enabled.text).replaceAll(token, '…'));
+    if (token && !/^[\w-]{8,200}$/.test(token)) throw new Error('That does not look like a zgrok API key');
+    const key = token || settings().zgrokKey;
+    if (!key && !loggedIn()) throw new Error('Paste an API key from your zgrok.io account first');
+    const command = await program('zgrok');
+    try {
+      // its request inspector keeps every request, passwords included, and can send them again: off
+      const live = await tunnel(command, ['http', String(port), '--no-inspect', '--no-log', '--skip-update-check'],
+        said => [...said.matchAll(/Forwarding:\s+(https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.zgrok\.io)(?=\s)/g)].at(-1)?.[1],
+        // passed in the environment, where other users of this computer can't read it
+        { env: key ? { ...process.env, ZGROK_API_KEY: key } : process.env });
+      if (token) await save({ ...settings(), zgrokKey: token });
+      return live;
+    } catch (e) {
+      // a refused key is forgotten, so another can be pasted
+      if (e.message.startsWith('zgrok did not accept')) await save({ ...settings(), zgrokKey: undefined });
+      throw e;
     }
-    return tunnel(command, ['share', 'public', `http://127.0.0.1:${port}`, '--headless', '--force-local', '--backend-mode', 'proxy'], said => {
-      const found = /endpoints:?(?:\\n|\s)+(?:https?:\/\/)?([a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?)(?=[\s"\\/])/i.exec(said);
-      return found && `https://${found[1]}`;
-    });
   },
 };
 
 // ---- switching ----
-const PROVIDERS = { tailscale, cloudflare, zrok };
+const PROVIDERS = { tailscale, cloudflare, zgrok };
 
 function close() {
   const stop = stopTunnel;
@@ -223,6 +266,7 @@ async function change(on, provider, token, restoring) {
     const live = await PROVIDERS[provider].start(port, token);
     stopTunnel = live.stop;
     url = live.url;
+    live.onMove?.(next => { if (stopTunnel === live.stop) url = next; });
     await save({ ...settings(), on: true, provider, port });
     live.ended?.then(() => {
       if (stopTunnel !== live.stop) return;
@@ -257,8 +301,8 @@ export async function restore(tries = 5) {
 }
 
 export async function status() {
-  const [t, c, z] = await Promise.all([tailscale.status(), cloudflare.status(), zrok.status()]);
-  return { provider: settings().provider || 'tailscale', strong: auth.strong(), on: !!url, url, error: url ? '' : error, providers: { tailscale: t, cloudflare: c, zrok: z } };
+  const [t, c, z] = await Promise.all([tailscale.status(), cloudflare.status(), zgrok.status()]);
+  return { provider: settings().provider || 'tailscale', strong: auth.strong(), on: !!url, url, error: url ? '' : error, providers: { tailscale: t, cloudflare: c, zgrok: z } };
 }
 
 // a password that was removed or made short takes the public address down with it

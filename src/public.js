@@ -1,34 +1,39 @@
-// Settings → Public address: reach J3D from anywhere through Tailscale Funnel, Cloudflare or zrok.
+// Settings → Public address: reach J3D from anywhere through Tailscale Funnel, Cloudflare or zgrok.
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const linked = text => esc(text).replace(/https:\/\/[^\s]+[^\s.,]/g, url => `<a href="${url}" target="_blank" rel="noopener">${url}</a>`);
+const linked = text => esc(text).replace(/https:\/\/[^\s]+[^\s.,:]/g, url => `<a href="${url}" target="_blank" rel="noopener">${url}</a>`);
 
 const ABOUT = {
   tailscale: 'Needs a free Tailscale account and its app on this computer. The address stays the same.',
   cloudflare: 'No account needed. The address is new each time J3D starts.',
-  zrok: 'Needs a free account at https://zrok.io, whose token you paste once.',
+  zgrok: 'Needs a free account at https://zgrok.io: make an API key there and paste it once. The address is new each time J3D starts, and at least daily.',
 };
+// how big the programs J3D downloads are, in MB
+const SIZE = { cloudflare: 40, zgrok: 15 };
 
 let last = null;
 
 function draw() {
   const s = last, chosen = $('pub-provider').value, provider = s.providers?.[chosen] || {};
-  const ready = s.here && s.strong && provider.installed && (provider.signedIn || chosen === 'zrok');
+  const ready = s.here && s.strong && provider.installed && (provider.signedIn || chosen === 'zgrok');
+  // a key of the user's own zgrok set-up that is refused can be replaced too
+  const askKey = chosen === 'zgrok' && provider.installed && (!provider.signedIn || /API key/.test(s.error || ''));
   $('pub-provider').disabled = !s.here || s.on;
-  $('pub-token-row').hidden = !(s.here && chosen === 'zrok' && !provider.signedIn && !s.on);
+  $('pub-token-row').hidden = !(s.here && askKey && !s.on);
   $('pub-on').disabled = !ready && !s.on;
   $('pub-on').textContent = s.on ? 'Turn off' : 'Turn on';
   $('pub-on').dataset.on = s.on ? '' : '1';
   $('pub-copy').hidden = !s.url;
   $('pub-copy').dataset.url = s.url || '';
-  const download = provider.downloaded === false ? ' The first time, J3D downloads its program (about 40 MB).' : '';
+  const download = provider.downloaded === false ? ` The first time, J3D downloads its program (about ${SIZE[chosen]} MB).` : '';
   $('pub-msg').innerHTML = !s.here ? 'Switched on the computer running J3D.'
     : s.on ? `On: ${linked(s.url)}<br>Anyone who has this address gets your sign-in page. It stays up while J3D is running.`
       : s.error && s.provider === chosen ? linked(s.error)
         : chosen === 'tailscale' && !provider.installed ? linked('Needs Tailscale, which is free: install it on this computer from https://tailscale.com/download and sign in.')
           : chosen === 'tailscale' && !provider.signedIn ? 'Sign in to Tailscale on this computer first (on Linux: sudo tailscale up).'
-            : !s.strong ? 'Set a password of at least 12 characters above first.'
-              : linked(ABOUT[chosen]) + download;
+            : chosen === 'zgrok' && !provider.installed ? 'zgrok only runs on Linux and Windows PCs and Apple-chip Macs.'
+              : !s.strong ? 'Set a password of at least 12 characters above first.'
+                : linked(ABOUT[chosen]) + download;
 }
 
 async function ask(want) {

@@ -130,9 +130,9 @@ Give the computer a fixed address (router DHCP reservation, or `nmcli con mod <w
 | --- | --- | --- |
 | Tailscale Funnel | Tailscale installed and signed in on the computer running J3D | `https://<computer>.<tailnet>.ts.net`, stays the same |
 | Cloudflare ([quick tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)) | nothing, no account | random `trycloudflare.com` name, new each time J3D starts; Cloudflare offers it without any uptime promise |
-| [zrok](https://zrok.io) | a free account; paste its token once | `https://<name>.shares.zrok.io`, new each time J3D starts |
+| [zgrok](https://zgrok.io) | a free account; paste an [API key](https://zgrok.io/dashboard/api-keys) once, or run `zgrok login` yourself. Linux and Windows PCs and Apple-chip Macs; needs outgoing UDP port 4433 | `https://<name>--<project>.zgrok.io`; on the free plan new each time J3D starts, and at least every 24 hours |
 
-For Cloudflare and zrok, J3D downloads the official program the first time (about 40 MB, checksum verified). Each provider has its own terms of use. For Tailscale, you may first be asked to allow Funnel for your account (J3D shows the link), and on Linux to run `sudo tailscale set --operator=$USER` once.
+For Cloudflare and zgrok, J3D downloads the official program the first time (about 40 and 15 MB, checksum verified). Each provider has its own terms of use. Cloudflare and zgrok decrypt the traffic on their servers, and zgrok keeps a log of the addresses requested, which you can see in its dashboard. For Tailscale, you may first be asked to allow Funnel for your account (J3D shows the link), and on Linux to run `sudo tailscale set --operator=$USER` once.
 
 You need a password of at least 12 characters. Only the computer running J3D can switch the public address; it is up only while J3D runs, and removing or shortening the password switches it off. **Anyone who finds the address gets your sign-in page, and whoever gets past it can run programs on that computer and control your printers,** so use a long password you use nowhere else and turn it off when you don't need it. On a work or school network, ask whoever manages it first; a network that inspects connections may block all three.
 

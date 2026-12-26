@@ -1,9 +1,9 @@
 // The public address: what a visitor from the internet gets, and how the three tunnels are switched. Stand-ins
-// play tailscale, cloudflared and zrok; the real ones are never run.
+// play tailscale, cloudflared and zgrok; the real ones are never run.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { request } from 'node:http';
+import { createServer, request } from 'node:http';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { sandbox, waitFor } from './helpers.js';
@@ -34,14 +34,15 @@ console.error('INF |  https://quick-test-words.trycloudflare.com  |');
 console.error('INF Registered tunnel connection connIndex=0');
 setInterval(() => {}, 1000);
 `);
-process.env.J3D_ZROK = fake('zrok', `
-const env = path.join(process.env.HOME, '.zrok2');
-if (args[0] === 'enable') { fs.mkdirSync(env, { recursive: true }); fs.writeFileSync(path.join(env, 'environment.json'), '{}'); }
-else {
-  fs.writeFileSync(${JSON.stringify(ran)}, JSON.stringify({ args, pid: process.pid }));
-  console.log(JSON.stringify({ msg: 'access your zrok share at the following endpoints:\\n abc123.shares.zrok.io' }));
-  setInterval(() => {}, 1000);
-}
+process.env.J3D_ZGROK = fake('zgrok', `
+const key = process.env.ZGROK_API_KEY, say = name => console.error('  Forwarding:     https://' + name + '--acme-shop.zgrok.io → http://localhost:' + args[1]);
+fs.writeFileSync(${JSON.stringify(ran)}, JSON.stringify({ args, pid: process.pid, key }));
+if (key === 'zk_revoked_key') { console.error('  ✗ Authentication failed: API key revoked'); process.exit(1); }
+console.error('  → Connecting to relay.zgrok.io:4433...');
+say('a1b2c3');
+// on the free plan the address changes now and then
+process.on('SIGUSR2', () => say('d4e5f6'));
+setInterval(() => {}, 1000);
 `);
 const tailscale = (change = {}) => writeFileSync(state, JSON.stringify({ backend: 'Running', config: {}, ...change }));
 const served = () => JSON.parse(readFileSync(state, 'utf8')).config;
@@ -60,10 +61,10 @@ const server = await serve({ port: 0, dist });
 const { port } = server.address();
 after(() => { tunnel.stop(); server.closeAllConnections(); server.close(); cleanup(); });
 
-const call = (path, { to = port, headers = {}, method = 'GET', body } = {}) => new Promise((done, fail) => {
-  request({ host: '127.0.0.1', port: to, path, method, headers, agent: false }, res => {
+const call = (path, { to = port, host = '127.0.0.1', headers = {}, method = 'GET', body } = {}) => new Promise((done, fail) => {
+  request({ host, port: to, path, method, headers, agent: false }, res => {
     let text = '';
-    res.on('data', d => { text += d; }).on('end', () => done({ status: res.statusCode, text, cookie: res.headers['set-cookie']?.[0] }));
+    res.on('data', d => { text += d; }).on('end', () => done({ status: res.statusCode, text, location: res.headers.location, cookie: res.headers['set-cookie']?.[0] }));
   }).on('error', fail).end(body);
 });
 // like J3D's own page, which names itself in Origin
@@ -103,24 +104,47 @@ test('what arrives through the tunnel is a stranger, whatever it says', async ()
   assert.equal((await call('/api/downloads/events', { to, headers: mine })).status, 403);
   // and one set up by hand to the ordinary port is known by its mark
   for (const mark of [{ 'tailscale-funnel-request': '?1' }, { 'cf-connecting-ip': '203.0.113.9' }]) assert.equal((await call('/api/prefs', { headers: mark })).status, 401);
+  // Cloudflare also answers plain http: pages are sent to https, and nothing is taken in
+  const plain = { 'x-forwarded-proto': 'http' };
+  const moved = await call('/?a=1', { to, headers: plain });
+  assert.deepEqual([moved.status, moved.location], [308, `${origin}/?a=1`]);
+  assert.equal((await post('/api/login', { password: LONG }, { to, headers: { ...headers, ...plain } })).status, 403);
+  // "localhost" may mean ::1, and visitors there are strangers too
+  assert.equal((await call('/api/prefs', { to, host: '::1' })).status, 401);
 });
 
-test('zrok asks for its token once, and switching provider ends the other tunnel', async () => {
+test('zgrok asks for its API key once, and switching provider ends the other tunnel', async () => {
   const cloudflared = started().pid;
-  let s = await publicAddress({ on: true, provider: 'zrok' });
-  assert.match(s.error, /account token/);
+  let s = await publicAddress({ on: true, provider: 'zgrok' });
+  assert.match(s.error, /API key/);
   await waitFor(() => !alive(cloudflared), 10);
-  s = await publicAddress({ on: true, provider: 'zrok', token: '--help' });
+  s = await publicAddress({ on: true, provider: 'zgrok', token: '--help me' });
   assert.match(s.error, /does not look like/);
-  s = await publicAddress({ on: true, provider: 'zrok', token: 'AbC123token' });
-  assert.deepEqual([s.on, s.url, s.providers.zrok.signedIn], [true, 'https://abc123.shares.zrok.io', true]);
+  s = await publicAddress({ on: true, provider: 'zgrok', token: 'zk_revoked_key' });
+  assert.match(s.error, /did not accept the API key \(API key revoked\)/);
+  assert.equal(s.providers.zgrok.signedIn, false, 'a refused key is forgotten');
+  s = await publicAddress({ on: true, provider: 'zgrok', token: 'zk_abc123def456' });
+  assert.deepEqual([s.on, s.url, s.providers.zgrok.signedIn], [true, 'https://a1b2c3--acme-shop.zgrok.io', true]);
+  const { args, pid, key } = started();
+  assert.equal(key, 'zk_abc123def456');
+  assert.ok(args.includes('--no-inspect') && !args.join(' ').includes('zk_'), 'no request inspector, no key on the command line');
+  process.kill(pid, 'SIGUSR2');
+  await waitFor(async () => (await publicAddress()).url === 'https://d4e5f6--acme-shop.zgrok.io', 10);
   // only Cloudflare says whom a request is from: through the others that header is the stranger's own words
-  const to = +started().args[2].split(':').pop(), guesses = [];
+  const to = +args[1], guesses = [];
   for (let i = 1; i <= 6; i++) guesses.push((await post('/api/login', { password: 'wrong' }, { to, headers: { 'cf-connecting-ip': `198.51.100.${i}` } })).status);
   assert.deepEqual(guesses, [401, 401, 401, 401, 401, 429]);
-  const zrok = started().pid;
   await publicAddress({ on: false });
-  await waitFor(() => !alive(zrok), 10);
+  await waitFor(() => !alive(pid), 10);
+  // the next time the saved key is used, and a program that has taken that port on ::1 gets no visitors
+  const squatter = createServer((req, res) => res.end('not J3D'));
+  await new Promise(r => squatter.listen(to, '::1', r));
+  try {
+    await publicAddress({ on: true, provider: 'zgrok' });
+    assert.equal(started().key, 'zk_abc123def456');
+    assert.notEqual(+started().args[1], to);
+  } finally { squatter.close(); }
+  await publicAddress({ on: false });
 });
 
 test('a short or removed password takes it down', async () => {
@@ -166,6 +190,15 @@ test('a Tailscale address left open by a crash is closed when another provider t
   assert.deepEqual(served(), {});
   restarted.stop();
   await publicAddress({ on: false });
+});
+
+test('settings from the zrok days come up as zgrok, switched off; a `zgrok login` counts', async () => {
+  writeFileSync(join(process.env.J3D_DATA, 'public.json'), JSON.stringify({ on: true, provider: 'zrok' }));
+  mkdirSync(join(process.env.HOME, '.zgrok'), { recursive: true });
+  writeFileSync(join(process.env.HOME, '.zgrok', 'config.yaml'), 'api_key: zk_from_the_cli\n');
+  const later = await import('../server/tunnel.js?from-zrok');
+  const s = await later.status();
+  assert.deepEqual([s.provider, s.on, s.providers.zgrok.signedIn], ['zgrok', false, true]);
 });
 
 test('a downloaded tunnel program is used only if it is the official one', async () => {
