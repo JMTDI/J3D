@@ -1,6 +1,7 @@
 // Pre-print checks: bed fit, overhangs, thin walls, hole tolerances and (when a stress test has run) strength.
 // Everything runs in the browser on the scene meshes; hole sizes come from the Model tree.
 import { box, worldTris } from './geom.js';
+import { boxOf, units } from './parts.js';
 
 const $ = id => document.getElementById(id);
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -140,21 +141,22 @@ async function perObject(it, onProgress) {
   return rows;
 }
 
+// each object as a whole, for whether it fits: stacked volumes of one don't take up the bed twice
+const whole = () => units(ctx.meshes).map(u => ({ name: u[0].userData.name || 'Part', size: boxOf(u).getSize(new ctx.THREE.Vector3()) }));
+
 export async function runChecks(onProgress = () => {}) {
   const bed = ctx.cfg().bed;
   const THREE = ctx.THREE;
   const items = ctx.solids().map(m => { const tris = worldTris(m); return { name: m.userData.name || 'Part', tris, size: box(tris).getSize(new THREE.Vector3()) }; });
   if (!items.length) return null;
-  const rows = [...bedChecks(items, bed)];
+  const rows = [...bedChecks(whole(), bed)];
   for (let i = 0; i < items.length; i++) rows.push(...await perObject(items[i], p => onProgress((i + p) / items.length)));
   return [...rows, ...strengthRow()];
 }
 
 // Cheap synchronous subset used when sending the plate to the slicer.
 export function quickProblems() {
-  const bed = ctx.cfg().bed, THREE = ctx.THREE;
-  const items = ctx.solids().map(m => ({ name: m.userData.name || 'Part', size: box(worldTris(m)).getSize(new THREE.Vector3()) }));
-  return bedChecks(items, bed).filter(r => r.status === 'fail' || r.status === 'warn').map(r => r.detail);
+  return bedChecks(whole(), ctx.cfg().bed).filter(r => r.status === 'fail' || r.status === 'warn').map(r => r.detail);
 }
 
 function render(rows) {

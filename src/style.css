@@ -950,6 +950,17 @@ body:not(:has(#objects li, .plate-tab + .plate-tab)) #clear-all { display: none;
 body.dragging::after { content: 'Drop to import'; position: fixed; inset: 10px; z-index: 500; display: grid; place-items: center; pointer-events: none; font-size: 22px; font-weight: 700; background: color-mix(in srgb, var(--bg) 82%, transparent); border: 3px dashed var(--accent-text); }
 dialog.ask { width: min(360px, calc(100vw - 28px)); padding: 16px; background: var(--panel); color: var(--text); border: 1px solid var(--line2); }
 dialog.ask label { margin-bottom: 12px; }
+dialog.gcode { width: min(440px, calc(100vw - 28px)); }
+dialog.gcode h2 { color: var(--text); }
+dialog.gcode p { margin: 0 0 8px; }
+dialog.gcode pre { max-height: 40vh; overflow: auto; margin: 0 0 12px; padding: 8px 10px; background: var(--panel2); border: 1px solid var(--line); font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+/* files that arrived in Downloads, waiting for Import or Ignore */
+#dl-offers { position: fixed; right: 12px; bottom: 44px; z-index: 80; display: flex; flex-direction: column; gap: 8px; width: min(380px, calc(100vw - 24px)); max-height: 50vh; overflow-y: auto; }
+#dl-offers:empty { display: none; }
+#dl-offers > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 12px; background: var(--panel2); color: var(--text); border: 1px solid var(--line2); box-shadow: 0 6px 20px rgba(0,0,0,.45); }
+#dl-offers span { flex: 1 1 100%; overflow-wrap: anywhere; }
+#dl-offers button { min-height: 40px; padding: 6px 16px; }
+@media (max-width: 800px) { #dl-offers { bottom: calc(var(--nav) + 64px); } }
 dialog.versions { width: min(440px, calc(100vw - 28px)); max-height: 80dvh; overflow-y: auto; padding: 16px; background: var(--panel); color: var(--text); border: 1px solid var(--line2); }
 dialog.versions h3 { margin: 0 0 4px; font-size: 15px; color: var(--text); }
 dialog.versions p { margin: 0 0 10px; }

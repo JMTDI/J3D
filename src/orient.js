@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { ConvexHull } from 'three/examples/jsm/math/ConvexHull.js';
 import { worldTris } from './geom.js';
+import { boxOf, unitOf, units } from './parts.js';
 
 const $ = id => document.getElementById(id);
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -96,36 +97,39 @@ export function bestDown(tris, extra = () => 0) {
 
 const centre = m => new THREE.Box3().setFromObject(m, true).getCenter(new THREE.Vector3());
 
-// Turns a mesh (and the region boxes and blockers inside it, or those given) so it rests on its best face.
-// True if it moved.
+// Turns a mesh, or the volumes of one object, (and the region boxes and blockers inside, or those given) so it rests
+// on its best face. True if it moved.
 export function orientMesh(m, extra, own) {
-  const { down, turn } = bestDown(worldTris(m), extra);
+  const parts = [m].flat(), tris = parts.map(worldTris);
+  const all = new Float32Array(tris.reduce((n, t) => n + t.length, 0));
+  tris.reduce((at, t) => (all.set(t, at), at + t.length), 0);
+  const { down, turn } = bestDown(all, extra);
   if (turn < 1e-3) return false;
   const q = new THREE.Quaternion().setFromUnitVectors(down, DOWN);
-  const before = new THREE.Box3().setFromObject(m, true), pivot = before.getCenter(new THREE.Vector3());
-  const helpers = own ?? (m.userData.role ? [] : ctx.meshes.filter(h => h.userData.role && before.containsPoint(centre(h))));
+  const before = boxOf(parts), pivot = before.getCenter(new THREE.Vector3());
+  const helpers = own ?? (parts[0].userData.role ? [] : ctx.meshes.filter(h => h.userData.role && before.containsPoint(centre(h))));
   const turnAbout = o => {
     o.position.sub(pivot).applyQuaternion(q).add(pivot);
     o.quaternion.premultiply(q);
     o.updateMatrixWorld(true);
   };
-  [m, ...helpers].forEach(turnAbout);
-  const after = new THREE.Box3().setFromObject(m, true), c = after.getCenter(new THREE.Vector3());
+  [...parts, ...helpers].forEach(turnAbout);
+  const after = boxOf(parts), c = after.getCenter(new THREE.Vector3());
   const move = new THREE.Vector3(pivot.x - c.x, -after.min.y, pivot.z - c.z);
-  for (const o of [m, ...helpers]) { o.position.add(move); o.updateMatrixWorld(true); }
+  for (const o of [...parts, ...helpers]) { o.position.add(move); o.updateMatrixWorld(true); }
   return true;
 }
 
 // whether any object now overlaps another or hangs off the bed
 export function crowded() {
-  const [bx, by] = ctx.cfg().bed, boxes = ctx.solids().map(m => new THREE.Box3().setFromObject(m, true));
+  const [bx, by] = ctx.cfg().bed, boxes = units(ctx.meshes).map(u => boxOf(u));
   return boxes.some((a, i) => a.min.x < -bx / 2 - 0.1 || a.max.x > bx / 2 + 0.1 || a.min.z < -by / 2 - 0.1 || a.max.z > by / 2 + 0.1
     || boxes.some((b, j) => j > i && a.min.x < b.max.x - 0.1 && a.max.x > b.min.x + 0.1 && a.min.z < b.max.z - 0.1 && a.max.z > b.min.z + 0.1));
 }
 
 let busy = false;
 export async function orient() {
-  const sel = ctx.selected(), targets = sel && !sel.userData.role ? [sel] : ctx.solids();
+  const sel = ctx.selected(), targets = sel && !sel.userData.role ? [unitOf(sel, ctx.meshes)] : units(ctx.meshes);
   if (!targets.length) return ctx.toast('Add a model first');
   if (busy) return;
   busy = true;
@@ -134,11 +138,14 @@ export async function orient() {
   try {
     let turned = 0;
     // the plate can change while the toast is painting
-    for (const m of targets) if (ctx.meshes.includes(m) && orientMesh(m)) turned++;
+    for (const u of targets) {
+      const left = u.filter(m => ctx.meshes.includes(m));
+      if (left.length && orientMesh(left)) turned++;
+    }
     if (!turned) return ctx.toast(targets.length === 1 ? 'Already in the best orientation' : 'All parts are already in the best orientation');
-    ctx.toast(targets.length === 1 ? `"${targets[0].userData.name}" laid flat with the least support` : `Turned ${turned} of ${targets.length} parts`);
+    ctx.toast(targets.length === 1 ? `"${targets[0][0].userData.name}" laid flat with the least support` : `Turned ${turned} of ${targets.length} parts`);
     // turned parts have a new footprint, which may now overlap a neighbour
-    if (ctx.solids().length > 1 && crowded()) $('arrange').click(); else ctx.pushHistory();
+    if (units(ctx.meshes).length > 1 && crowded()) $('arrange').click(); else ctx.pushHistory();
   } finally { busy = false; }
 }
 

@@ -4,10 +4,15 @@ const SKIP = /^j3d-(ai-open|nav|open:)/; // per-device layout choices stay per d
 const mine = k => k.startsWith('j3d-') && !SKIP.test(k);
 // keys changed here that the server hasn't confirmed yet, each with the value it had before; kept across reloads
 const PENDING = 'sync:pending';
+// Keys that were deleted, synced like any other: only these are deleted on other devices too. Anything else the server
+// lacks (new or reset server, a restored older backup) is uploaded again rather than lost.
+const DELETED = 'j3d-deleted';
+const deletions = text => { try { const d = JSON.parse(text); return d && typeof d === 'object' ? d : {}; } catch { return {}; } };
+const deletedOn = data => Object.keys(deletions(data[DELETED])).filter(k => mine(k) && !(k in data));
 let rev = 0, timer = 0, stale = false, busy = false, edits = 0;
 let pending = {};
 // writes that must not count as changes made on this device
-let write;
+let write, drop;
 
 const queue = (ms = 400) => { timer ||= setTimeout(flush, ms); };
 const savePending = () => write(PENDING, JSON.stringify(pending));
@@ -57,10 +62,12 @@ async function check() {
     const d = await (await fetch('/api/prefs')).json();
     if (stale || busy || before !== edits || d.rev === rev) return;
     const changed = Object.entries(d.data).filter(([k, v]) => mine(k) && localStorage.getItem(k) !== v);
+    const gone = deletedOn(d.data).filter(k => localStorage.getItem(k) !== null);
     rev = d.rev;
-    if (changed.length) {
+    if (changed.length || gone.length) {
       stale = true;
       for (const [k, v] of changed) write(k, v);
+      gone.forEach(drop);
       banner();
     }
   } catch { /* offline: keep working locally */ }
@@ -77,11 +84,21 @@ export function adopt() {
 export async function startSync() {
   const set = Storage.prototype.setItem, del = Storage.prototype.removeItem;
   write = (k, v) => { try { set.call(localStorage, k, v); } catch { /* storage full */ } };
+  drop = k => del.call(localStorage, k);
   try { pending = JSON.parse(localStorage.getItem(PENDING)) || {}; } catch { pending = {}; }
   const changed = (k, before) => {
     // once the server's copy has arrived, the app still holds the old values until Reload: those must not go up
     if (stale) return;
     if (!(k in pending)) pending[k] = before;
+    if (k !== DELETED) {
+      const list = deletions(localStorage.getItem(DELETED)), gone = localStorage.getItem(k) === null;
+      if (!!list[k] !== gone) {
+        if (gone) list[k] = 1;
+        else delete list[k];
+        if (!(DELETED in pending)) pending[DELETED] = localStorage.getItem(DELETED);
+        write(DELETED, JSON.stringify(list));
+      }
+    }
     edits++;
     savePending();
     queue();
@@ -106,11 +123,9 @@ export async function startSync() {
   const data = remote.data || {};
   for (const [k, v] of Object.entries(data)) if (mine(k) && !(k in pending)) write(k, v);
   rev = remote.rev || 0;
-  // first run on a device: whatever it already had is uploaded so nothing is lost
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (mine(k) && !(k in data) && !(k in pending)) changed(k, null);
-  }
+  for (const k of deletedOn(data)) if (!(k in pending)) drop(k);
+  // whatever else the server lacks (first run on a device, a new or reset server) is uploaded so nothing is lost
+  for (const k of Object.keys(localStorage)) if (mine(k) && !(k in data) && !(k in pending)) changed(k, null);
   // printer connection from the computer's real OrcaSlicer fills fields that are still empty
   if (remote.orca) {
     const cur = JSON.parse(localStorage.getItem('j3d-settings') || '{}');

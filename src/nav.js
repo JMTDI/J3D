@@ -96,7 +96,7 @@ export function init(ctx) {
   applyStyle();
 
   addEventListener('keydown', e => {
-    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey || document.body.dataset.ws === 'device') return;
+    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey || document.body.dataset.ws === 'device' || document.querySelector('dialog[open]')) return;
     if (KEYS[e.key]) view(KEYS[e.key]);
     else if (e.key.toLowerCase() === 'f') fit();
   });

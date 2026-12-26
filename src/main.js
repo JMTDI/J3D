@@ -28,10 +28,12 @@ import * as autosave from './autosave.js';
 import * as theme from './theme.js';
 import { showVersions } from './versions.js';
 import { dropOrphans } from './meshgen.js';
+import { dropMoves } from './parts.js';
 import * as orient from './orient.js';
 import * as cuttool from './cuttool.js';
 import { download as fcDownload } from './fc/rpc.js';
 import { pickFile } from './pick.js';
+import { askGcode } from './ask.js';
 
 const $ = id => document.getElementById(id);
 const OFFLINE = '__offline__';
@@ -212,7 +214,7 @@ function renderList() {
     nm.textContent = `${m.userData.name} ${i + 1}`;
     li.append(sw, nm);
     if (role || slot > 1) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = role || `F${slot}`; li.appendChild(t); }
-    li.onclick = () => select(m);
+    li.onclick = () => { commitField(); select(m); };
     ul.appendChild(li);
   });
 }
@@ -321,19 +323,19 @@ $('delete').onclick = () => { if (selected) { removeMesh(selected); pushHistory(
 $('duplicate').onclick = () => {
   if (!selected) return;
   // the copy gets its own slicer settings, not a reference to the original's, and stays when CAD sends again
-  const m = selected, c = addPart({ ...m.userData, fromCad: undefined, orca: structuredClone(m.userData.orca), color: '#' + m.material.color.getHexString() }, false);
+  const m = selected, c = addPart({ ...m.userData, fromCad: undefined, orca: m.userData.orca && { ...structuredClone(m.userData.orca), group: undefined }, color: '#' + m.material.color.getHexString() }, false);
   c.position.copy(m.position).add(new THREE.Vector3(10, 0, 10));
   c.rotation.copy(m.rotation); c.scale.copy(m.scale);
   select(c); pushHistory();
 };
-function dropToBed() {
-  if (!solids().length) return;
-  const b = bounds(solids(), true);
-  // modifier boxes and blockers move with the parts they sit in
-  meshes.forEach(m => { m.position.y -= b.min.y; });
+// each part comes down on its own; see parts.js for what moves together
+function dropToBed(least, sunk) {
+  const moves = dropMoves(meshes, least, sunk);
+  if (!moves.length) return;
+  for (const { objects, by } of moves) for (const o of objects) { o.position.y -= by; o.updateMatrixWorld(true); }
   pushHistory();
 }
-$('drop').onclick = dropToBed;
+$('drop').onclick = () => dropToBed();
 transform.init(() => selected, () => cfg().bed, pushHistory);
 $('undo').onclick = undo;
 $('redo').onclick = redo;
@@ -349,6 +351,14 @@ addEventListener('keydown', e => {
 // click-to-select (ignores drags)
 const ray = new THREE.Raycaster();
 let down = null;
+// On touch a field keeps focus while a tap selects something else, which overwrites what was typed into it.
+// Blurring it first fires its change while its object is still the selected one.
+function commitField() {
+  const f = document.activeElement;
+  if (f?.matches('#ob-move input, #ob-settings')) f.blur();
+}
+// capture: before a tap or a long-press on the plate can select
+$('viewport').addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') commitField(); }, true);
 renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener('pointerup', e => {
   if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || gizmo.dragging) return;
@@ -602,6 +612,12 @@ $('load').onclick = () => pickFile('.json,' + library.ACCEPT, async file => {
     const parts = plated ? d.plates.flatMap(p => p.parts) : Array.isArray(d) ? d : d.parts;
     // checked first: restoring empties the plate
     if (!Array.isArray(parts) || !parts.every(o => o && Array.isArray(o.scale))) throw new Error('not a scene');
+    const gcode = e => e?.type === 'gcode' && Number(e.z) > 0, list = v => (Array.isArray(v) ? v : []);
+    const custom = (plated ? d.plates.flatMap(p => list(p.events)) : list(d.events)).filter(gcode);
+    if (custom.length && !await askGcode(custom)) {
+      if (plated) d.plates = d.plates.map(p => ({ ...p, events: list(p.events).filter(e => !gcode(e)) }));
+      else d.events = list(d.events).filter(e => !gcode(e));
+    }
     for (const [id, data] of Object.entries(d.cad || {})) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(unb64(data), 3));

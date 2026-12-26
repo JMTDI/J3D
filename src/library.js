@@ -100,7 +100,11 @@ export async function importBuffer(buf, filename, extra) {
   const [bx, by, bz] = ctx.cfg().bed;
   if (size.x > bx || size.z > by || size.y > bz) ctx.toast(`Imported, but ${size.x.toFixed(0)}×${size.z.toFixed(0)}×${size.y.toFixed(0)} mm exceeds the build volume. Scale it before printing`, 7000);
   else ctx.toast(`Added ${filename}`, 3000);
+  if (extra?.fromCad) spread();
 }
+
+// Everything arrives in the middle of the plate, so spread it out if it landed on something.
+function spread() { if (crowded()) $('arrange').click(); }
 
 async function fetchFile(url, name) {
   const r = await fetch('/api/library/download?url=' + encodeURIComponent(url), { headers: tokenHeader() });
@@ -146,31 +150,55 @@ async function importAny(buf, name) {
   return true;
 }
 
-// Model files finished in the Downloads folder on this computer are imported as soon as they're ready.
+// A file turning up in Downloads isn't a request to load it (a website can save one there unasked), so each one is
+// asked about and only imported on a click. Taking it hands it out once, so other tabs stop offering it.
+const offers = new Map(); // id -> { name, ignore }
+const takeDownload = id => fetch(`/api/downloads/take?id=${encodeURIComponent(id)}`, { method: 'POST' });
+
+function offer(id, name) {
+  // the server repeats what is still waiting each time the connection comes back
+  if (offers.has(id)) return;
+  // a file saved again replaces the earlier question about it
+  for (const o of offers.values()) if (o.name === name) o.ignore();
+  let box = $('dl-offers');
+  if (!box) document.body.append(box = Object.assign(document.createElement('div'), { id: 'dl-offers' }));
+  const card = document.createElement('div');
+  const drop = () => { offers.delete(id); card.remove(); };
+  const ignore = () => { drop(); takeDownload(id).then(r => r.body?.cancel()).catch(() => {}); };
+  const get = async () => {
+    drop();
+    try {
+      const r = await takeDownload(id);
+      if (r.status === 404) return ctx.toast(`${name} isn't waiting any more (imported elsewhere, or over an hour old)`, 6000);
+      if (!r.ok) throw new Error('it could not be read from Downloads');
+      await importFiles([new File([await r.arrayBuffer()], name)]);
+    } catch (e) { ctx.toast(`Import ${name}: ${e.message}`, 6000); }
+  };
+  const button = (textContent, className, onclick) => Object.assign(document.createElement('button'), { type: 'button', textContent, className, onclick });
+  card.append(Object.assign(document.createElement('span'), { textContent: `${name} arrived in Downloads: import?` }),
+    button('Import', 'primary', get), button('Ignore', '', ignore));
+  offers.set(id, { name, ignore });
+  box.append(card);
+}
+
 function watchDownloads() {
   if (!('EventSource' in window)) return;
   const es = new EventSource('/api/downloads/events');
   es.onopen = () => { watching = true; };
   es.onerror = () => { watching = false; };
-  es.addEventListener('ready', async e => {
-    const { id, name } = JSON.parse(e.data);
-    try {
-      const r = await fetch(`/api/downloads/take?id=${encodeURIComponent(id)}`, { method: 'POST' });
-      if (!r.ok) return; // another open tab took it
-      await importAny(await r.arrayBuffer(), name);
-      ctx.toast(`Imported ${name}`, 5000);
-    } catch (err) { ctx.toast('Import: ' + err.message, 6000); }
-  });
+  es.addEventListener('ready', e => { const { id, name } = JSON.parse(e.data); offer(id, name); });
 }
 
 // Files picked or dropped by hand
 export async function importFiles(files) {
+  // no need to keep asking about one that was just picked by hand
+  for (const o of offers.values()) if (files.some(f => f.name === o.name)) o.ignore();
   let added = false;
   for (const f of files) {
     try { added = await importAny(await f.arrayBuffer(), f.name) || added; } catch (e) { ctx.toast(`Import ${f.name}: ${e.message}`, 6000); }
   }
   if (!added) return;
-  if (crowded()) $('arrange').click();
+  spread();
   // show what arrived
   setWorkspace('prepare');
 }
@@ -208,12 +236,13 @@ function downloadBar(it, list, manual, close) {
   b.innerHTML = `${ic('download')}<span>${esc(label)}</span>`;
   b.onclick = manual ? () => openSite(it) : async () => {
     b.disabled = true;
-    let failed = 0;
+    let failed = 0, added = false;
     for (const [i, f] of list.entries()) {
       b.lastChild.textContent = `Downloading ${i + 1} of ${list.length}…`;
-      try { const { name, buf } = await fetchFile(f.url, f.name); await importAny(buf, name); }
+      try { const { name, buf } = await fetchFile(f.url, f.name); added = await importAny(buf, name) || added; }
       catch (e) { failed++; ctx.toast(`${f.name}: ${e.message}`, 6000); }
     }
+    if (added) spread();
     b.disabled = false; b.lastChild.textContent = label;
     if (!failed) close();
   };
@@ -244,7 +273,7 @@ async function openModel(it) {
     const manual = !list.length || list.some(f => f.manual);
     if (cults || list.some(f => f.manual)) {
       const why = cults ? 'Cults3D doesn’t let apps download files.' : it.provider === 'printables' ? 'Printables asks for a human check before downloading.' : it.provider === 'makerworld' ? 'MakerWorld needs you to be logged in (add your token in Settings → Model library).' : 'This site needs you to download in your browser.';
-      const how = watching ? ' Tap Download below and save the files there: J3D imports them by itself, ZIPs included. Or ' : ' Tap Download below and save the files there, then ';
+      const how = watching ? ' Tap Download below and save the files there: J3D asks to import them, ZIPs included. Or ' : ' Tap Download below and save the files there, then ';
       const note = Object.assign(document.createElement('p'), { className: 'lib-note', textContent: why + how });
       const b = Object.assign(document.createElement('button'), { type: 'button', className: 'primary', textContent: 'Import downloaded files' });
       b.onclick = () => pickFile(ACCEPT, async files => { close(); await importFiles(files); }, true);
@@ -266,7 +295,7 @@ async function openModel(it) {
           try {
             const { name, buf } = await fetchFile(f.url, f.name);
             if (kind === 'cad') await toCad(buf, name);
-            else { await importBuffer(buf, name); if (kind === 'prep') setWorkspace('prepare'); }
+            else { await importBuffer(buf, name); spread(); if (kind === 'prep') setWorkspace('prepare'); }
             close();
           } catch (e) { ctx.toast(e.message, 6000); } finally { b.disabled = false; b.textContent = label; }
         };
@@ -365,7 +394,7 @@ function build() {
     const linked = modelPage(u);
     if (linked) return openModel(linked);
     msg('Downloading…');
-    try { const { name, buf } = await fetchFile(u); await importAny(buf, name); msg(''); root.querySelector('.lib-url').value = ''; } catch (e) { msg(e.message, true); }
+    try { const { name, buf } = await fetchFile(u); if (await importAny(buf, name)) spread(); msg(''); root.querySelector('.lib-url').value = ''; } catch (e) { msg(e.message, true); }
   };
   // Enter in the link field would otherwise submit the search form
   root.querySelector('.lib-url').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); root.querySelector('.lib-url-go').click(); } };

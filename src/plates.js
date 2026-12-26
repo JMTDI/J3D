@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import * as events from './events.js';
 import { askText } from './ask.js';
 import { addMenu, longPress } from './ctxmenu.js';
+import { assignHelpers, boxOf, units } from './parts.js';
 
 const $ = id => document.getElementById(id);
 const plate = (id, name = '') => ({ id, name, meshes: [], events: [] });
@@ -159,10 +160,10 @@ export function move(m, id) {
   if (id === 'new') id = create();
   const to = list[indexOf(id)];
   if (!to || to === list[cur]) return;
-  // region boxes and blockers inside the object go with it
-  const b = box(m);
-  const group = [m, ...(m.userData.role ? [] : ctx.meshes.filter(h => h.userData.role && b.containsPoint(box(h).getCenter(new THREE.Vector3()))))];
-  const shift = freeShift(b, to.meshes);
+  // its other volumes and the region boxes and blockers inside it go with it
+  const list = units(ctx.meshes), unit = list.find(u => u.includes(m)) || [m];
+  const group = [...unit, ...(assignHelpers(ctx.meshes, list).get(unit) || [])];
+  const shift = freeShift(boxOf(unit), to.meshes);
   ctx.select(null);
   for (const o of group) {
     if (shift) o.position.add(shift);

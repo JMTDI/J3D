@@ -1,23 +1,37 @@
 // Slicer settings model: the real OrcaSlicer option set (schema generated from its source) with
 // the selected profiles' values as the base and the user's edits stored as overrides.
 // Quick settings in the sidebar and the full editor are two views over the same store.
+import * as fleet from './fleet.js';
+
 const KINDS = ['process', 'filament', 'machine'];
 const LS = 'j3d-ov';
 let schema = null, base = { process: {}, filament: {}, machine: {} };
-let model, key, ov, loads = 0;
+// kept: the edits made on profiles that aren't picked right now, by profile name
+const empty = () => ({ process: {}, filament: {}, machine: {}, kept: { process: {}, filament: {} } });
+let model = 'ad5x', key = null, ov = empty(), loads = 0;
+
+// Edits used to be shared by all printers of one model ('j3d-ov', 'j3d-ov-<model>'). The printers there were by then
+// start from those; the old entries are left as they are.
+function shared(printerId, id) {
+  let had;
+  try { had = JSON.parse(localStorage.getItem('j3d-ov-had')); } catch { /* written again below */ }
+  if (!Array.isArray(had)) localStorage.setItem('j3d-ov-had', JSON.stringify(had = fleet.list().map(p => p.id)));
+  return had.includes(printerId) ? localStorage.getItem(id === 'ad5x' ? LS : `${LS}-${id}`) : null;
+}
 
 // Each printer keeps its own edits, so one printer's G-code or speeds are never applied to another.
-export function setModel(id) {
-  model = id || 'ad5x';
-  key = model === 'ad5x' ? LS : `${LS}-${model}`;
-  base = { process: {}, filament: {}, machine: {} };
-  ov = { process: {}, filament: {}, machine: {} };
-  try { ov = { ...ov, ...JSON.parse(localStorage.getItem(key) || '{}') }; } catch { /* start clean */ }
+export function use(printerId, id) {
+  id ||= 'ad5x';
+  if (id !== model) base = { process: {}, filament: {}, machine: {} };
+  model = id;
+  key = `${LS}:${printerId}:${model}`;
+  ov = empty();
+  loads++;
+  try { ov = { ...ov, ...JSON.parse(localStorage.getItem(key) ?? shared(printerId, model) ?? '{}') }; } catch { /* start clean */ }
 }
-try { setModel(JSON.parse(localStorage.getItem('j3d-settings') || '{}')['pr-model']); } catch { setModel(); }
 
 const listeners = new Set();
-const emit = () => { localStorage.setItem(key, JSON.stringify(ov)); listeners.forEach(f => f()); };
+const emit = () => { if (key) localStorage.setItem(key, JSON.stringify(ov)); listeners.forEach(f => f()); };
 export const onChange = f => { listeners.add(f); return () => listeners.delete(f); };
 
 export const opt = key => schema?.opts[key];
@@ -25,6 +39,31 @@ export const tabs = kind => schema?.tabs[kind] || [];
 export const has = (kind, key) => key in base[kind];
 export const isText = key => /gcode|notes$/.test(key);
 export const KIND_LABEL = { machine: 'Printer', filament: 'Filament', process: 'Process' };
+
+// Edits belong to the profile they were made on: they are set aside when another one is picked and come back
+// with it. Returns how many were set aside.
+export function select(kind, name) {
+  const was = ov.names?.[kind];
+  if (!name || was === name) return 0;
+  let aside = 0;
+  if (was) {
+    aside = Object.keys(ov[kind]).length;
+    if (aside) ov.kept[kind][was] = ov[kind];
+    ov[kind] = Object.hasOwn(ov.kept[kind], name) ? ov.kept[kind][name] : {};
+    delete ov.kept[kind][name];
+  }
+  ov.names = { ...ov.names, [kind]: name };
+  emit();
+  return aside;
+}
+
+// A profile was just written with these values (all of them without `keys`), which replace the edits kept for it.
+export function forget(kind, name, keys) {
+  for (const edits of [ov.names?.[kind] === name && ov[kind], Object.hasOwn(ov.kept[kind], name) && ov.kept[kind][name]]) {
+    if (edits) for (const k of keys || Object.keys(edits)) delete edits[k];
+  }
+  emit();
+}
 
 export async function load(process, filament) {
   const turn = ++loads;
@@ -36,10 +75,8 @@ export async function load(process, filament) {
   if (forModel !== model || turn !== loads) return;
   if (d.error) throw new Error(d.error);
   base = d;
-  // edits made on top of one profile don't carry over to another
-  const names = { process, filament };
-  for (const kind of ['process', 'filament']) if (ov.names?.[kind] && ov.names[kind] !== names[kind]) ov[kind] = {};
-  ov.names = names;
+  select('process', process);
+  select('filament', filament);
   emit();
 }
 export const ready = () => !!schema && Object.keys(base.process).length > 0;
@@ -55,7 +92,6 @@ export function reset(kind, keys) {
   for (const k of keys || Object.keys(ov[kind])) delete ov[kind][k];
   emit();
 }
-export const clearKind = kind => { const n = Object.keys(ov[kind]).length; if (n) reset(kind); return n; };
 
 // "key = value" lines the slicer bridge understands (line breaks of G-code are written as \n)
 export const text = kind => Object.entries(ov[kind]).map(([k, v]) => `${k} = ${String(v).replace(/\n/g, '\\n')}`).join('\n');

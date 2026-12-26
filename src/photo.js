@@ -190,7 +190,8 @@ function add() {
   ctx.pushHistory();
   // the preview would still show the previous slice
   $('vp-model').click();
-  ctx.toast(`${kind} added${fresh ? ' on a new plate' : ''}.${note}`, note ? 8000 : 4000);
+  // shown once the dialog has closed, or it would close with it
+  return [`${kind} added${fresh ? ' on a new plate' : ''}.${note}`, note ? 8000 : 4000];
 }
 
 const DIALOG = `
@@ -270,7 +271,7 @@ export function init(c) {
     $('ph-msg').textContent = 'Building the model…';
     // let the message paint first
     setTimeout(() => {
-      try { add(); dlg.close(); $('ph-msg').textContent = ''; } catch (e) { $('ph-msg').textContent = e.message; }
+      try { const note = add(); dlg.close(); $('ph-msg').textContent = ''; ctx.toast(...note); } catch (e) { $('ph-msg').textContent = e.message; }
       $('ph-add').disabled = false;
     }, 30);
   };

@@ -15,6 +15,7 @@ import * as cfgedit from './cfgedit.js';
 import { TYPE_COLORS, gcodeStats, parseGcode } from './gcode.js';
 import { printerOf } from './printers.js';
 import { pickFile } from './pick.js';
+import { assignHelpers, boxOf, units } from './parts.js';
 
 const $ = id => document.getElementById(id);
 let sliceSlots = [1], ctx, gcode = null, name = 'j3d-model.gcode', preview = null, layerEnd = [], layerZ = [], used = new Set();
@@ -25,7 +26,8 @@ let pkg = null;
 // the server only hands out the 3MF of exactly this slice (another device may have sliced since)
 const fetch3mf = () => fetch('/api/slice/last3mf?' + new URLSearchParams({ id: sliceId }));
 const last3mf = async () => {
-  const r = await fetch3mf(), kept = !r.ok && pkg && await pkg;
+  // both taken now: another plate may be on screen when the answer comes
+  const spare = pkg, r = await fetch3mf(), kept = !r.ok && spare && await spare;
   return kept ? new Response(kept) : r;
 };
 export const listedFor = () => listed;
@@ -37,8 +39,17 @@ function setStale(stale) {
   $('vp-stale').textContent = gcode && stale ? 'Warning: model changed — re-slice' : '';
 }
 export const markStale = () => { plates.bump(); setStale(true); };
+// profiles rewritten since the page loaded (imported again, re-calibrated): slices made with the old one are outdated
+const revised = new Map();
+function rewritten(names) {
+  for (const n of names) revised.set(n, (revised.get(n) || 0) + 1);
+  if (gcode) setStale(signature() !== slicedSig);
+}
 // what was sliced: the plate and what is on it, and every setting and profile that goes into a slice
-const signature = () => JSON.stringify([plates.currentId(), plates.rev(), plates.key(), params()]);
+const signature = () => {
+  const p = params();
+  return JSON.stringify([plates.currentId(), plates.rev(), plates.key(), p, [p.process, ...p.filaments.split('|')].map(n => revised.get(n) || 0)]);
+};
 
 // With OrcaSlicer's library a filament list holds hundreds, so it is grouped.
 function fill(sel, items, saved, { library = [], yours = [] } = {}) {
@@ -86,14 +97,18 @@ function importProfilesDialog() {
     const hidden = added.filter(a => !(a.kind === 'process' ? info.processes : info.filaments).includes(a.name));
     if (hidden.length) $('slice-msg').textContent += ` Not listed for the ${printerOf(ctx.cfg().model).label}, because they were made for another printer: ${hidden.map(a => a.name).join(', ')}. Change Settings → Printer model to use them.`;
     if (skipped.length) $('slice-msg').textContent += ' Skipped: ' + skipped.join('; ');
+    rewritten(added.map(a => a.name));
     saveAfterPick();
     await reloadCfg();
   }, true);
 }
 const saveAfterPick = () => ctx.saveSettings?.();
 
-// Selects freshly created profiles ({process: name, filament: name}).
-async function useProfiles(saved) {
+// Selects freshly created profiles ({process: name, filament: name}). `wrote`: the settings written into each, when
+// the profile may have had them edited.
+async function useProfiles(saved, wrote = {}) {
+  for (const [kind, name] of Object.entries(saved)) cfg.forget(kind, name, wrote[kind]);
+  rewritten(Object.values(saved));
   await refreshProfiles(saved);
   for (const kind of Object.keys(saved)) await profileChanged(kind);
   saveAfterPick();
@@ -181,8 +196,8 @@ async function reloadCfg() {
   catch (e) { $('quick').textContent = 'Could not read the profile: ' + e.message; }
 }
 function profileChanged(kind) {
-  const n = cfg.clearKind(kind);
-  if (n) ctx.toast(`Profile changed — ${n} edited ${kind} setting${n === 1 ? '' : 's'} reset`, 4000);
+  const n = cfg.select(kind, $('sl-' + kind).value);
+  if (n) ctx.toast(`${n} edited ${kind} setting${n === 1 ? ' stays' : 's stay'} with the previous profile`, 4000);
   return reloadCfg();
 }
 
@@ -194,7 +209,8 @@ export async function slice() {
   // until they arrive, the lists still hold the previous printer's profiles
   if (listed !== c.printerId) return toast('The printer profiles are still loading — try again in a moment', 5000);
   const box = m => new THREE.Box3().setFromObject(m, true);
-  if (Math.abs(Math.min(...meshes.map(m => box(m).min.y))) > 0.5) ctx.dropToBed();
+  // a part left floating prints in mid-air; one sunk a little on purpose is left alone
+  ctx.dropToBed(0.05, 0.5);
   const [bx, by, bz] = c.bed, off = meshes.filter(m => {
     const b = box(m);
     return b.min.x < -bx / 2 - 0.1 || b.max.x > bx / 2 + 0.1 || b.min.z < -by / 2 - 0.1 || b.max.z > by / 2 + 0.1 || b.max.y > bz + 0.1;
@@ -267,12 +283,10 @@ function outdated() {
 }
 
 // Orca-Flashforge sends a .3mf package (G-code, thumbnail, metadata). Try that first and fall back to plain G-code.
-async function sendFlashforgeBest(c, start, tools) {
-  // taken now: another plate (with its own G-code) may be on screen by the time the upload fails over
-  const code = gcode, base = name;
-  if (c.format !== 'gcode') {
+async function sendFlashforgeBest({ printer: c, gcode: code, name: base, start, tools }, threeMf) {
+  if (threeMf) {
     try {
-      const r = await last3mf();
+      const r = await threeMf;
       if (!r.ok) throw new Error('no 3MF');
       const blob = await r.blob(), file = base.replace(/\.gcode$/, '') + '.3mf';
       await sendFlashforge(blob, file, c, { print: start, tools });
@@ -287,21 +301,26 @@ async function sendFlashforgeBest(c, start, tools) {
 async function deliver(start) {
   const c = ctx.cfg();
   if (!gcode || outdated()) return;
-  // for the print history and the spool tracker (src/printlog.js)
-  const job = { printer: c, file: name, gcode, slots: sliceSlots, start, thumb: printlog.snapshot(ctx) };
-  if (!await printlog.roomOnSpools(c.printerId, printlog.slotGrams(gcode, sliceSlots))) return;
+  // Everything that goes out is taken at the press: the spool check can take a while, and by then another plate
+  // (with its own G-code) may be on screen. The same goes for the job kept for the print history (src/printlog.js).
+  const code = gcode, file = name, slots = sliceSlots;
+  // the slot mapping is needed for several colours, and for a single one that isn't in slot 1
+  const mapped = slots.length > 1 || slots[0] !== 1;
+  const tools = c.type === 'flashforge' && mapped ? slots.map(n => ({ tool: n - 1, color: orca.slots[n - 1].color.toUpperCase(), material: (slotSel(n).value.match(/PLA|PETG|ABS|ASA|TPU|PA|PC/)?.[0] || 'PLA') })) : [];
+  const threeMf = c.type === 'flashforge' && c.format !== 'gcode' ? last3mf().catch(() => new Response(null, { status: 503 })) : null;
+  const job = { printer: c, file, gcode: code, slots, start, thumb: printlog.snapshot(ctx) };
+  if (!await printlog.roomOnSpools(c.printerId, printlog.slotGrams(code, slots))) return;
+  const now = ctx.cfg();
+  if (now.printerId !== c.printerId || now.model !== c.model) return ctx.toast('You switched printers — nothing was sent', 5000);
   try {
     if (c.type === 'flashforge') {
-      // the slot mapping is needed for several colours, and for a single one that isn't in slot 1
-      const mapped = sliceSlots.length > 1 || sliceSlots[0] !== 1;
-      const tools = mapped ? sliceSlots.map(n => ({ tool: n - 1, color: orca.slots[n - 1].color.toUpperCase(), material: (slotSel(n).value.match(/PLA|PETG|ABS|ASA|TPU|PA|PC/)?.[0] || 'PLA') })) : [];
-      const { kind, blob, file } = await sendFlashforgeBest(c, start, tools);
+      const { kind, blob, file: sent } = await sendFlashforgeBest({ printer: c, gcode: code, name: file, start, tools }, threeMf);
       ctx.toast(start ? `Print started (${kind})` : `Sent to printer (${kind})`);
-      Object.assign(job, { blob, file, tools });
+      Object.assign(job, { blob, file: sent, tools });
     } else if (c.url && c.type !== 'download') {
-      await sendToPrinter(new Blob([gcode]), name, c, { print: start });
+      await sendToPrinter(new Blob([code]), file, c, { print: start });
       ctx.toast(start ? 'Print started' : 'Sent to printer');
-    } else { download(new Blob([gcode]), name, 'text/plain'); ctx.toast('G-code downloaded'); job.printer = { ...c, type: 'download' }; }
+    } else { download(new Blob([code]), file, 'text/plain'); ctx.toast('G-code downloaded'); job.printer = { ...c, type: 'download' }; }
   } catch (e) { return ctx.toast('Printer error: ' + e.message, 7000); }
   printlog.record(job, ctx.toast);
 }
@@ -348,41 +367,41 @@ function pack(rects, W, H) {
 }
 
 function arrange() {
-  const { cfg, toast, pushHistory } = ctx, meshes = ctx.solids();
-  if (!meshes.length) return;
-  const [bx, by] = cfg().bed, gap = 6, margin = 4;
-  const box = m => new THREE.Box3().setFromObject(m);
-  const boxes = meshes.map(box);
-  const helpers = ctx.meshes.filter(h => h.userData.role).map(h => {
-    const c = box(h).getCenter(new THREE.Vector3());
-    return { h, owner: meshes[boxes.findIndex(b => b.containsPoint(c))] };
-  }).filter(x => x.owner);
-  const owners = new Set(helpers.map(x => x.owner));
-  const before = new Map(meshes.map(m => [m, m.position.clone()]));
-  const rects = meshes.map((m, i) => ({ m, b: boxes[i], w: boxes[i].max.x - boxes[i].min.x + gap, d: boxes[i].max.z - boxes[i].min.z + gap, locked: owners.has(m) }))
-    .sort((a, b) => Math.max(b.w, b.d) * Math.min(b.w, b.d) - Math.max(a.w, a.d) * Math.min(a.w, a.d) || b.w - a.w);
+  const { cfg, toast, pushHistory } = ctx, list = units(ctx.meshes);
+  if (!list.length) return;
+  const [bx, by] = cfg().bed, gap = 6, margin = 4, up = new THREE.Vector3(0, 1, 0);
+  const box = u => boxOf(u, false);
+  const helpers = assignHelpers(ctx.meshes, list);
+  const before = new Map(list.map(u => [u, u[0].position.clone()]));
+  const rects = list.map(u => {
+    const b = box(u);
+    return { u, w: b.max.x - b.min.x + gap, d: b.max.z - b.min.z + gap, locked: helpers.get(u).length > 0 };
+  }).sort((a, b) => Math.max(b.w, b.d) * Math.min(b.w, b.d) - Math.max(a.w, a.d) * Math.min(a.w, a.d) || b.w - a.w);
   const { placed, failed } = pack(rects, bx - 2 * margin + gap, by - 2 * margin + gap);
   // centre the whole layout on the bed
   const minX = Math.min(...placed.map(p => p.x)), maxX = Math.max(...placed.map(p => p.x + p.w - gap));
   const minY = Math.min(...placed.map(p => p.y)), maxY = Math.max(...placed.map(p => p.y + p.h - gap));
   const ox = -(maxX - minX) / 2 - minX, oz = -(maxY - minY) / 2 - minY;
+  // the volumes of one object keep their places against each other
+  const shift = (u, x, z) => { for (const m of u) { m.position.x += x; m.position.z += z; } };
   for (const p of placed) {
-    const m = p.r.m;
-    if (p.turned) { m.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), Math.PI / 2); m.updateMatrixWorld(true); }
-    const b = box(m), cx = p.x + ox + (p.w - gap) / 2, cz = p.y + oz + (p.h - gap) / 2;
-    m.position.x += cx - (b.min.x + b.max.x) / 2;
-    m.position.z += cz - (b.min.z + b.max.z) / 2;
+    const { u } = p.r;
+    if (p.turned) {
+      const c = box(u).getCenter(new THREE.Vector3());
+      for (const m of u) { m.position.sub(c).applyAxisAngle(up, Math.PI / 2).add(c); m.rotateOnWorldAxis(up, Math.PI / 2); m.updateMatrixWorld(true); }
+    }
+    const b = box(u), cx = p.x + ox + (p.w - gap) / 2, cz = p.y + oz + (p.h - gap) / 2;
+    shift(u, cx - (b.min.x + b.max.x) / 2, cz - (b.min.z + b.max.z) / 2);
   }
   // anything that cannot fit goes in a column beside the bed
   let z = -by / 2;
   for (const r of failed) {
-    const b = box(r.m);
-    r.m.position.x += bx / 2 + gap - b.min.x;
-    r.m.position.z += z - b.min.z;
+    const b = box(r.u);
+    shift(r.u, bx / 2 + gap - b.min.x, z - b.min.z);
     z += r.d;
   }
   if (failed.length) toast(`${failed.length} object${failed.length === 1 ? ' does' : 's do'} not fit on the plate and ${failed.length === 1 ? 'was' : 'were'} placed beside it`, 6000);
-  for (const { h, owner } of helpers) h.position.add(owner.position.clone().sub(before.get(owner)));
+  for (const u of list) for (const h of helpers.get(u)) h.position.add(u[0].position.clone().sub(before.get(u)));
   pushHistory();
 }
 
@@ -405,13 +424,15 @@ export async function init(c) {
   plates.onSwitch(swapSlice);
   for (const kind of ['process', 'filament']) {
     const sel = $(kind === 'process' ? 'sl-process' : 'sl-filament');
-    sel.addEventListener('change', () => { refreshProfiles().catch(() => {}); profileChanged(kind); });
+    // saved at once, or the next load brings back the old pick
+    sel.addEventListener('change', () => { refreshProfiles().catch(() => {}); profileChanged(kind); saveAfterPick(); });
     $('rm-' + kind).onclick = async () => {
       if (!confirm(`Remove imported profile "${sel.value}"?`)) return;
       const r = await fetch(`/api/profiles/remove?kind=${kind}&name=${encodeURIComponent(sel.value)}`, { method: 'POST' });
       if (!r.ok) return ctx.toast('Could not remove it: ' + ((await r.json().catch(() => ({}))).error || r.status), 6000);
       await refreshProfiles();
       await profileChanged(kind);
+      saveAfterPick();
     };
   }
   $('arrange').onclick = arrange;
@@ -422,9 +443,9 @@ export async function init(c) {
   $('prep-export').onclick = () => outdated() || download(new Blob([gcode]), name, 'text/plain');
   $('prep-export3mf').onclick = async () => {
     if (outdated()) return;
-    const r = await last3mf();
+    const file = name.replace(/\.gcode$/, '') + '.gcode.3mf', r = await last3mf();
     if (!r.ok) return ctx.toast('Slice the plate again first', 4000);
-    download(await r.blob(), name.replace(/\.gcode$/, '') + '.gcode.3mf', 'model/3mf');
+    download(await r.blob(), file, 'model/3mf');
   };
   for (let i = 1; i <= 4; i++) {
     const c = $('slot-c' + i) || (() => {
@@ -442,7 +463,8 @@ export async function init(c) {
   more.hidden = !multi;
   $('slots-toggle').textContent = multi ? '− Fewer colours' : '+ More colours';
   $('slots-toggle').onclick = () => { more.hidden = !more.hidden; $('slots-toggle').textContent = more.hidden ? '+ More colours' : '− Fewer colours'; };
-  const mine = ctx.printerPicks();
+  const mine = ctx.printerPicks(), { printerId, model } = ctx.cfg();
+  cfg.use(printerId, model);
   await loadPrinter({ ...JSON.parse(localStorage.getItem('j3d-settings') || '{}'), ...Object.fromEntries(['sl-process', 'sl-filament'].filter(k => mine[k]).map(k => [k, mine[k]])) });
 }
 
@@ -477,9 +499,13 @@ async function loadPrinter(saved = {}) {
 // say two of the same machine) can take it as it is.
 export async function changePrinter(saved) {
   const { model, printerId } = ctx.cfg();
-  if (gcode && saved && slicedFor === model && saved['sl-process'] === $('sl-process').value && saved['sl-filament'] === $('sl-filament').value) {
+  const same = gcode && saved && slicedFor === model && saved['sl-process'] === $('sl-process').value && saved['sl-filament'] === $('sl-filament').value;
+  cfg.use(printerId, model);
+  if (same) {
     listed = printerId;
-    return ctx.saveSettings();
+    ctx.saveSettings();
+    // its own edited settings may differ, which makes the slice outdated
+    return reloadCfg();
   }
   gcode = null;
   showPreview(false);
@@ -491,7 +517,6 @@ export async function changePrinter(saved) {
   $('legend').innerHTML = '';
   $('slice-err').hidden = true;
   setStale(false);
-  cfg.setModel(model);
   await loadPrinter(saved);
   ctx.saveSettings();
 }

@@ -147,7 +147,7 @@ async function save(p, v) {
   const name = p.filament.replace(/\s*@.*$/, '').replace(/ cal( \d+)?$/, '') + ' cal';
   const r = await fetch('/api/profiles/create', { method: 'POST', body: JSON.stringify({ model: p.model, kind: 'filament', base: p.filament, name, settings, update: true }) }).then(r => r.json());
   if (r.error) throw new Error(r.error);
-  await useProfiles({ filament: r.name });
+  await useProfiles({ filament: r.name }, { filament: Object.keys(settings) });
   return r.name;
 }
 
