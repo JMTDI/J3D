@@ -21,7 +21,7 @@ const MATERIALS = {
 
 export function materialOf(name) {
   const s = String(name || '').toUpperCase();
-  const found = [['PETG', /PETG|PCTG/], ['PLA', /PLA/], ['TPU', /TPU|TPE/], ['ASA', /\bASA\b/], ['ABS', /\bABS\b/], ['PA', /\bPA(\d+|HT)?(-[CG]F)?\b|NYLON/], ['PC', /\bPC\b/]]
+  const found = [['PETG', /PETG|PCTG/], ['PLA', /PLA(?!SH|ST|TT)/], ['TPU', /TPU|TPE/], ['ASA', /\bASA\b/], ['ABS', /\bABS\b/], ['PA', /\bPA(\d+|HT)?(-[CG]F)?\b|NYLON/], ['PC', /\bPC\b/]]
     .find(([, re]) => re.test(s));
   return found?.[0] || '';
 }

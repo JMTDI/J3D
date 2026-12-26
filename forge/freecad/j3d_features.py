@@ -173,7 +173,7 @@ def hole_shape(size, kind, depth, simple=False):
     return body
 
 
-def build_hole(base, face, size, kind, through, depth, X, Y, simple=False):
+def build_hole(base, face, size, kind, through, depth, X, Y, simple=False, spin=0.0):
     f = face_of(base, face)
     pl = placement_on(f, X, Y)
     if Part.Face(f.OuterWire).distToShape(Part.Vertex(pl.Base))[0] > 1e-3:
@@ -183,7 +183,12 @@ def build_hole(base, face, size, kind, through, depth, X, Y, simple=False):
     L = depth_through(base.Shape, pl.Base, n) if through else float(depth)
     if L <= 0:
         raise ValueError('the hole depth must be more than zero')
+    if through and kind == 'thread':
+        # whole pitches, so the thread starts at the same turn however the part is rotated
+        L = math.ceil(L / SIZES[size]['p']) * SIZES[size]['p']
     sh = hole_shape(size, kind, L, simple)
+    if spin:  # turned about the face normal (set when a mate moves the part)
+        sh.Placement = FreeCAD.Placement(V(), FreeCAD.Rotation(V(0, 0, 1), spin)).multiply(sh.Placement)
     sh.Placement = pl.multiply(sh.Placement)
     # in a compound, so the position survives being assigned to an object (which resets the outer placement)
     return Part.makeCompound([sh])
@@ -360,7 +365,8 @@ class HoleTool(_Proxy):
 
     def execute(self, o):
         base, subs = o.Support
-        o.Shape = build_hole(base, subs[0], o.Size, o.Type, o.Through, o.Depth.Value, o.X.Value, o.Y.Value)
+        o.Shape = build_hole(base, subs[0], o.Size, o.Type, o.Through, o.Depth.Value, o.X.Value, o.Y.Value,
+                             spin=o.Spin.Value if hasattr(o, 'Spin') else 0.0)
 
 
 class TextTool(_Proxy):

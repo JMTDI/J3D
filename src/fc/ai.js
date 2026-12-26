@@ -90,7 +90,15 @@ function docContext(sel) {
     return { name: o.name, label: o.label, type: o.type.replace(/^Part::|Sketcher::/, ''), inputs: o.children, finalSolid: !!o.shape && !o.consumed && o.type !== 'Sketcher::SketchObject', params,
       ...(o.role ? { feature: o.role } : {}), ...(bb ? { bbox: bb.map(v => +v.toFixed(2)) } : {}), ...(body?.volume ? { volume_mm3: Math.round(body.volume) } : {}) };
   });
-  return JSON.stringify({ selected: sel, objects: objs }).slice(0, 12000);
+  // a large document is cut to size from the oldest helpers, never the finished solids or what is selected
+  const first = o => (o.finalSolid || sel.includes(o.name) ? 0 : 1), listed = new Set();
+  let size = 0;
+  for (const o of [...objs].reverse().sort((a, b) => first(a) - first(b))) {
+    const length = JSON.stringify(o).length + 1;
+    if (size + length <= 12000) { listed.add(o); size += length; }
+  }
+  const left = objs.length - listed.size;
+  return JSON.stringify({ selected: sel, objects: objs.filter(o => listed.has(o)), ...(left && { notListed: `${left} older helper objects` }) });
 }
 
 function resolve(ref, made, names) {
@@ -107,9 +115,10 @@ function resolve(ref, made, names) {
   return o.name;
 }
 
-// Runs a plan as one undo step. A step that fails ends it, unless `lenient`: then that step (and whatever needed
-// what it would have made) is left out and the rest is built. Code the user doesn't allow is left out the same way.
-async function runPlan(plan, bed, onStep, noExec, signal, lenient) {
+// Runs a plan as one undo step, the group `turn.group`. A step that fails ends it, unless `lenient`: then that step
+// (and whatever needed what it would have made) is left out and the rest is built. Code the user doesn't allow is left
+// out the same way.
+async function runPlan(plan, bed, onStep, noExec, signal, lenient, turn) {
   const made = [];
   // what each name the plan gave stands for now, and which solid took the place of one that was cut or fused
   const names = new Map(), replaced = new Map();
@@ -121,7 +130,8 @@ async function runPlan(plan, bed, onStep, noExec, signal, lenient) {
   // features that were already broken aren't this plan's fault
   const broken = new Set(state.errors.map(x => x.name));
   // the whole plan is one undo step, so undoing it (or a failure) takes all of it back
-  await call('begin');
+  const { group } = await call('begin');
+  turn.group = group;
   for (let i = 0; i < steps.length; i++) {
     if (signal.aborted) throw new Error('stopped');
     try {
@@ -159,9 +169,9 @@ async function runPlan(plan, bed, onStep, noExec, signal, lenient) {
         continue;
       }
       // each reply brings the new document state, which later steps need to refer to what this one made
-      const r = await call(s.tool, { ...args, grouped: true }).catch(e => {
+      const r = await call(s.tool, { ...args, grouped: true, group }).catch(e => {
         // rounding edges is finishing, and often more than the geometry allows: not worth losing the part over
-        if (s.tool !== 'fillet') throw e;
+        if (s.tool !== 'fillet' || /meanwhile|whole edit/.test(e.message)) throw e;
         notes.add('Some edges could not be rounded and were left sharp.');
         return {};
       });
@@ -179,7 +189,8 @@ async function runPlan(plan, bed, onStep, noExec, signal, lenient) {
       }
       done++;
     } catch (e) {
-      if (!lenient) throw Object.assign(new Error(`step ${i + 1} (${steps[i].tool}): ${e.message}`), { reached: i });
+      // once something else has changed the document, or the edit was taken back, the rest can't go in
+      if (!lenient || /meanwhile|whole edit/.test(e.message)) throw Object.assign(new Error(`step ${i + 1} (${steps[i].tool}): ${e.message}`), { reached: i });
       notes.add('Some details did not work and were left out.');
     }
   }
@@ -197,9 +208,11 @@ function mayRun(code) {
     const row = Object.assign(document.createElement('div'), { className: 'fc-dlg-actions' });
     const no = Object.assign(document.createElement('button'), { value: '', textContent: 'Don’t run' });
     row.append(no, Object.assign(document.createElement('button'), { value: 'run', textContent: 'Run code' }));
+    const lines = code.trimEnd().split(/\r\n?|\n/).length;
     form.append(
       Object.assign(document.createElement('h3'), { textContent: 'Run this Python code?' }),
-      Object.assign(document.createElement('p'), { textContent: 'The AI wrote it. It can do anything on the computer running J3D.' }),
+      // long code scrolls, so say how much there is to read
+      Object.assign(document.createElement('p'), { textContent: `The AI wrote it (${lines} line${lines === 1 ? '' : 's'}). It can do anything on the computer running J3D.` }),
       // show what will run: Python starts a new line at a lone CR, and invisible or text-direction characters mislead
       Object.assign(document.createElement('pre'), { textContent: code.replace(/\r\n?/g, '\n').replace(/\p{Cf}/gu, '\ufffd') }),
       row);
@@ -252,7 +265,8 @@ function misplaced([bx, by, bz]) {
   return wrong;
 }
 
-// the whole steps of a reply that was cut off or has a mistake further on
+// the whole steps of a reply that was cut off or has a mistake further on; never its deletions, which would take the
+// model away for a plan that only half arrived
 function salvage(text) {
   const from = text.search(/"steps"\s*:\s*\[/), steps = [];
   if (from < 0) return null;
@@ -266,7 +280,8 @@ function salvage(text) {
       if (!--depth) try { steps.push(JSON.parse(text.slice(start, i + 1))); } catch { break; }
     } else if (c === ']' && !depth) break;
   }
-  return steps.length ? { say: '', steps } : null;
+  const kept = steps.filter(s => s?.tool !== 'delete');
+  return kept.length ? { say: '', steps: kept, cut: true } : null;
 }
 
 function parse(text) {
@@ -280,9 +295,9 @@ function parse(text) {
   return { ...out, steps: Array.isArray(out.steps) ? out.steps : [] };
 }
 
-async function rollback(u0) {
-  await call('abort');
-  for (let n = state.rev - u0; n > 0; n--) await call('undo');
+// takes back this request's own edit and nothing else: not if something was done since. True if it did.
+async function rollback(group) {
+  return !!group && (await call('revert', { group })).reverted;
 }
 
 function bubble(cls, html) {
@@ -320,10 +335,9 @@ function edit(turn) {
 // the same request again, possibly reworded: what it built before is taken back first, if nothing came after it
 async function redo(turn, text) {
   if (working) return;
-  await refresh().catch(() => {});
-  const newest = state.rev === turn.at && state.opened === turn.opened;
-  if (turn.changed && newest) { await rollback(turn.u0).catch(e => toast(e.message)); setSel([]); }
-  if (!turn.changed || newest) {
+  const taken = turn.changed && await rollback(turn.group).catch(e => toast(e.message));
+  if (taken) setSel([]);
+  if (!turn.changed || taken) {
     turn.me.remove(); turn.bot.remove();
     history = history.filter(m => !turn.entries.includes(m));
   }
@@ -371,14 +385,13 @@ async function submit(text, again) {
     }
     const fromWeb = sources.length > 0;
     await refresh();
-    const u0 = turn.u0 = state.rev;
     const already = misplaced(c.bed);
     const msgs = [{ role: 'system', content: system(c.bed) }, ...history.slice(-6),
       { role: 'user', content: `Current document:\n${docContext(getSel())}\n\nRequest: ${ask}` }];
     let plan, raw = '', best = null, words = '', result, retried = false;
     // the plan to fall back on: the one that got furthest before something went wrong
     const keep = (p, reached) => { if (p && (!best || reached > best.reached)) best = { plan: p, reached }; };
-    const apply = (p, lenient) => runPlan(p, c.bed, (i, n, s) => status(`Applying ${i + 1}/${n}: ${s.tool}…`), fromWeb, abort.signal, lenient);
+    const apply = (p, lenient) => runPlan(p, c.bed, (i, n, s) => status(`Applying ${i + 1}/${n}: ${s.tool}…`), fromWeb, abort.signal, lenient, turn);
     for (let attempt = 0; ; attempt++) {
       status(attempt ? `Having another go (${attempt + 1})…` : `Asking ${ai.model || 'the model'}…`);
       try {
@@ -401,7 +414,9 @@ async function submit(text, again) {
         }
         break;
       } catch (e) {
-        await rollback(u0).catch(() => {});
+        // someone else's change ended this edit: stop rather than build into what they have now
+        if (/meanwhile/.test(e.message)) throw e;
+        await rollback(turn.group).catch(() => {});
         if (abort.signal.aborted) throw new Error('stopped');
         keep(e.partial, 0);
         if (e.reached != null) keep(plan, e.reached);
@@ -417,7 +432,7 @@ async function submit(text, again) {
           plan = best.plan;
           result = await apply(plan, true);
           if (result.done || result.declined) break;
-          await rollback(u0);
+          await rollback(turn.group);
         }
         if (!words) throw e;
         plan = { say: words.slice(0, 1500), steps: [] };
@@ -425,30 +440,34 @@ async function submit(text, again) {
         break;
       }
     }
-    await call('end');
+    // without an edit of its own there is nothing to end (and ending without an id would end another screen's)
+    const end = turn.group ? await call('end', { group: turn.group }) : {};
+    turn.changed = !!end.changed;
     const newest = state.objects.filter(o => o.shape && !o.consumed && o.type !== 'Sketcher::SketchObject').pop();
-    if (state.rev !== u0 && newest) setSel([newest.name]);
+    if (turn.changed && newest) setSel([newest.name]);
     fit?.();
     // the page text stays out of the history, so later requests (where exec is on) never see it
     turn.entries = [{ role: 'user', content: asked }, { role: 'assistant', content: JSON.stringify({ say: plan.say, steps: plan.steps }) }];
     history.push(...turn.entries);
-    Object.assign(turn, { at: state.rev, opened: state.opened, changed: state.rev !== u0 });
     const warn = [...misplaced(c.bed).map(esc), ...result.notes, ...warnings];
+    if (plan.cut) warn.push('The reply was cut off, so only part of it was built, with nothing deleted. Try again for the rest.');
     if (unread.length) warn.push(`Could not read ${unread.map(esc).join(', ')}`);
     if (fromWeb) warn.push('The AI can misread web pages: check sizes against the source or measure the real part.');
     const read = sources.filter(s => s.read).length;
     const facts = [`${plan.steps.length} step${plan.steps.length === 1 ? '' : 's'}`, fromWeb ? `${read} web page${read === 1 ? '' : 's'} read` : '',
-      turn.changed ? `<button class="link" data-undo="${u0}" data-at="${state.rev}" data-opened="${state.opened}">Undo this</button>` : '', action('retry', 'Try again')];
-    bot.innerHTML = `${ic('spark')}<div>${esc(plan.say || 'Done.')}${warn.length ? `<div class="warn">${warn.join('<br>')}</div>` : ''}
+      turn.changed ? `<button class="link" data-undo="${esc(turn.group)}">Undo this</button>` : '', action('retry', 'Try again')];
+    bot.innerHTML = `${ic('spark')}<div>${esc(plan.say || (plan.cut ? 'Built part of it.' : 'Done.'))}${warn.length ? `<div class="warn">${warn.join('<br>')}</div>` : ''}
       <div class="steps">${facts.filter(Boolean).join(' · ')}</div></div>`;
     if (fromWeb) bot.querySelector('div').append(sourceList(sources));
   } catch (e) {
-    await call('abort').catch(() => {});
+    const reverted = await rollback(turn.group).catch(() => false);
     const why = e.message === 'stopped' ? 'Stopped.'
-      : OFFLINE.test(e.message) ? 'The AI is not answering. Check that it is running, then try again.'
-        : 'I could not build that one. Try again, or say it another way, for example with sizes.';
+      : /meanwhile/.test(e.message) ? 'The model was changed from elsewhere while I was working, so I stopped.'
+        : OFFLINE.test(e.message) ? 'The AI is not answering. Check that it is running, then try again.'
+          : 'I could not build that one. Try again, or say it another way, for example with sizes.';
+    const left = /meanwhile/.test(e.message) && !reverted ? 'Use Undo if you need to take back what was built.' : 'Nothing was changed.';
     // the technical reason is there for whoever wants it, on hover
-    bot.innerHTML = `${ic('spark')}<div title="${esc(e.message).replace(/"/g, '&quot;')}">${why}<div class="steps">Nothing was changed. · ${action('retry', 'Try again')}</div></div>`;
+    bot.innerHTML = `${ic('spark')}<div title="${esc(e.message).replace(/"/g, '&quot;')}">${why}<div class="steps">${left} · ${action('retry', 'Try again')}</div></div>`;
   } finally { working = false; abort = null; el.querySelector('.fc-ai-stop')?.remove(); el.classList.remove('working'); log.scrollTop = log.scrollHeight; }
 }
 
@@ -500,10 +519,10 @@ export function init(o) {
     const u = e.target.closest('[data-undo]');
     if (u) {
       const turn = turns.get(u.closest('.fc-msg'));
-      // undoing now would take back whatever was done since, possibly in another document
-      await refresh().catch(() => {});
-      if (state.rev !== +u.dataset.at || state.opened !== +u.dataset.opened) return toast('The document has changed since; use Undo instead');
-      await rollback(+u.dataset.undo).catch(x => toast(x.message));
+      // only while it is the newest thing done: otherwise it would take back something else
+      const r = await call('revert', { group: u.dataset.undo }).catch(x => toast(x.message));
+      if (!r) return;
+      if (!r.reverted) return toast('The document has changed since; use Undo instead');
       if (turn) turn.changed = false;
       u.replaceWith('Undone');
       setSel([]);

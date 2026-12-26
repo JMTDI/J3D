@@ -219,7 +219,8 @@ for o in new:
 async function extrude(mode) {
   const p = primary();
   if (p?.type !== 'Sketcher::SketchObject') return toast('Select a sketch first');
-  const pick = await skui.extrudeDialog(mode, false);
+  const picked = sel.map(byName).filter(o => o.shape && o.type !== 'Sketcher::SketchObject').at(-1)?.name;
+  const pick = await skui.extrudeDialog(mode, false, { on: p.on, picked });
   if (!pick) return;
   const r = await act(() => call('extrude', { sketch: p.name, ...pick.extrude }));
   if (r?.created) setSel([r.created[r.created.length - 1]]);
@@ -269,14 +270,15 @@ function renderTree() {
   const el = $('fc-tree');
   if (!state.objects.length) { el.innerHTML = `<div class="fc-empty">${ic('box', 'i big')}<p>Empty document</p><span>Add a shape, draw a sketch, or ask the AI.</span></div>`; return; }
   const row = (o, depth) => {
-    const [label, icon] = kind(o), kids = o.children.map(byName).filter(Boolean), open = expanded.has(o.name);
+    // a sketch only refers to the solid it is on, which is listed in its own place
+    const [label, icon] = kind(o), kids = o.type === 'Sketcher::SketchObject' ? [] : o.children.map(byName).filter(Boolean), open = expanded.has(o.name);
     const hidden = !o.visible || o.consumed;
     return `<div class="fc-row${sel.includes(o.name) ? ' sel' : ''}${hidden ? ' dim' : ''}" data-n="${esc(o.name)}" style="--d:${depth}">
       <button class="fc-tw${kids.length ? '' : ' none'}${open ? ' open' : ''}" data-tw="${esc(o.name)}">${ic('chevron')}</button>
       <span class="fc-ty">${ic(icon)}</span><span class="fc-nm">${esc(o.label)}</span><em>${esc(label)}</em>
       <button class="fc-eye" data-eye="${esc(o.name)}" title="Show or hide">${ic(o.visible ? 'eye' : 'eyeoff')}</button></div>${open ? kids.map(k => row(k, depth + 1)).join('') : ''}`;
   };
-  el.innerHTML = state.objects.filter(o => !o.parents.length).map(o => row(o, 0)).join('');
+  el.innerHTML = state.objects.filter(o => !o.consumed).map(o => row(o, 0)).join('');
 }
 
 function bindTree() {
@@ -391,8 +393,10 @@ function bindInspector() {
 // ---------- sketching ----------
 async function startSketch() {
   feats.close();
+  // a pocket from this sketch goes into the selected solid, unless it is drawn on another one's face
+  const picked = primary()?.name;
   setSel([]);
-  await skui.begin();
+  await skui.begin(picked);
 }
 
 async function editSketch(name) {
@@ -522,14 +526,20 @@ async function earlierVersions() {
 }
 
 async function saveProject(ask) {
+  // the document on screen when Save was pressed; the server refuses if another screen has loaded something else
+  const docId = state.docId;
   let name = current.name;
   if (ask || !name) {
     name = (await askText('Project name', name || 'my-design') || '').trim();
     if (!name) return;
-    const saved = (await act(() => call('projects')))?.projects || [];
-    if (name !== current.name && saved.some(p => p.name === name) && !confirm(`Replace the saved project "${name}"?`)) return;
   }
-  const r = await act(() => call('save', { name }));
+  const save = overwrite => call('save', { name, docId, overwrite });
+  let r;
+  try { r = await save(); } catch (e) {
+    if (!/already a project called/.test(e.message)) { toast(e.message, 6000); return void act(refresh); }
+    if (!confirm(`Replace the saved project "${name}"?`)) return;
+    r = await act(() => save(true));
+  }
   if (r) toast(`Saved "${r.name}" on the computer running J3D`);
 }
 

@@ -36,6 +36,7 @@ async function loadTopo() {
   if (topo && key === topoKey) return topo;
   const r = await run(() => call('topo', { objs: solidNames() }));
   if (!r) return null;
+  if (r.skipped?.length) env.toast(`${r.skipped.join(', ')}: too detailed to pick or measure here (too many faces)`, 7000);
   topo = r.topo.map(o => {
     const faces = o.faces.map(f => {
       const g = new THREE.BufferGeometry();

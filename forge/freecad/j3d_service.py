@@ -8,7 +8,10 @@ import math
 import os
 import struct
 import sys
+import threading
+import time
 import traceback
+import uuid
 
 import FreeCAD
 import Part
@@ -22,6 +25,7 @@ sys.stdout = sys.stderr
 # shape builders and FeaturePython classes; importable by name so saved documents restore them
 sys.path.insert(0, os.environ.get('J3D_FORGE') or os.path.join(os.getcwd(), 'forge', 'freecad'))
 import j3d_features as F
+import j3d_safety
 
 doc = None
 # methods that run inside an undo transaction
@@ -42,6 +46,11 @@ def _datum(o):
 
 def _doc():
     global doc
+    if doc is not None:
+        try:
+            doc.Name
+        except ReferenceError:  # a script closed it
+            doc = None
     if doc is None:
         doc = FreeCAD.newDocument('J3D')
         doc.UndoMode = 1
@@ -76,6 +85,7 @@ def _close_others(keep=None):
 
 def m_new(p):
     global doc, _rev
+    _end_group()
     _rev = 0
     doc = None
     _close_others()
@@ -86,6 +96,10 @@ def m_new(p):
 
 def m_open(p):
     global doc, _rev
+    # J3D's own autosave and earlier versions are not checked: refusing one would set the live model aside
+    if not p.get('trusted'):
+        j3d_safety.check(p['path'])
+    _end_group()
     _rev = 0
     # a document already open from this file would be handed back as it is, unsaved changes and all
     for name, other in list(FreeCAD.listDocuments().items()):
@@ -183,7 +197,8 @@ def _props(o):
 
 
 def _consumed(o):
-    return bool(o.InList)
+    # a sketch on one of its faces (or projecting its edges) only refers to it: it stays a body of its own
+    return any(not _is_sketch(c) and not _datum(c) for c in o.InList)
 
 
 def _color(o):
@@ -201,6 +216,8 @@ def _tree_objs():
             'shape': hasattr(o, 'Shape') and not o.Shape.isNull(), 'props': _props(o),
             'visible': bool(getattr(o, 'Visibility', True)), 'consumed': _consumed(o), 'color': _color(o), 'role': _role(o),
         })
+        if _is_sketch(o):
+            objs[-1]['on'] = (_attach_info(o) or {}).get('obj')
     return objs
 
 
@@ -286,7 +303,7 @@ def m_delete(p):
             d.removeObject(n)
     for n in freed:
         o = d.getObject(n)
-        if o is not None and not o.InList:
+        if o is not None and not _consumed(o):
             # a hole cutter or a pattern of one is useless without its feature
             if _role(o) in ('hole', 'text', 'linear', 'polar', 'mirror', 'mirrorcopy') and _is_cutter(o):
                 _remove_helpers(o)
@@ -618,10 +635,13 @@ def _build(s, model):
     C = Sketcher.Constraint
     for i, c in enumerate(model.get('constraints') or []):
         try:
-            args = list(c['a'])
+            args, t = list(c['a']), c['t']
+            # the sketcher reads a "via point" constraint back under its plain name, with the point as third reference
+            if t in ('Tangent', 'Perpendicular', 'Angle') and len(c.get('r') or []) == 3:
+                t += 'ViaPoint'
             if c['t'] in _DATUM:
                 args.append(float(c.get('v', 0)))
-            idx = s.addConstraint(C(c['t'], *args))
+            idx = s.addConstraint(C(t, *args))
             if c.get('d') is False:
                 s.setDriving(idx, False)
             if c.get('n'):
@@ -789,7 +809,7 @@ def m_sketch_load(p):
 def m_faces(p):
     out = []
     for o in _doc().Objects:
-        if o.TypeId == 'Sketcher::SketchObject' or not hasattr(o, 'Shape') or o.Shape.isNull() or o.InList or not o.Shape.Faces:
+        if o.TypeId == 'Sketcher::SketchObject' or not hasattr(o, 'Shape') or o.Shape.isNull() or _consumed(o) or not o.Shape.Faces:
             continue
         for i, f in enumerate(o.Shape.Faces):
             if f.Surface.TypeId != 'Part::GeomPlane' or len(out) > 400:
@@ -839,12 +859,19 @@ def m_extrude(p):
             o.Axis = pl.Rotation.multVec(ax)
             o.Base = pl.Base
         elif p.get('axis'):
-            o.Axis = FreeCAD.Vector(*[float(c) for c in p['axis']])
-            o.Base = FreeCAD.Vector(0, 0, 0)
+            a = p['axis']
+            if isinstance(a, str):
+                if a.lower() not in _AXES:
+                    raise ValueError('the revolve axis must be x, y or z')
+                o.Axis, o.Base = _AXES[a.lower()], pl.Base
+            else:
+                o.Axis, o.Base = FreeCAD.Vector(*[float(c) for c in a]), FreeCAD.Vector(0, 0, 0)
         else:
             # the sketch's own vertical, so a profile drawn on XZ (or on a face) sweeps into a solid
             o.Axis = pl.Rotation.multVec(FreeCAD.Vector(0, 1, 0))
             o.Base = pl.Base
+        if o.Axis.cross(pl.Rotation.multVec(FreeCAD.Vector(0, 0, 1))).Length < 1e-6 * o.Axis.Length:
+            raise ValueError('that axis points straight out of the sketch, so nothing would be swept; pick one in the sketch plane')
         o.Angle = float(p.get('angle', 360))
         o.Solid = True
     else:
@@ -1216,11 +1243,20 @@ def m_pattern(p):
         c = p.get('center')
         axis = p.get('axis')
         axis = _AXES[str(axis).lower()] if axis else (fr[1] if fr else V(0, 0, 1))
-        center = V(*[float(v) for v in c]) if c else (fr[0] if fr else _base_of(target).Shape.BoundBox.Center if cutter else box.Center)
+        angle = float(p.get('angle', 360))
+        if not c and not cutter:
+            # a whole part has no natural middle to turn about: lay the copies on a ring beside where it is
+            side = V(1, 0, 0) if abs(axis.x) < 0.9 else V(0, 1, 0)
+            side = (side - axis * side.dot(axis)).normalize()
+            width = math.hypot(*[size for size, a in zip((box.XLength, box.YLength, box.ZLength), axis) if abs(a) < 0.5])
+            step = math.radians(abs(angle) / (count if abs(angle) == 360 else count - 1))
+            center = box.Center + side * ((width + 5) / (2 * max(math.sin(min(step, math.pi) / 2), 0.01)))
+        else:
+            center = V(*[float(v) for v in c]) if c else (fr[0] if fr else _base_of(target).Shape.BoundBox.Center if cutter else box.Center)
         r = box.Center - center
         if (r - axis * r.dot(axis)).Length < 0.01:
             raise ValueError('it sits on the centre of the circle, so every copy would land on itself. Move it off the middle (X / Y) or choose another centre.')
-        a = make_array(src, center, float(p.get('angle', 360)), count, use_link=False)
+        a = make_array(src, center, angle, count, use_link=False)
         a.Axis = axis
     F.set_role(a, kind)
     a.Fuse = True
@@ -1694,7 +1730,7 @@ def _unstack(o, base):
         h = d.getObject(n)
         if h is not None:
             _remove_helpers(h)
-    if not base.InList:
+    if not _consumed(base):
         base.Visibility = True
 
 
@@ -1782,6 +1818,8 @@ def m_tomesh(p):
     import Import
     import MeshPart
     fcstd = p['path'].lower().endswith('.fcstd')
+    if fcstd:
+        j3d_safety.check(p['path'])
     d = FreeCAD.openDocument(p['path'], True) if fcstd else FreeCAD.newDocument('tomesh', hidden=True)
     try:
         if not fcstd:
@@ -1806,10 +1844,10 @@ def m_tomesh(p):
 def _tops():
     # visible leaf bodies: objects with a shape that nothing else consumes
     d = _doc()
-    out = [o for o in d.Objects if hasattr(o, 'Shape') and not _datum(o) and not o.Shape.isNull() and not o.InList
+    out = [o for o in d.Objects if hasattr(o, 'Shape') and not _datum(o) and not o.Shape.isNull() and not _consumed(o)
            and o.TypeId not in ('Sketcher::SketchObject',) and getattr(o, 'Visibility', True)]
     # everything hidden: fall back to the solids that nothing consumes, not their cutters and inputs too
-    return out or [o for o in d.Objects if hasattr(o, 'Shape') and not _datum(o) and not o.InList and not o.Shape.isNull() and o.Shape.Solids]
+    return out or [o for o in d.Objects if hasattr(o, 'Shape') and not _datum(o) and not _consumed(o) and not o.Shape.isNull() and o.Shape.Solids]
 
 
 def _body(o, tol):
@@ -1905,55 +1943,61 @@ def _keep_sound(d):
         d.recompute()
 
 
+def _apply(d, name, p, strict):
+    """Runs one change and checks what came out."""
+    broken = {o.Name for o in d.Objects if 'Invalid' in o.State} if strict else None
+    res = METHODS[name](p)
+    d.recompute()
+    _keep_sound(d)
+    if strict:
+        for o in d.Objects:
+            if 'Invalid' in o.State and o.Name not in broken:
+                raise ValueError(_why(o))
+    # a feature that failed to build would hide its inputs and show nothing (a sketch itself may be
+    # saved with conflicting constraints, to be sorted out later)
+    if name in ('fillet', 'boolean', 'extrude', 'sketch'):
+        for n in res['created'][1:] if name == 'sketch' else res['created']:
+            o = d.getObject(n)
+            if 'Invalid' in o.State:
+                raise ValueError(o.getStatusString())
+    return res
+
+
 def _dispatch(name, p):
-    global _group
-    fn = METHODS.get(name)
-    if not fn:
+    if name not in METHODS:
         raise ValueError('unknown method %r' % name)
+    grouped = p.get('grouped')
+    # a step of a group that has ended (another edit, undo, another document) must not go in on its own
+    if grouped and p.get('group') and (_group is None or _group['id'] != p['group']):
+        raise ValueError('the document was changed or replaced meanwhile')
     # anything from outside a group (the user clicking meanwhile, undo) finishes it first
-    if _group is not None and (name in MUTATING or name in ('undo', 'redo', 'begin')) and not p.get('grouped'):
-        m_end({})
+    if not grouped and (name in MUTATING or name in ('undo', 'redo', 'begin')):
+        _end_group()
     if name not in MUTATING:
-        return fn(p)
+        return METHODS[name](p)
     global _rev
     d = _doc()
-    grouped = _group is d
+    g = _group if _group is not None and _group['doc'] is d else None
     # a feature edit that stops another feature building is refused rather than left broken
-    strict = name in FEATURE_METHODS or name == 'set' and d.getObject(str(p.get('obj'))) is not None and bool(_role(d.getObject(p['obj'])))
-    broken = {o.Name for o in d.Objects if 'Invalid' in o.State} if strict else set()
-    if not grouped:
+    strict = p.get('strict') or name in FEATURE_METHODS or name == 'set' and d.getObject(str(p.get('obj'))) is not None and bool(_role(d.getObject(p['obj'])))
+    if not g:
         d.openTransaction(name)
-    else:
-        before = {o.Name: o.Visibility for o in d.Objects}
     try:
-        res = fn(p)
-        d.recompute()
-        _keep_sound(d)
-        if strict:
-            for o in d.Objects:
-                if 'Invalid' in o.State and o.Name not in broken:
-                    raise ValueError(_why(o))
-        # a feature that failed to build would hide its inputs and show nothing (a sketch itself may be
-        # saved with conflicting constraints, to be sorted out later)
-        if name in ('fillet', 'boolean', 'extrude', 'sketch'):
-            for n in res['created'][1:] if name == 'sketch' else res['created']:
-                o = d.getObject(n)
-                if 'Invalid' in o.State:
-                    raise ValueError(o.getStatusString())
+        res = _apply(d, name, p, strict)
     except Exception:
-        if grouped:
-            # the caller may carry on without this step, so what it half made goes
-            for n in [o.Name for o in d.Objects if o.Name not in before]:
-                if d.getObject(n):
-                    d.removeObject(n)
-            for n, shown in before.items():
-                if d.getObject(n):
-                    d.getObject(n).Visibility = shown
+        if g:
+            # the caller may carry on without this step, so all of it goes
+            _redo_group(d, g)
         else:
             d.abortTransaction()
-        d.recompute()
+            d.recompute()
         raise
-    if not grouped:
+    if g:
+        g['done'].append((name, p))
+        # a script that committed the group's transaction must not leave the later steps outside it
+        if not d.HasPendingTransaction:
+            d.openTransaction(_group_name(g['id']))
+    else:
         # a call that changed nothing (a script that only reads) adds no undo step, so it isn't counted
         changed = d.HasPendingTransaction
         d.commitTransaction()
@@ -1966,40 +2010,117 @@ def _dispatch(name, p):
 
 
 # A group makes many changes one undo step: FreeCAD keeps only 20 steps, too few to take back a long AI edit one by one.
+# Only a caller that knows its id can add to it, end it or take it back.
 _group = None
+
+
+def _group_name(gid):
+    return 'AI edit %s' % gid
+
+
+def _end_group():
+    """Commits the open group, if any; True if it changed something."""
+    global _group, _rev
+    g, _group = _group, None  # forgotten first, so a failure here can't leave every later call stuck on it
+    if g is None:
+        return False
+    try:
+        changed = g['doc'].HasPendingTransaction
+        g['doc'].commitTransaction()
+    except ReferenceError:  # a script closed the document
+        return False
+    if changed:
+        _rev += 1
+    return changed
+
+
+def _take_back(d, g):
+    """Undoes everything the open group has done."""
+    d.abortTransaction()
+    while _group_name(g['id']) in d.UndoNames:  # a script committed part of it
+        d.undo()
+    d.recompute()
+
+
+def _redo_group(d, g):
+    """A step of the group failed: take the whole group back and run the steps that had worked again, so
+    nothing of the failed one (a changed value, a moved link) is left behind."""
+    global _group
+    _take_back(d, g)
+    d.openTransaction(_group_name(g['id']))
+    try:
+        for name, p in g['done']:
+            _apply(d, name, p, False)
+    except Exception as e:
+        _take_back(d, g)
+        _group = None
+        raise ValueError('the whole edit was taken back, because an earlier step would not run again: %s' % e)
 
 
 def m_begin(p):
     global _group
-    _group = _doc()
-    _group.openTransaction('AI edit')
-    return {}
+    d = _doc()
+    _group = {'doc': d, 'id': uuid.uuid4().hex[:8], 'done': []}
+    d.openTransaction(_group_name(_group['id']))
+    return {'group': _group['id']}
 
 
 def m_end(p):
-    global _group, _rev
-    if _group is not None:
-        changed = _group.HasPendingTransaction
-        _group.commitTransaction()
-        _group = None
-        if changed:
-            _rev += 1
-    return {'state': m_state({'have': p.get('have'), 'check': True})}
+    ours = _group is not None and p.get('group') in (None, _group['id'])
+    changed = ours and _end_group()
+    return {'open': ours, 'changed': bool(changed), 'state': m_state({'have': p.get('have'), 'check': True})}
 
 
 def m_abort(p):
     global _group
-    if _group is not None:
-        _group.abortTransaction()
-        _group.recompute()
-        _group = None
+    if _group is not None and p.get('group') in (None, _group['id']):
+        g, _group = _group, None
+        _take_back(g['doc'], g)
     return {'state': m_state({'have': p.get('have'), 'check': True})}
 
 
-METHODS.update(begin=m_begin, end=m_end, abort=m_abort)
+def m_revert(p):
+    """Takes one AI edit back, unless something else has happened to the document since."""
+    global _group, _rev
+    d, done = _doc(), False
+    name = _group_name(p.get('group'))
+    if _group is not None:
+        if _group['id'] == p.get('group'):
+            g, _group = _group, None
+            _take_back(g['doc'], g)
+            done = True
+    elif d.UndoNames and d.UndoNames[0] == name:
+        while name in d.UndoNames:
+            d.undo()
+        d.recompute()
+        _rev -= 1
+        done = True
+    return {'reverted': done, 'state': m_state({'have': p.get('have'), 'check': True})}
+
+
+METHODS.update(begin=m_begin, end=m_end, abort=m_abort, revert=m_revert)
+
+
+def _watch_server():
+    # the app kills FreeCAD's process group when it quits; if it is killed outright, a busy script must not run on
+    pid = int(os.environ.get('J3D_SERVER_PID') or 0)
+    if not pid or os.name == 'nt':
+        return
+
+    def watch():
+        while True:
+            time.sleep(2)
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                os._exit(1)
+            except OSError:
+                pass
+    threading.Thread(target=watch, daemon=True).start()
 
 
 def serve():
+    _watch_server()
     for line in sys.stdin:
         line = line.strip()
         if not line:

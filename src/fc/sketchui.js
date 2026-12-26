@@ -92,7 +92,8 @@ export function createSketchUI(env) {
     return a ? a[3] : 'angled';
   };
 
-  async function begin() {
+  async function begin(from) {
+    picked = from;
     const faces = (await call('faces').catch(() => ({ faces: [] }))).faces || [];
     const { v, d } = await dialog(`<form method="dialog"><h3>Sketch on…</h3>
       <div class="fc-planes">${[['XY', 'Top (XY)', 'Draw the footprint'], ['XZ', 'Front (XZ)', 'Draw the front profile'], ['YZ', 'Right (YZ)', 'Draw the side profile']].map(([p, t, s]) => `<button value="${p}"><b>${t}</b><span>${s}</span></button>`).join('')}</div>
@@ -129,7 +130,7 @@ export function createSketchUI(env) {
   }
 
   // ---------- finishing ----------
-  let saving = false;
+  let saving = false, picked;
   // the sketcher only closes once FreeCAD has taken the sketch, so a refused save loses nothing
   async function commit(params, editing) {
     saving = true;
@@ -145,13 +146,22 @@ export function createSketchUI(env) {
     if (!sk.count) return toast('Draw at least one shape first.');
     if (!sk.status.ok) toast('The sketch has conflicting constraints. It will still be saved.', 4000);
     if (sk.name) return commit({ model: sk.result(), name: sk.name }, true);
-    const pick = await extrudeDialog(null, true);
+    const pick = await extrudeDialog(null, true, { on: sk.result().attach?.obj, picked });
     if (!pick) return;
     return commit({ model: sk.result(), extrude: pick.extrude }, false);
   }
 
+  // the solid a pocket goes into: the one the sketch is on (as it is now), else the selected one, else the last made
+  function pocketTarget({ on, picked }) {
+    let o = byName(on);
+    while (o?.consumed) o = o.parents.map(byName).find(p => p?.shape && p.type !== 'Sketcher::SketchObject' && !['hole', 'text'].includes(p.role));
+    if (o?.shape && o.type !== 'Sketcher::SketchObject') return o.name;
+    const list = leafSolids().filter(s => s.role !== 'bolt');
+    return (list.find(s => s.name === picked) || list.at(-1))?.name;
+  }
+
   // Pad / pocket / revolve options. With `withNone` there is also a "Sketch only" choice.
-  async function extrudeDialog(mode, withNone, sketchName) {
+  async function extrudeDialog(mode, withNone, near = {}) {
     const modes = [['pad', 'Pad'], ['pocket', 'Pocket'], ['revolve', 'Revolve'], ...(withNone ? [['none', 'Sketch only']] : [])];
     let cur = mode || 'pad';
     const { v, d } = await dialog(`<form method="dialog"><h3>${withNone ? 'Finish the sketch' : 'Extrude the sketch'}</h3>
@@ -172,11 +182,10 @@ export function createSketchUI(env) {
     if (cur === 'none') return { extrude: undefined };
     const q = s => d.querySelector(s);
     let cut;
-    if (cur === 'pocket') { cut = leafSolids().filter(o => o.role !== 'bolt').slice(-1)[0]?.name; if (!cut) { toast('There is no solid to cut into. Make a Pad first.'); return null; } }
+    if (cur === 'pocket') { cut = pocketTarget(near); if (!cut) { toast('There is no solid to cut into. Make a Pad first.'); return null; } }
     const ex = { mode: cur, cut_from: cut };
     if (cur === 'revolve') { ex.axis_local = q('#ex-ax .on').dataset.a === 'x' ? [1, 0, 0] : [0, 1, 0]; ex.angle = num(q('#ex-ang').value) || 360; }
     else { ex.length = num(q('#ex-l').value) || 10; ex.symmetric = q('#ex-sym').checked; ex.flip = q('#ex-flip').checked; }
-    if (sketchName) ex.sketch = sketchName;
     return { extrude: ex };
   }
 
@@ -186,7 +195,7 @@ export function createSketchUI(env) {
     const dependent = new Set();
     const todo = sk.name ? [sk.name] : [];
     while (todo.length) for (const n of byName(todo.pop())?.parents || []) if (!dependent.has(n)) { dependent.add(n); todo.push(n); }
-    const objs = state.objects.filter(o => o.shape && !o.consumed && o.type !== 'Sketcher::SketchObject' && !o.parents.length && !dependent.has(o.name));
+    const objs = state.objects.filter(o => o.shape && !o.consumed && o.type !== 'Sketcher::SketchObject' && !dependent.has(o.name));
     const sketches = state.objects.filter(o => o.type === 'Sketcher::SketchObject' && o.name !== sk.name);
     let faces = [];
     try { faces = (await call('faces')).faces.filter(f => !dependent.has(f.obj)); } catch { /* the object list is enough */ }

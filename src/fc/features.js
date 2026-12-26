@@ -151,7 +151,7 @@ export function createFeatures(env) {
   // what to select afterwards: if later features were built on the changed one, the finished solid
   function result(name) {
     for (let o = byName(name); o?.consumed;) {
-      const next = o.parents.map(byName).find(p => p?.shape && !['hole', 'text'].includes(p.role));
+      const next = o.parents.map(byName).find(p => p?.shape && p.type !== SKETCH && !['hole', 'text'].includes(p.role));
       if (!next) break;
       name = next.name;
       o = next;
@@ -344,8 +344,9 @@ export function createFeatures(env) {
   const CUTTERS = ['hole', 'text', 'linear', 'polar', 'mirror'];
   function repeatTarget() {
     let o = byName(getSel().at(-1));
-    // a cutter picked in the tree stands for the feature that uses it
-    while (o && CUTTERS.includes(o.role) && o.parents.length) o = byName(o.parents[0]);
+    // a cutter picked in the tree stands for the feature that uses it (a sketch on it doesn't use it)
+    const user = () => o.parents.map(byName).find(p => p && p.type !== SKETCH);
+    while (o && CUTTERS.includes(o.role) && user()) o = user();
     if (!o) o = target();
     if (!o || o.type === SKETCH || !o.shape) { toast('Select a hole, feature or solid first.'); return null; }
     const feature = o.role === 'feature' || o.type === 'Part::Cut';
@@ -393,7 +394,7 @@ export function createFeatures(env) {
         { k: 'own', label: 'Choose the centre', type: 'check' },
         { k: 'cx', label: 'Centre X', show: v => v.own }, { k: 'cy', label: 'Centre Y', show: v => v.own }, { k: 'cz', label: 'Centre Z', show: v => v.own },
         { k: 'axis', label: 'Turn around', type: 'seg', options: [['x', 'X'], ['y', 'Y'], ['z', 'Z']], show: v => v.own },
-        { k: 'tip', type: 'note', text: 'Without a chosen centre it turns around the middle of the face (or part). Move the hole off the middle first.', show: v => !v.own },
+        { k: 'tip', type: 'note', text: 'Without a chosen centre a hole turns around the middle of its face; a whole part makes a ring beside where it is.', show: v => !v.own },
       ],
       apply: v => call('pattern', { obj: r.o.name, type: 'polar', what: v.what, count: num(v.count), angle: num(v.angle), ...(v.own ? { center: [num(v.cx), num(v.cy), num(v.cz)], axis: v.axis } : {}) }),
     });

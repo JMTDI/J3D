@@ -89,6 +89,10 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
 
   // Sync the scene with the document: leaf bodies are solid, the selected inputs show as ghosts.
   let first = true;
+  function drop(g) {
+    world.remove(g);
+    g.traverse(n => { n.geometry?.dispose(); n.material?.dispose(); });
+  }
   function sync(state) {
     const live = new Set();
     state.objects.forEach((o, i) => {
@@ -98,12 +102,12 @@ export function createView(container, { onPick, bed = () => [220, 220, 220] }) {
       const sig = state.sigs[o.name] + '|' + (o.color || '');
       if (shown.get(o.name) !== sig) {
         const old = items.get(o.name);
-        if (old) { world.remove(old); old.traverse(n => n.geometry?.dispose()); }
+        if (old) drop(old);
         const g = make(o, body, i);
         items.set(o.name, g); world.add(g); shown.set(o.name, sig);
       }
     });
-    for (const n of [...items.keys()]) if (!live.has(n)) { const g = items.get(n); world.remove(g); items.delete(n); shown.delete(n); }
+    for (const n of [...items.keys()]) if (!live.has(n)) { drop(items.get(n)); items.delete(n); shown.delete(n); }
     restyle(state);
     if (first && items.size) { first = false; fit(); }
   }

@@ -67,16 +67,18 @@ def _an_edge_info(e):
 
 def m_topo(p):
     """Faces, edges and vertices of the shown bodies, so the browser can pick them and name them to FreeCAD."""
-    out = []
+    out, skipped = [], []
     budget = 6000
     for name in p.get('objs') or []:
         o = _doc().getObject(name)
         if o is None or not hasattr(o, 'Shape') or o.Shape.isNull():
             continue
         sh = o.Shape
-        budget -= len(sh.Faces)
-        if budget < 0:
+        # a part too big to send must not use up the budget of the ones after it
+        if len(sh.Faces) > budget:
+            skipped.append(o.Label)
             continue
+        budget -= len(sh.Faces)
         faces, edges = [], []
         for i, f in enumerate(sh.Faces):
             verts, tris = f.tessellate(0.1)
@@ -93,7 +95,7 @@ def m_topo(p):
             edges.append(d)
         out.append({'name': name, 'faces': faces, 'edges': edges,
                     'vertices': [{'id': 'Vertex%d' % (i + 1), 'p': _an_pt(v.Point)} for i, v in enumerate(sh.Vertexes)]})
-    return {'topo': out}
+    return {'topo': out, 'skipped': skipped}
 
 
 # ---------------------------------------------------------------- measuring
@@ -229,6 +231,13 @@ def _an_move(o, T, target):
     want = old.copy()
     want.Placement = T.multiply(want.Placement)
     fixed = _an_points(target.Shape)
+    # holes and text sit at X/Y along their face's axes, which follow the world: remember where they are now
+    spots = []
+    for x in sorted((x for x in deps if _role(x) in ('hole', 'text')), key=lambda x: len(_an_deps(x))):
+        base, subs = x.Support
+        pl = F.placement_on(F.face_of(base, subs[0]), x.X.Value, x.Y.Value)
+        turn = math.radians(x.Angle.Value if _role(x) == 'text' else x.Spin.Value if hasattr(x, 'Spin') else 0)
+        spots.append((x, base, subs[0], pl.Base, pl.Rotation.multVec(_AN_V(math.cos(turn), math.sin(turn), 0))))
     for x in movers:
         x.Placement = T.multiply(x.Placement)
     for x in deps:
@@ -238,6 +247,28 @@ def _an_move(o, T, target):
             x.Axis = T.Rotation.multVec(x.Axis)
         elif x.TypeId == 'Part::Extrusion' and x.DirMode == 'Custom':
             x.Dir = T.Rotation.multVec(x.Dir)
+        elif x.TypeId == 'Part::Mirroring':
+            x.Base = T.multVec(x.Base)
+            x.Normal = T.Rotation.multVec(x.Normal)
+        elif hasattr(x, 'ArrayType'):  # a pattern
+            for k in ('IntervalX', 'IntervalY', 'IntervalZ', 'Axis', 'IntervalAxis'):
+                setattr(x, k, T.Rotation.multVec(getattr(x, k)))
+            x.Center = T.multVec(x.Center)
+    for x, base, face, at, along in spots:
+        d.recompute([base])
+        o0, x0, y0, _ = F.frame(F.face_of(base, face))
+        v = T.multVec(at) - o0
+        x.X, x.Y = round(v.dot(x0), 6), round(v.dot(y0), 6)
+        a = T.Rotation.multVec(along)
+        turn = math.degrees(math.atan2(a.dot(y0), a.dot(x0)))
+        if _role(x) == 'text':
+            x.Angle = turn
+        elif abs(turn) > 1e-7 or hasattr(x, 'Spin'):
+            # keeps a thread and the hole's seam where they were on the part
+            if not hasattr(x, 'Spin'):
+                x.addProperty('App::PropertyAngle', 'Spin', 'J3D')
+                x.setEditorMode('Spin', 2)
+            x.Spin = turn
     d.recompute()
     got, exp = _an_points(o.Shape), _an_points(want)
     # rounding of the bounding box grows with rotation, so allow a few microns
