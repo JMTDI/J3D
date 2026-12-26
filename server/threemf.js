@@ -51,7 +51,7 @@ function readPaint(tags) {
 }
 
 const settingLines = (settings, type) => Object.entries(settings || {})
-  .filter(([k, v]) => KEY.test(k) && !/^(inherits|name|from|version|instantiation)$/.test(k) && !k.includes('gcode') && String(v).length < 500)
+  .filter(([k, v]) => KEY.test(k) && !/^(inherits|name|from|version|instantiation)$/.test(k) && !/gcode|plugin/.test(k) && String(v).length < 500)
   .map(([k, v]) => `${type}<metadata key="${k}" value="${esc(v)}"/>`).join('\n');
 
 // plate: { objects: [{ name, extruder, settings, volumes: [{ role, name, settings, tris: number[] }] }] }

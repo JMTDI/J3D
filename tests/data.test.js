@@ -94,4 +94,9 @@ test('an imported profile cannot take the place of a built-in preset', async t =
   assert.match(refused.skipped[0], /built-in preset/);
   // your own goes in, and again to update it
   for (let i = 0; i < 2; i++) assert.equal((await importProfiles(profile('My PLA'))).added.length, 1);
+  // and can't name an OrcaSlicer plugin to run
+  await importProfiles(Buffer.from(JSON.stringify({ type: 'process', name: 'Mine', layer_height: '0.2', plugins: ['x;1;gcode'], slicing_pipeline_plugin: ['x'] })));
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(home, 'data', 'profiles', 'process', 'Mine.json'), 'utf8'))).filter(k => /plugin/.test(k)), []);
+  const { machineOverridesFrom } = await import('../server/orca.js');
+  assert.deepEqual(machineOverridesFrom(new URLSearchParams({ mextra: 'slicing_pipeline_plugin = x\nplugins = y\nretraction_length = 1' })), { retraction_length: '1' });
 });

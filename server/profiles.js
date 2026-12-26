@@ -80,6 +80,8 @@ export async function importProfiles(buf) {
     }
     // Imported presets must stay selectable whatever printer they were made for.
     d.name = name; d.from = 'User'; d.compatible_printers = []; d.compatible_printers_condition = '';
+    // a downloaded preset could otherwise run an OrcaSlicer plugin installed on this computer
+    for (const k of Object.keys(d)) if (/plugin/i.test(k)) delete d[k];
     await mkdir(userDir(kind), { recursive: true });
     await writeFile(join(userDir(kind), name + '.json'), JSON.stringify(d, null, 1));
     added.push({ kind, name });

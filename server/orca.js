@@ -98,7 +98,8 @@ const ENUMS = {
   supporttype: ['support_type', ['normal(auto)', 'tree(auto)', 'normal(manual)', 'tree(manual)']],
 };
 const num = (v, lo, hi) => { const n = Number(v); return v !== null && v !== '' && Number.isFinite(n) && n >= lo && n <= hi ? String(n) : null; };
-const BLOCKED = /^(inherits|name|from|version|instantiation)$/;
+// OrcaSlicer's Python plugins are not for J3D to switch on: imported presets and typed settings can't name them
+const BLOCKED = /^(inherits|name|from|version|instantiation)$|plugin/;
 // G-code and notes keep their line breaks as a literal \n in one "key = value" line
 const unescape = (k, v) => (/gcode|notes$/.test(k) ? v.replace(/\\n/g, '\n') : v);
 
