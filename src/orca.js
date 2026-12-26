@@ -7,6 +7,9 @@ import * as plates from './plates.js';
 import * as events from './events.js';
 import * as layerevents from './layerevents.js';
 import { plateOrigin } from './printers.js';
+import { newId } from './meshgen.js';
+import { assignHelpers, units } from './parts.js';
+import { askGcode } from './ask.js';
 
 const $ = id => document.getElementById(id);
 const ROLES = { part: 'Part', modifier: 'Modifier region', blocker: 'Support blocker', enforcer: 'Support enforcer' };
@@ -40,18 +43,30 @@ function triangles(m, center) {
   return out;
 }
 
-// Groups modifier / blocker / enforcer volumes under the solid that contains their centre.
+// settings Orca only takes for a whole object; the others can differ between its volumes
+const WHOLE_OBJECT = /^(enable_support$|support_|tree_support|raft_|brim_|enforce_support|layer_height$)/;
+function splitSettings(u) {
+  const each = u.map(m => paint.objectSettings(m, settingsOf(m))), settings = {};
+  for (const s of each) for (const [k, v] of Object.entries(s)) if (!Object.hasOwn(settings, k) && (WHOLE_OBJECT.test(k) || each.every(o => o[k] === v))) settings[k] = v;
+  const own = u.map((m, i) => ({
+    ...Object.fromEntries(Object.entries(each[i]).filter(([k]) => !Object.hasOwn(settings, k))),
+    ...(slotOf(m) !== slotOf(u[0]) ? { extruder: String(slotOf(m)) } : {}),
+  }));
+  return { settings, own };
+}
+
+// One object per thing to print (the volumes of an imported object stay one), with the modifier / blocker / enforcer
+// volumes in the object they sit in.
 export function buildPlate(meshes = ctx.meshes) {
-  const bed = ctx.cfg().center, solids = meshes.filter(m => !m.userData.role);
-  const boxes = solids.map(m => new THREE.Box3().setFromObject(m));
-  const objects = solids.map(m => ({ name: m.userData.name, extruder: slotOf(m), settings: paint.objectSettings(m, settingsOf(m)), volumes: [{ role: 'part', tris: triangles(m, bed), paint: paint.volumeData(m) }] }));
-  let orphans = 0;
-  for (const h of meshes.filter(x => x.userData.role)) {
-    const c = new THREE.Box3().setFromObject(h).getCenter(new THREE.Vector3());
-    const i = boxes.findIndex(b => b.containsPoint(c));
-    if (i < 0) { orphans++; continue; }
-    objects[i].volumes.push({ role: h.userData.role, name: h.userData.name, settings: settingsOf(h), tris: triangles(h, bed) });
-  }
+  const bed = ctx.cfg().center, list = units(meshes), helpers = assignHelpers(meshes, list);
+  const objects = list.map(u => {
+    const { settings, own } = splitSettings(u);
+    return { name: u[0].userData.name, extruder: slotOf(u[0]), settings, volumes: [
+      ...u.map((m, i) => ({ role: 'part', name: u.length > 1 ? m.userData.name : undefined, settings: own[i], tris: triangles(m, bed), paint: paint.volumeData(m) })),
+      ...helpers.get(u).map(h => ({ role: h.userData.role, name: h.userData.name, settings: settingsOf(h), tris: triangles(h, bed) })),
+    ] };
+  });
+  const orphans = meshes.filter(m => m.userData.role).length - [...helpers.values()].reduce((n, h) => n + h.length, 0);
   return { plate: { objects }, orphans };
 }
 
@@ -130,32 +145,43 @@ export async function import3mf(buf) {
       if (plate.plates.length > 1 && plates.isBusy()) throw new Error('wait for the slice to finish first');
       const [cx, cy] = ctx.cfg().center;
       let count = 0;
+      // height changes belong to the file's layout, so they only come along onto an empty plate
+      const blank = () => !ctx.meshes.length && !events.get().length;
+      // custom G-code is only kept if the user says so
+      const custom = plate.plates.flatMap((p, n) => (n ? plate.objects.some(o => o.plate === n) : blank()) ? p.events.filter(e => e.type === 'gcode') : []);
+      const keepCode = custom.length && await askGcode(custom);
       // the file's first plate goes on the plate on screen, its other plates become new ones
       const home = plates.currentId();
       for (const [n, from] of plate.plates.entries()) {
         const here = plate.objects.filter(o => o.plate === n);
         if (n && !here.length) continue;
         if (n) plates.open(from.name);
-        // height changes belong to the file's layout, so they only come along onto an empty plate
-        const empty = !ctx.meshes.length && !events.get().length;
-        for (const o of here) for (const v of o.volumes) {
-          const g = new THREE.BufferGeometry(), p = new Float32Array(v.tris.length);
-          for (let i = 0; i < p.length; i += 3) { p[i] = v.tris[i] - cx; p[i + 1] = v.tris[i + 2]; p[i + 2] = -(v.tris[i + 1] - cy); }
-          g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-          g.computeBoundingBox();
-          const c = g.boundingBox.getCenter(new THREE.Vector3());
-          g.translate(-c.x, -c.y, -c.z);
-          g.computeVertexNormals();
-          const id = 'imp' + ++seq + '_' + Date.now();
-          ctx.cadGeos.set(id, g);
-          const role = v.role === 'part' ? undefined : v.role, slot = Math.min(4, v.extruder || o.extruder || 1);
-          // a solid's volume only has Orca's stock name, so the object's own name says more
-          const m = ctx.addPart({ type: 'mesh', cadId: id, name: (/^normal part \d+$/.test(v.name) ? o.name : v.name) || o.name, role, position: c.toArray(), color: slots[slot - 1].color,
-            orca: { slot, settings: role ? v.settings : { ...o.settings, ...v.settings }, paint: role ? undefined : paint.fromImport(v.paint, g) } }, false);
-          ctx.restoreLook(m);
-          count++;
+        const empty = blank();
+        // kept G-code goes when the models it came with do
+        const owner = keepCode && here.length && from.events.some(e => e.type === 'gcode') ? newId('imp') : undefined;
+        for (const o of here) {
+          // several volumes of one object keep belonging together here
+          const group = o.volumes.filter(v => v.role === 'part').length > 1 ? newId('grp') : undefined;
+          for (const v of o.volumes) {
+            const g = new THREE.BufferGeometry(), p = new Float32Array(v.tris.length);
+            for (let i = 0; i < p.length; i += 3) { p[i] = v.tris[i] - cx; p[i + 1] = v.tris[i + 2]; p[i + 2] = -(v.tris[i + 1] - cy); }
+            g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+            g.computeBoundingBox();
+            const c = g.boundingBox.getCenter(new THREE.Vector3());
+            g.translate(-c.x, -c.y, -c.z);
+            g.computeVertexNormals();
+            const id = 'imp' + ++seq + '_' + Date.now();
+            ctx.cadGeos.set(id, g);
+            const role = v.role === 'part' ? undefined : v.role, slot = Math.min(4, v.extruder || o.extruder || 1);
+            // a solid's volume only has Orca's stock name, so the object's own name says more
+            const m = ctx.addPart({ type: 'mesh', cadId: id, name: (/^normal part \d+$/.test(v.name) ? o.name : v.name) || o.name, role, position: c.toArray(), color: slots[slot - 1].color,
+              orca: { slot, settings: role ? v.settings : { ...o.settings, ...v.settings }, paint: role ? undefined : paint.fromImport(v.paint, g), group: role ? undefined : group, owner: empty ? owner : undefined } }, false);
+            ctx.restoreLook(m);
+            count++;
+          }
         }
-        if (empty && from.events.length) events.set(from.events);
+        const kept = from.events.filter(e => keepCode || e.type !== 'gcode').map(e => (e.type === 'gcode' ? { ...e, owner } : e));
+        if (empty && kept.length) events.set(kept);
       }
       plates.show(home);
       ctx.pushHistory();

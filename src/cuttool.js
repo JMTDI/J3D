@@ -109,6 +109,8 @@ function addHalf(source, printer, name) {
   // paint is stored per triangle; cut() carries it over to the new ones
   const orca = structuredClone(source.userData.orca);
   delete orca?.paint;
+  // each half is an object of its own
+  delete orca?.group;
   return ctx.addPart({ type: 'mesh', cadId: id, name, position: c.toArray(), color: '#' + source.material.color.getHexString(), orca }, false);
 }
 

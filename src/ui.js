@@ -2,6 +2,7 @@
 import { addMenu, initMenu, longPress } from './ctxmenu.js';
 import { printerOf } from './printers.js';
 import * as plates from './plates.js';
+import { groupOf } from './parts.js';
 
 const $ = id => document.getElementById(id);
 const PRINTERS = { download: 'Download only', octoprint: 'OctoPrint', moonraker: 'Moonraker', flashforge: 'Flashforge LAN' };
@@ -40,9 +41,9 @@ export function init(ctx) {
   // viewport follows panel/layout changes, not just window resizes
   new ResizeObserver(() => dispatchEvent(new Event('resize'))).observe($('viewport'));
 
-  // keyboard shortcuts (ignored while typing)
+  // keyboard shortcuts (ignored while typing or behind a dialog)
   addEventListener('keydown', e => {
-    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || document.body.dataset.ws !== 'prepare') return;
+    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || document.body.dataset.ws !== 'prepare' || document.querySelector('dialog[open]')) return;
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === 'd') { e.preventDefault(); $('duplicate').click(); }
     else if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -94,9 +95,18 @@ function contextMenu(ctx) {
     ctx.camera.position.copy(c).addScaledVector(dir, Math.max(r * 1.8, 40));
   };
 
+  // the volumes of an imported object, made into objects of their own
+  const split = m => () => {
+    const id = groupOf(m);
+    for (const o of ctx.meshes) if (groupOf(o) === id) o.userData.orca = { ...o.userData.orca, group: undefined };
+    ctx.pushHistory();
+    ctx.toast('The parts are separate objects now');
+  };
+
   const objectItems = m => [
     ['Move', mode('translate'), 'W'], ['Rotate', mode('rotate'), 'E'], ['Scale', mode('scale'), 'R'], '-',
     ['Duplicate', click('duplicate'), 'Ctrl+D'], ['Drop to bed', click('drop'), 'G'], ['Focus on object', () => focus(m), 'F'], '-',
+    ...(groupOf(m) ? [['Split to objects', split(m)]] : []),
     ...(m.userData.role ? [] : [['Auto-orient', click('orient')], ['Cut…', click('cut-open')], '-', ['Add region here', click('ob-add-modifier')], ['Add support blocker', click('ob-add-blocker')], ['Add support enforcer', click('ob-add-enforcer')], '-']),
     ...plates.menuItems(m),
     ['Delete', click('delete'), 'Del', 'danger'],

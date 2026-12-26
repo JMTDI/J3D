@@ -1,7 +1,7 @@
 // The app in a real (headless) browser: it loads, and the main path from CAD to a plate works.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { join } from 'node:path';
@@ -13,6 +13,8 @@ const browser = process.env.J3D_BROWSER || ['chromium', 'chromium-browser', 'goo
 const skip = (!browser && 'no Chromium-based browser (set J3D_BROWSER)') || (!hasFreecad() && 'FreeCAD is not installed');
 process.env.J3D_FREECAD_ROOT = freecadRoot();
 const { home, cleanup } = sandbox();
+const downloads = join(home, 'Downloads');
+mkdirSync(downloads);
 const children = [];
 let socket;
 after(async () => {
@@ -37,7 +39,7 @@ describe('the app', { skip, timeout: 600000 }, () => {
       children.push(c);
       return c;
     };
-    const server = start(process.execPath, ['node_modules/vite/bin/vite.js', '--port', '0', '--host', '127.0.0.1'], { J3D_LAN: '' });
+    const server = start(process.execPath, ['node_modules/vite/bin/vite.js', '--port', '0', '--host', '127.0.0.1'], { J3D_LAN: '', J3D_DOWNLOADS: downloads });
     let log = '';
     server.stdout.on('data', d => { log += d; });
     server.stderr.on('data', d => { log += d; });
@@ -227,6 +229,17 @@ describe('the app', { skip, timeout: 600000 }, () => {
     }
   });
 
+  // empties the plate and opens a 3MF on it, through the button on the empty plate
+  async function openOnEmptyPlate(file) {
+    await run(`(() => { window.confirm = () => true; document.getElementById('toast').textContent = ''; document.querySelector('#tabs button[data-ws=prepare]').click(); document.getElementById('vp-model').click();
+      const list = document.getElementById('objects');
+      while (list.children.length) { list.firstElementChild.click(); document.getElementById('delete').click(); } })()`);
+    chooser = null;
+    await send('Runtime.evaluate', { expression: `document.getElementById('ob-open3mf').click()`, userGesture: true });
+    const { backendNodeId } = await waitFor(() => chooser, 10);
+    await send('DOM.setFileInputFiles', { files: [file], backendNodeId });
+  }
+
   // imports a tall block with two regions in it, cuts it, and returns what each half would be sliced with
   async function cutWithRegions(regions, axis, at) {
     const { build3mf } = await import('../server/threemf.js');
@@ -235,13 +248,7 @@ describe('the app', { skip, timeout: 600000 }, () => {
     writeFileSync(file, build3mf({ bed: { printable_area: ['0x0', '220x0', '220x220', '0x220'], printable_height: '220' }, objects: [{ name: 'tower', volumes: [
       { name: 'tower', tris: box([20, 20, 40], [100, 100, 0]) }, ...regions.map(volume),
     ] }] }));
-    await run(`(() => { window.confirm = () => true; document.getElementById('toast').textContent = ''; document.getElementById('vp-model').click();
-      const list = document.getElementById('objects');
-      while (list.children.length) { list.firstElementChild.click(); document.getElementById('delete').click(); } })()`);
-    chooser = null;
-    await send('Runtime.evaluate', { expression: `document.getElementById('ob-open3mf').click()`, userGesture: true });
-    const { backendNodeId } = await waitFor(() => chooser, 10);
-    await send('DOM.setFileInputFiles', { files: [file], backendNodeId });
+    await openOnEmptyPlate(file);
     await waitFor(() => run(`document.getElementById('objects').children.length === 3`), 30);
     await run(`[...document.getElementById('objects').children].find(li => /tower/.test(li.textContent)).click(); document.getElementById('cut-open').click()`);
     await run(`(() => { document.querySelector('#cut-axis [data-a=${axis}]').click(); const at = document.getElementById('cut-at'); at.value = ${at}; at.dispatchEvent(new Event('input')); document.getElementById('cut-go').click(); })()`);
@@ -257,6 +264,64 @@ describe('the app', { skip, timeout: 600000 }, () => {
     // front to back runs the other way on screen
     assert.deepEqual(await cutWithRegions([['blocker', [10, 4, 10], [105, 101, 15]], ['modifier', [10, 5, 10], [105, 113, 15]]], 'y', 10),
       { orphans: 0, parts: { 'tower front': 'blocker,part', 'tower back': 'modifier,part' } });
+    assert.deepEqual(errors, []);
+  });
+
+  const count = () => run(`document.getElementById('objects').children.length`);
+  const press = (box, label) => run(`[...document.querySelectorAll('${box} button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
+
+  test('an imported object stays one object, and its custom G-code is kept only if you say so', async () => {
+    const { build3mf } = await import('../server/threemf.js');
+    const volume = (name, size, pos) => ({ name, role: 'part', tris: box(size, pos), settings: {} });
+    const file = join(home, 'sign.3mf');
+    writeFileSync(file, build3mf({ bed: { printable_area: ['0x0', '220x0', '220x220', '0x220'], printable_height: '220' }, events: [{ z: 2, type: 'gcode', gcode: 'M117 hello' }],
+      objects: [{ name: 'sign', volumes: [volume('board', [30, 30, 2], [95, 95, 0]), volume('letters', [10, 10, 2], [105, 105, 2])] }] }));
+    await openOnEmptyPlate(file);
+    await waitFor(() => run(`/M117 hello/.test(document.querySelector('dialog.gcode pre')?.textContent)`), 20);
+    await press('dialog.gcode', 'Leave out');
+    await waitFor(async () => await count() === 2, 20);
+    await run(`document.getElementById('arrange').click()`);
+    // one object of two volumes, the raised one still on the other
+    assert.deepEqual(await run(`Promise.all([import('/src/orca.js'), import('/src/events.js')]).then(([o, e]) => { const { plate } = o.buildPlate();
+      return { objects: plate.objects.length, bottoms: plate.objects[0].volumes.map(v => +Math.min(...v.tris.filter((_, i) => i % 3 === 2)).toFixed(2)), events: e.get().length }; })`),
+    { objects: 1, bottoms: [0, 2], events: 0 });
+    assert.deepEqual(errors, []);
+  });
+
+  test('a file arriving in Downloads is imported only on a click', async () => {
+    const before = await count();
+    writeFileSync(join(downloads, 'arrived.stl'), 'solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 10 0\nendloop\nendfacet\nendsolid a\n');
+    await waitFor(() => run(`/arrived\\.stl arrived in Downloads/.test(document.getElementById('dl-offers')?.textContent)`), 30);
+    await sleep(1000);
+    assert.equal(await count(), before);
+    await press('#dl-offers', 'Import');
+    await waitFor(async () => await count() === before + 1, 20);
+    // spread out, not left in the middle of what was there
+    assert.equal(await run(`import('/src/orient.js').then(o => o.crowded())`), false);
+    assert.deepEqual(errors, []);
+  });
+
+  test('shortcuts leave the plate alone while a dialog is open', async () => {
+    const before = await count();
+    await run(`document.querySelector('#objects li').click(); document.getElementById('chk-dlg').showModal();
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true })); document.getElementById('chk-dlg').close()`);
+    assert.equal(await count(), before);
+  });
+
+  test('a picked profile is saved at once, and a setting deleted elsewhere stays deleted', async () => {
+    const picked = await waitFor(() => run(`(() => { const s = document.getElementById('sl-process'), next = [...s.options].find(o => o.value !== s.value)?.value;
+      if (next) { s.value = next; s.dispatchEvent(new Event('change')); } return next; })()`), 30);
+    // another device has deleted a setting this one still holds from before
+    await run(`fetch('/api/prefs', { method: 'POST', body: JSON.stringify({ set: { 'j3d-deleted': '{"j3d-old-note":1}' } }) }).then(r => r.status)`);
+    const old = await send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('j3d-old-note', 'from before')` });
+    await sleep(1000);
+    await send('Page.reload');
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: old.result.identifier });
+    await sleep(1000);
+    await waitFor(() => run(`!!window.__fc && window.__fc.state.ready && document.getElementById('sl-process').value === ${JSON.stringify(picked)}`), 180);
+    await sleep(1000);
+    assert.equal(await run(`localStorage.getItem('j3d-old-note')`), null);
+    assert.equal(await run(`fetch('/api/prefs').then(r => r.json()).then(p => 'j3d-old-note' in p.data)`), false);
     assert.deepEqual(errors, []);
   });
 
