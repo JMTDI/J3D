@@ -25,6 +25,8 @@ async function isSelf(url) {
 export async function send(url, init = {}) {
   for (let hop = 0; hop < 5; hop++) {
     if (await isSelf(url)) throw new Error('J3D can’t send requests to itself');
+    // given a form and a signal that has already run out, fetch also throws past every try and ends the server
+    init.signal?.throwIfAborted();
     const r = await fetch(url, { ...init, redirect: 'manual' });
     const to = r.status >= 300 && r.status < 400 && r.headers.get('location');
     if (!to) return r;

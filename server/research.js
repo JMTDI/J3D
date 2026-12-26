@@ -205,8 +205,10 @@ export async function lookup({ topic, links = [] }, serperKey) {
       return kept.trim() ? { title: new URL(url).hostname, url, text: kept, read: true } : { url };
     } catch { return { url }; }
   }));
-  const results = rank(await searchAll(queries, serperKey), topic).filter(r => !links.includes(r.url)).slice(0, 12);
   const mine = given.filter(p => p.text);
+  // a search that fails mustn't throw away the pages the user gave, which were read
+  const found = await searchAll(queries, serperKey).catch(e => { if (mine.length) return []; throw e; });
+  const results = rank(found, topic).filter(r => !links.includes(r.url)).slice(0, 12);
   return {
     sources: [...mine, ...fit(await readPages(results, MEASURE), 8, 12000)],
     unread: given.filter(p => !p.text).map(p => p.url),

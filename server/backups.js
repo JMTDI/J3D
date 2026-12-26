@@ -3,6 +3,7 @@
 import { cp, link, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { replaceFiles } from './jsonfile.js';
+import { wake } from './monitor.js';
 import { DATA } from './paths.js';
 import { replacePrefs } from './prefs.js';
 import { clearSettingsCache } from './orca.js';
@@ -102,6 +103,8 @@ export const restore = id => oneAtATime(async () => {
       }
     }));
     clearSettingsCache();
+    // the restored settings may turn alerts or the watcher on while nothing is being polled
+    wake();
   } finally { await rm(hold, { recursive: true, force: true }); }
 });
 

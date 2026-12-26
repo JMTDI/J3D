@@ -1,7 +1,7 @@
 // Daily backups and putting one back, and finding a newer desktop installer.
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { sandbox } from './helpers.js';
@@ -132,4 +132,6 @@ test('a download is kept only if it is the file that was signed', async () => {
   await assert.rejects(fetchInstaller(serving('something else'), 'http://pc', found, folder), /not the installer that was signed/);
   assert.deepEqual(readdirSync(folder), []);
   assert.equal(readFileSync(await fetchInstaller(serving('x'), 'http://pc', found, folder), 'utf8'), 'x');
+  const appImage = pick(await installers.list(), { platform: 'linux', arch: 'x64', current: '0.8.0', appImage: true, key: publicKey });
+  assert.equal(statSync(await fetchInstaller(serving('x'), 'http://pc', appImage, folder)).mode & 0o111, 0o111);
 });

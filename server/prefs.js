@@ -11,7 +11,17 @@ let state = null, loading = null, queue = Promise.resolve();
 
 // read once: two first requests reading separately would each get their own copy, and one write would be lost
 const load = () => (loading ??= (async () => {
-  try { state = JSON.parse(await readFile(FILE, 'utf8')); } catch { state = {}; }
+  let text, read = {};
+  try { text = await readFile(FILE, 'utf8'); } catch (e) {
+    // only a missing file is empty: one that can't be read now is tried again, not written over
+    if (e.code !== 'ENOENT') { loading = null; throw e; }
+  }
+  if (text !== undefined) {
+    read = parse(text);
+    // a damaged file is kept for recovery, as jsonfile.js does
+    if (!isObject(read)) { await rename(FILE, FILE + '.broken').catch(() => {}); read = {}; }
+  }
+  state = read;
   state.rev ||= 0; state.data ||= {};
   return state;
 })());
@@ -69,19 +79,22 @@ export function replacePrefs(change) {
 export function writePrefs({ set = {}, del = [], base = {} }) {
   const run = async () => {
     const s = await load();
+    // changed on a copy, kept only once it is on disk: after a failed write, a retry has to write again
+    const data = { ...s.data };
     let changed = false;
     for (const [k, v] of Object.entries(set)) {
       if (!/^j3d-/.test(k) || typeof v !== 'string') continue;
-      const next = k in base && k in s.data && s.data[k] !== base[k] ? merge(base[k], s.data[k], v) : v;
-      if (s.data[k] !== next) { s.data[k] = next; changed = true; }
+      const next = k in base && k in data && data[k] !== base[k] ? merge(base[k], data[k], v) : v;
+      if (data[k] !== next) { data[k] = next; changed = true; }
     }
-    for (const k of del) if (k in s.data) { delete s.data[k]; changed = true; }
+    for (const k of del) if (k in data) { delete data[k]; changed = true; }
     if (changed) {
-      s.rev++;
+      const rev = s.rev + 1;
       await mkdir(join(FILE, '..'), { recursive: true });
       // holds API keys and printer codes
-      await writeFile(FILE + '.tmp', JSON.stringify(s), { mode: 0o600 });
+      await writeFile(FILE + '.tmp', JSON.stringify({ ...s, rev, data }), { mode: 0o600 });
       await rename(FILE + '.tmp', FILE);
+      Object.assign(s, { rev, data });
     }
     return { rev: s.rev };
   };

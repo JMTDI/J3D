@@ -47,12 +47,14 @@ export const toOBJ = meshes => new OBJExporter().parse(exportGroup(meshes, true)
 export const toGLB = meshes =>
   new Promise((res, err) => new GLTFExporter().parse(exportGroup(meshes), res, err, { binary: true }));
 
-const ffQuery = (cfg, extra = {}) => new URLSearchParams({
-  ip: cfg.url.replace(/^https?:\/\//, '').replace(/[:/].*$/, ''), serial: cfg.serial, code: cfg.key, ...extra,
-});
+// The check code and serial number go in headers (URL-encoded, so any characters work), not in the address, which
+// ends up in the logs of whatever forwards it (the public address).
+export const flashforgeFetch = (what, cfg, extra = {}, init = {}) => fetch(`/api/flashforge/${what}?` + new URLSearchParams({
+  ip: cfg.url.replace(/^https?:\/\//, '').replace(/[:/].*$/, ''), ...extra,
+}), { ...init, headers: { 'X-Printer-Serial': encodeURIComponent(cfg.serial), 'X-Printer-Code': encodeURIComponent(cfg.key) } });
 
 export async function flashforgeDetail(cfg) {
-  const r = await (await fetch('/api/flashforge/detail?' + ffQuery(cfg))).json();
+  const r = await (await flashforgeFetch('detail', cfg)).json();
   if (r.error) throw new Error(r.error);
   if (r.code !== 0) throw new Error(r.message);
   return r.detail;
@@ -80,8 +82,7 @@ export async function sendFlashforge(gcode, name, cfg, { print = false, level = 
   const extra = { name, print: print ? '1' : '0', level: level ? '1' : '0' };
   // Multi-colour: map each used tool to the material-station slot with the same number.
   if (tools.length) extra.mappings = btoa(JSON.stringify(tools.map(t => ({ toolId: t.tool, slotId: t.tool + 1, materialName: t.material, toolMaterialColor: t.color, slotMaterialColor: t.color }))));
-  const q = ffQuery(cfg, extra);
-  const r = await (await fetch('/api/flashforge/upload?' + q, { method: 'POST', body: gcode })).json();
+  const r = await (await flashforgeFetch('upload', cfg, extra, { method: 'POST', body: gcode })).json();
   if (r.error) throw new Error(r.error);
   if (r.code !== 0) throw new Error(r.message);
 }

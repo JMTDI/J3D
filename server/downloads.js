@@ -1,6 +1,6 @@
 // Watches the Downloads folder on this computer. A finished model file (STEP, STL, 3MF, ...) is announced to open
 // J3D tabs, which take it and import it. Browsers do the downloading; J3D only reads the file once it's complete.
-import { watch } from 'node:fs';
+import { existsSync, readdirSync, statSync, watch } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
@@ -59,13 +59,24 @@ async function consider(name) {
   const path = join(DIR, name);
   const s = await settled(path);
 
+  // forgotten once it's gone, so deleting a file and downloading it again imports it
+  if (!s && !existsSync(path)) seen.delete(name);
   if (!s || s.size > MAX || seen.get(name) === s.mtimeMs) return;
+  // marked before anything is awaited: several events arrive for one download
+  seen.set(name, s.mtimeMs);
   // any other ZIP in Downloads is none of J3D's business
   if (/\.zip$/i.test(name) && !await hasModels(path)) return;
-  seen.set(name, s.mtimeMs);
   const id = randomUUID();
   pending.set(id, { name, path, at: Date.now() });
   announce('ready', { id, name, size: s.size });
+}
+
+// what is already there is not a new download, even when something about it changes later
+function remember() {
+  for (const name of readdirSync(DIR)) {
+    if (!MODEL.test(name) && !/\.zip$/i.test(name)) continue;
+    try { seen.set(name, statSync(join(DIR, name)).mtimeMs); } catch { /* unreadable */ }
+  }
 }
 
 let watching;
@@ -76,6 +87,7 @@ export function startDownloads() {
   started = true;
   try {
     watching = watch(DIR, (_, name) => { if (name) consider(name.toString()).catch(() => {}); });
+    remember();
     console.log(`  Watching ${DIR} for downloaded model files`);
   } catch (e) {
     console.log(`  Not watching ${DIR}: ${e.message}`);

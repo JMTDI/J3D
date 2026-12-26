@@ -42,17 +42,30 @@ export function bridge() {
   // For what only this computer may do: J3D's own page sends an Origin with a POST (access() has checked that it
   // matches), and the requests J3D makes for a caller (the AI, an alert test) send none.
   const fromPage = req => req.method !== 'POST' || !!req.headers.origin;
+  // Sent by one of J3D's own pages. Browsers leave Sec-Fetch-Site out over plain http to a LAN address, where the
+  // Referer (which another site can hide but not fake) has to do.
+  const ownPage = req => {
+    const site = req.headers['sec-fetch-site'];
+    if (site) return site === 'same-origin';
+    try { return new URL(req.headers.referer).host === req.headers.host; } catch { return false; }
+  };
 
   const handler = async (req, res, next) => {
     res.setHeader('Content-Security-Policy', csp);
+    // Host and home-network rules come first, for every request: under Vite, whatever gets past here can be served
+    // the app's files and open the editor, not only call /api
+    const no = reachable(req);
+    if (no) return json(res, no.code, no.body);
     // parsed against a fixed origin: a path starting with // would otherwise be read as a host, and throw
     let url;
     try { url = new URL('http://x' + req.url); } catch { return next(); }
     // lets the desktop app find J3D computers on the network; says nothing a network scan wouldn't. From the internet
     // (the public address) it only says that this is J3D, so the app knows to show the sign-in page.
-    if (url.pathname === '/api/hello' && !reachable(req)) return json(res, 200, outside(req) ? { app: 'j3d' } : { app: 'j3d', name: hostname(), password: auth.enabled() });
+    if (url.pathname === '/api/hello') return json(res, 200, outside(req) ? { app: 'j3d' } : { app: 'j3d', name: hostname(), password: auth.enabled() });
     // with a password set, nothing at all is served to another device that hasn't given it
     if (await auth.gate(req, res, url.pathname)) return;
+    // Vite opens the file named here in your editor for any web page that asks
+    if (/__open-in-editor/i.test(req.url) && !ownPage(req)) return json(res, 403, { error: 'cross-site request refused' });
     if (!url.pathname.startsWith('/api/')) return next();
     // These endpoints run local programs: this machine is trusted; other devices on the home network (an iPad) need J3D_LAN=1.
     const gate = access(req);
@@ -242,11 +255,14 @@ export function bridge() {
         const q = url.searchParams, ip = q.get('ip') || '';
         if (!priv.test(ip)) return json(res, 400, { error: 'Printer must be a LAN address' });
         const base = `http://${ip}:8898`;
-        const auth = { serialNumber: q.get('serial') || '', checkCode: q.get('code') || '' };
-        const timeout = AbortSignal.timeout(120000);
+        // sent in headers, URL-encoded: what's in an address ends up in the logs of whatever forwards it
+        const sent = name => { try { return decodeURIComponent(req.headers[name] || ''); } catch { return ''; } };
+        const auth = { serialNumber: sent('x-printer-serial'), checkCode: sent('x-printer-code') };
+        // the printer's time starts when it is asked, not while an upload is still coming in from the browser
+        const limit = () => AbortSignal.timeout(120000);
 
         if (url.pathname.endsWith('/detail')) {
-          const r = await send(`${base}/detail`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(auth), signal: timeout });
+          const r = await send(`${base}/detail`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(auth), signal: limit() });
           return json(res, 200, await r.json());
         }
         if (url.pathname.endsWith('/control') && req.method === 'POST') {
@@ -254,7 +270,7 @@ export function bridge() {
           const payload = act === 'light' ? { cmd: 'lightControl_cmd', args: { status: q.get('value') === 'open' ? 'open' : 'close' } }
             : ['pause', 'continue', 'cancel'].includes(act) ? { cmd: 'jobCtl_cmd', args: { jobID: '', action: act } } : null;
           if (!payload) return json(res, 400, { error: 'unknown command' });
-          const r = await send(`${base}/control`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...auth, payload }), signal: timeout });
+          const r = await send(`${base}/control`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...auth, payload }), signal: limit() });
           return json(res, 200, await r.json());
         }
         if (url.pathname.endsWith('/upload') && req.method === 'POST') {
@@ -263,7 +279,7 @@ export function bridge() {
           const form = new FormData();
           form.append('gcodeFile', new Blob([data]), name);
           const r = await send(`${base}/uploadGcode`, {
-            method: 'POST', signal: timeout, body: form,
+            method: 'POST', signal: limit(), body: form,
             headers: {
               ...auth, fileSize: String(data.length), printNow: q.get('print') === '1' ? 'true' : 'false',
               levelingBeforePrint: q.get('level') === '1' ? 'true' : 'false',

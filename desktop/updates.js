@@ -3,7 +3,7 @@
 // signature made when it was built (scripts/sign-installers.mjs), over its name and the hash of its contents.
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { rename, rm } from 'node:fs/promises';
+import { chmod, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
@@ -88,6 +88,8 @@ export async function fetchInstaller(request, url, found, folder, progress) {
       }
     }, createWriteStream(part));
     if (hash.digest('hex') !== found.sha512) throw new Error('what arrived is not the installer that was signed, so it was deleted');
+    // an AppImage is run as it is
+    if (found.name.endsWith('.AppImage')) await chmod(part, 0o755);
     await rename(part, path);
     return path;
   } catch (e) {

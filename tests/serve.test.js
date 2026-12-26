@@ -10,6 +10,8 @@ import { ROOT, sandbox } from './helpers.js';
 
 const { home, cleanup } = sandbox();
 const { serve } = await import('../server/serve.js');
+const { bridge } = await import('../server/bridge.js');
+const { send } = await import('../server/outbound.js');
 const auth = await import('../server/auth.js');
 const { discover, hello, normalize } = await import('../desktop/discover.js');
 
@@ -22,8 +24,8 @@ const server = await serve({ port: 0, dist });
 const { port } = server.address();
 after(() => { server.closeAllConnections(); server.close(); cleanup(); });
 
-const get = (path, headers = {}, { method = 'GET', body } = {}) => new Promise((done, fail) => {
-  request({ host: '127.0.0.1', port, path, headers, method, agent: false }, res => {
+const get = (path, headers = {}, { method = 'GET', body, to = port } = {}) => new Promise((done, fail) => {
+  request({ host: '127.0.0.1', port: to, path, headers, method, agent: false }, res => {
     let text = '';
     res.on('data', d => { text += d; }).on('end', () => done({ status: res.statusCode, type: res.headers['content-type'], headers: res.headers, text }));
   }).on('error', fail).end(body);
@@ -68,6 +70,71 @@ test('pages let only J3D’s own scripts run, and can’t be framed', async () =
 test('only J3D’s own page can change what only this computer may', async () => {
   for (const path of ['/api/password', '/api/public', '/api/backups', '/api/backups/restore', '/api/downloads/take']) assert.equal((await post(path, {})).status, 403, path);
   assert.equal((await post('/api/password', { password: '' }, page)).status, 200);
+});
+
+test('in front of Vite, the same rules cover what Vite answers', async t => {
+  const j3d = bridge();
+  const vite = createServer((req, res) => {
+    if (req.headers['x-test-from']) Object.defineProperty(req.socket, 'remoteAddress', { value: req.headers['x-test-from'] });
+    j3d.handler(req, res, () => res.end('from vite'));
+  });
+  await new Promise(r => vite.listen(0, '127.0.0.1', r));
+  t.after(() => { vite.closeAllConnections(); vite.close(); });
+  const to = vite.address().port, ask = (path, headers) => get(path, headers, { to });
+  assert.equal((await ask('/src/main.js')).text, 'from vite');
+  assert.equal((await ask('/src/main.js', { host: 'evil.example.com' })).status, 403);
+  // from outside the home network not even the sign-in page is answered
+  await auth.setPassword('correct horse');
+  try {
+    assert.equal((await ask('/', { ...other, 'x-test-from': '203.0.113.7' })).status, 403);
+  } finally { await auth.setPassword(''); }
+  const editor = async headers => (await ask('/__open-in-editor?file=x', headers)).status;
+  for (const headers of [{}, { 'sec-fetch-site': 'cross-site' }, { referer: 'http://evil.example.com/' }]) assert.equal(await editor(headers), 403);
+  for (const headers of [{ 'sec-fetch-site': 'same-origin' }, { referer: `http://127.0.0.1:${to}/` }]) assert.equal(await editor(headers), 200);
+});
+
+// stands in for a Flashforge, whose API is on port 8898, and keeps what it was sent
+async function flashforge(t) {
+  const got = [];
+  const printer = createServer((req, res) => {
+    let text = '';
+    req.on('data', d => { text += d; }).on('end', () => { got.push({ headers: req.headers, text }); res.end('{"code":0}'); });
+  });
+  await new Promise((ok, no) => printer.once('error', no).listen(8898, '127.0.0.1', ok));
+  t.after(() => { printer.closeAllConnections(); printer.close(); });
+  return got;
+}
+
+test('an upload that is slow to arrive still gets the printer its full time', async t => {
+  const got = await flashforge(t), real = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', ms => real(ms === 120000 ? 1000 : ms));
+  const text = await new Promise((done, fail) => {
+    const req = request({ host: '127.0.0.1', port, path: '/api/flashforge/upload?ip=127.0.0.1&name=a.gcode', method: 'POST', agent: false }, res => {
+      let out = '';
+      res.on('data', d => { out += d; }).on('end', () => done(out));
+    }).on('error', fail);
+    req.write('G1 X1\n');
+    setTimeout(() => req.end('G1 X2\n'), 1500);
+  });
+  assert.deepEqual(JSON.parse(text), { code: 0 });
+  assert.match(got[0].text, /G1 X1\nG1 X2/);
+  // a form whose time has run out before it is sent is an error, not the end of the server
+  const form = new FormData();
+  form.append('gcodeFile', new Blob(['G1']), 'a.gcode');
+  await assert.rejects(send('http://127.0.0.1:8898/uploadGcode', { method: 'POST', body: form, signal: AbortSignal.abort() }), { name: 'AbortError' });
+});
+
+test('the printer’s check code goes in headers, not in the address', async t => {
+  const got = await flashforge(t), urls = [], real = fetch;
+  const { flashforgeFetch } = await import('../src/print.js');
+  // the browser's addresses are relative to the page
+  t.mock.method(globalThis, 'fetch', (url, init) => { urls.push(String(url)); return real(new URL(url, `http://127.0.0.1:${port}`), init); });
+  const cfg = { url: 'http://127.0.0.1', serial: 'SN 1', key: 'pä&ss ✓' };
+  await (await flashforgeFetch('detail', cfg)).json();
+  assert.equal(urls[0], '/api/flashforge/detail?ip=127.0.0.1');
+  assert.deepEqual(JSON.parse(got[0].text), { serialNumber: cfg.serial, checkCode: cfg.key });
+  await (await flashforgeFetch('upload', { ...cfg, key: 'a&b c' }, {}, { method: 'POST', body: 'G1' })).json();
+  assert.equal(got[1].headers.checkcode, 'a&b c');
 });
 
 test('J3D does not send a caller’s requests to itself', async () => {
