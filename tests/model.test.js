@@ -23,6 +23,35 @@ test('3MF keeps plates, pauses and paint', () => {
   assert.equal(JSON.stringify(back).includes(`"2":"${encode(3)}"`), true);
 });
 
+// a ZIP of these files, stored as they are
+function zipOf(files) {
+  const parts = [], central = [], end = Buffer.alloc(22);
+  let off = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const n = Buffer.from(name), d = Buffer.from(text), h = Buffer.alloc(30), c = Buffer.alloc(46);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt32LE(d.length, 18); h.writeUInt16LE(n.length, 26);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt32LE(d.length, 20); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(off, 42);
+    parts.push(h, n, d); central.push(c, n);
+    off += 30 + n.length + d.length;
+  }
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(Object.keys(files).length, 10); end.writeUInt32LE(off, 16);
+  return Buffer.concat([...parts, ...central, end]);
+}
+
+test('a 3MF in other units comes in at its real size', () => {
+  const model = (unit, resources, build = '') => `<model unit="${unit}"><resources>${resources}</resources><build>${build}</build></model>`;
+  const mesh = id => `<object id="${id}"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>`;
+  const moved = (x, y) => `transform="1 0 0 0 1 0 0 0 1 ${x} ${y} 0"`;
+  const file = zipOf({
+    '3D/3dmodel.model': model('inch', `${mesh(1)}<object id="2"><components><component objectid="3" p:path="/3D/a.model" ${moved(0, 1)}/></components></object>`,
+      `<item objectid="1" ${moved(2, 0)}/><item objectid="2"/>`),
+    '3D/a.model': model('centimeter', mesh(3)),
+  });
+  const [a, b] = read3mf(file).objects.map(o => o.volumes[0].tris.slice(3, 6).map(v => +v.toFixed(6)));
+  assert.deepEqual(a, [76.2, 0, 0]);
+  assert.deepEqual(b, [10, 25.4, 0]);
+});
+
 test('the print time comes from its own line, not from a name copied into a comment', () => {
   const name = 'part; estimated printing time (normal mode) = <img src=x>';
   assert.equal(gcodeStats(`; printing object ${name} id:0\nG1 X1\n; estimated printing time (normal mode) = 1h 2m 3s\n`).time, '1h 2m 3s');

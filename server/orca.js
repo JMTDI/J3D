@@ -1,11 +1,11 @@
-import { execFile } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { build3mf } from './threemf.js';
 import { existsSync, renameSync, rmSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { importProfiles, listUser, userDir, userDirs } from './profiles.js';
+import { builtinNames, importProfiles, listUser, userDir, userDirs } from './profiles.js';
 import { LIBRARY, VENDORS, libraryFilaments, use } from './catalog.js';
 import { configHome, orcaProgram } from './platform.js';
 import { printerOf } from '../src/printers.js';
@@ -103,11 +103,16 @@ const BLOCKED = /^(inherits|name|from|version|instantiation)$/;
 const unescape = (k, v) => (/gcode|notes$/.test(k) ? v.replace(/\\n/g, '\n') : v);
 
 // "key = value" lines for any Orca setting; keys are restricted to plain setting names and G-code templates are refused.
+// Values may be long (Bambu X1 start G-code is about 22,000 characters); one past MAX_VALUE is an error, not dropped.
+const MAX_VALUE = 1e6;
 function parseExtra(text) {
   const o = {};
   for (const line of String(text || '').split('\n')) {
-    const m = /^\s*([a-z][a-z0-9_]*)\s*[=:]\s*(.{0,20000}?)\s*$/.exec(line);
-    if (m && !BLOCKED.test(m[1])) o[m[1]] = unescape(m[1], m[2]);
+    const m = /^\s*([a-z][a-z0-9_]*)\s*[=:]([\s\S]*)$/.exec(line);
+    if (!m || BLOCKED.test(m[1])) continue;
+    const value = m[2].trim();
+    if (value.length > MAX_VALUE) throw new Error(`the setting ${m[1]} is too long (over ${MAX_VALUE} characters)`);
+    o[m[1]] = unescape(m[1], value);
   }
   return o;
 }
@@ -177,7 +182,8 @@ export async function createProfile({ model, kind, base, name, settings, update 
     try { own = JSON.parse(await readFile(join(dir, safeName(base) + '.json'), 'utf8')); break; } catch { /* not a user preset */ }
   }
   const clean = String(name).replace(/[^\p{L}\p{N} .+-]/gu, ' ').replace(/\s+/g, ' ').trim().replace(/^[. ]+/, '').slice(0, 60) || 'AI profile';
-  const taken = async n => { for (const d of dirs) if (existsSync(join(d, n + '.json'))) return true; return false; };
+  const builtin = await builtinNames(kind);
+  const taken = async n => { if (builtin.has(n.toLowerCase())) return true; for (const d of dirs) if (existsSync(join(d, n + '.json'))) return true; return false; };
   let full = `${clean} @${printer.short}`, data;
   if (update) {
     // one profile per filament: add to the one made before, if it came from the same place
@@ -236,10 +242,40 @@ const tidy = (needed, preset) => (needed
     .map(([k, v]) => [k, /_exhaust_fan_speed$/.test(k) ? [v].flat().map(x => String(Math.min(100, Number(x) || 0))) : v]))
   : preset);
 
+// Runs OrcaSlicer in a process group of its own, so that all of it can be stopped: killing only the launcher
+// (flatpak, or an AppImage's script) leaves the slicer running.
+function run([program, ...args], { cwd, timeout }) {
+  return new Promise((ok, no) => {
+    const windows = process.platform === 'win32';
+    const proc = spawn(program, args, { cwd, detached: !windows });
+    let out = '', err = '', late = false;
+    // there are no pipes when the computer is out of file handles; "error" reports that
+    proc.stdout?.on('data', d => { out = (out + d).slice(-400); });
+    proc.stderr?.on('data', d => { err = (err + d).slice(-400); });
+    const kill = () => {
+      if (!proc.pid) return;
+      if (windows) spawnSync('taskkill', ['/pid', String(proc.pid), '/t', '/f']);
+      else try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* already gone */ }
+    };
+    // its group no longer gets the terminal's Ctrl+C, so J3D takes it along when it is told to stop
+    const stop = signal => { kill(); if (!process.listenerCount(signal)) process.kill(process.pid, signal); };
+    process.prependOnceListener('SIGINT', stop).prependOnceListener('SIGTERM', stop).once('exit', kill);
+    const timer = setTimeout(() => { late = true; kill(); proc.stdout?.destroy(); proc.stderr?.destroy(); }, timeout);
+    const done = error => {
+      clearTimeout(timer);
+      process.removeListener('SIGINT', stop).removeListener('SIGTERM', stop).removeListener('exit', kill);
+      if (error) no(error); else ok();
+    };
+    proc.on('error', done);
+    proc.on('close', (code, signal) => done(late ? new Error(`OrcaSlicer took over ${Math.ceil(timeout / 60000)} minutes and was stopped`)
+      : code === 0 ? null : new Error(err || out || `OrcaSlicer failed (${signal || code})`)));
+  });
+}
+
 // Slices either a plain STL (Buffer) or a plate ({objects}) written as a 3MF project.
 // Plates carry per-object settings, modifier regions, support blockers/enforcers and filament slots.
 // keep: save the printer package of this slice (not for J3D's own test slices, which must never be printed).
-export async function slice(input, q, { keep = true } = {}) {
+export async function slice(input, q, { keep = true, timeout = 600000 } = {}) {
   const model = q.get('model');
   if (model && !await use(model)) throw new Error(`unknown printer "${model}" — pick it again in Settings`);
   const printer = printerOf(model);
@@ -288,7 +324,7 @@ export async function slice(input, q, { keep = true } = {}) {
     const args = [...cmd, '--slice', '0', '--outputdir', dir, '--export-3mf', 'plate.gcode.3mf',
       '--load-settings', [join(dir, 'machine.json'), join(dir, 'process.json')].join(';'),
       '--load-filaments', filFiles.join(';'), modelFile];
-    await new Promise((ok, no) => execFile(args[0], args.slice(1), { timeout: 600000, cwd: dir }, (e, so, se) => (e ? no(new Error((se || so || e.message).slice(-400))) : ok())));
+    await run(args, { cwd: dir, timeout });
     const gcode = await readFile(join(dir, 'plate_1.gcode'));
     // the same package Orca-Flashforge sends to the printer (G-code + thumbnails + metadata). The id names it, so
     // only whoever made this slice can print it; renaming and naming happen together, for slices that overlap.

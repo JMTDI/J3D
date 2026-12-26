@@ -1,6 +1,6 @@
 // Device workspace: every one of your printers, with live status and job controls for Flashforge ones, plus the
 // print history, filament spools and alerts.
-import { flashforgeDetail } from './print.js';
+import { flashforgeDetail, flashforgeFetch } from './print.js';
 import { PRINTERS } from './printers.js';
 import * as fleet from './fleet.js';
 import { api } from './printlog.js';
@@ -19,9 +19,7 @@ const connection = p => ({ url: (p['pr-url'] || '').trim(), serial: (p['pr-seria
 const live = p => p['pr-type'] === 'flashforge' && p['pr-url'] && p['pr-serial'];
 
 async function control(p, cmd, value) {
-  const c = connection(p);
-  const q = new URLSearchParams({ ip: c.url.replace(/^https?:\/\//, '').replace(/[:/].*$/, ''), serial: c.serial, code: c.key, cmd, ...(value ? { value } : {}) });
-  const r = await (await fetch('/api/flashforge/control?' + q, { method: 'POST' })).json();
+  const r = await (await flashforgeFetch('control', connection(p), { cmd, ...(value ? { value } : {}) }, { method: 'POST' })).json();
   if (r.error) throw new Error(r.error);
   if (r.code !== undefined && r.code !== 0) throw new Error(r.message);
 }

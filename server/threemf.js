@@ -189,18 +189,23 @@ const unesc = t => t.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&l
 const mat = t => { const m = (t || '1 0 0 0 1 0 0 0 1 0 0 0').trim().split(/\s+/).map(Number); return m.length === 12 && m.every(Number.isFinite) ? m : [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]; };
 const apply = (m, x, y, z) => [x * m[0] + y * m[3] + z * m[6] + m[9], x * m[1] + y * m[4] + z * m[7] + m[10], x * m[2] + y * m[5] + z * m[8] + m[11]];
 
+// Each model part says which unit its vertices and the moves in its transforms are in; here they become millimetres.
+const UNITS = { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 };
+const unitOf = xml => UNITS[attr(/<model\b([^>]*)>/.exec(xml)?.[1] || '', 'unit')] || 1;
+const inMm = (m, unit) => m.map((v, i) => (i < 9 ? v : v * unit));
+
 function objectsOf(xml) {
-  const res = new Map();
+  const res = new Map(), unit = unitOf(xml);
   for (const m of xml.matchAll(/<object\b([^>]*)>([\s\S]*?)<\/object>/g)) {
     const id = attr(m[1], 'id'), body = m[2], o = { comps: [] };
     const mesh = /<mesh>([\s\S]*?)<\/mesh>/.exec(body);
     if (mesh) {
-      const v = [...mesh[1].matchAll(/<vertex\b([^>]*)\/>/g)].map(t => [+attr(t[1], 'x'), +attr(t[1], 'y'), +attr(t[1], 'z')]);
+      const v = [...mesh[1].matchAll(/<vertex\b([^>]*)\/>/g)].map(t => [attr(t[1], 'x') * unit, attr(t[1], 'y') * unit, attr(t[1], 'z') * unit]);
       const tags = [...mesh[1].matchAll(/<triangle\b([^>]*)\/>/g)].map(t => t[1]);
       o.tris = tags.map(t => [+attr(t, 'v1'), +attr(t, 'v2'), +attr(t, 'v3')].map(i => v[i]));
       o.paint = readPaint(tags);
     }
-    for (const c of body.matchAll(/<component\b([^>]*)\/>/g)) o.comps.push({ id: attr(c[1], 'objectid'), path: (attr(c[1], 'p:path') || '').replace(/^\//, ''), m: mat(attr(c[1], 'transform')) });
+    for (const c of body.matchAll(/<component\b([^>]*)\/>/g)) o.comps.push({ id: attr(c[1], 'objectid'), path: (attr(c[1], 'p:path') || '').replace(/^\//, ''), m: inMm(mat(attr(c[1], 'transform')), unit) });
     res.set(id, o);
   }
   return res;
@@ -227,7 +232,7 @@ export function read3mf(buf) {
   const objects = [];
   let skipped = 0;
   for (const it of main.matchAll(/<item\b([^>]*)\/>/g)) {
-    const id = attr(it[1], 'objectid'), im = mat(attr(it[1], 'transform')), o = local.get(id);
+    const id = attr(it[1], 'objectid'), im = inMm(mat(attr(it[1], 'transform')), unitOf(main)), o = local.get(id);
     if (!o) continue;
     const c = cfg.get(id) || { meta: {}, parts: new Map() };
     const vols = [];

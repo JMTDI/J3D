@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { sandbox } from './helpers.js';
@@ -11,6 +11,7 @@ const prefs = await import('../server/prefs.js');
 const spools = await import('../server/spools.js');
 const history = await import('../server/history.js');
 const { cleanNtfy, printers } = await import('../server/monitor.js');
+const { importProfiles } = await import('../server/profiles.js');
 
 test('old cache files move to the data folder, and never over newer ones', () => {
   const from = join(home, 'old'), to = join(home, 'new');
@@ -63,4 +64,34 @@ test('phone alert settings are checked', () => {
   assert.deepEqual(cleanNtfy({ server: 'https://ntfy.sh/', topic: 'j3d-abc' }), { server: 'https://ntfy.sh', topic: 'j3d-abc' });
   assert.throws(() => cleanNtfy({ server: 'file:///etc', topic: 'a' }));
   assert.throws(() => cleanNtfy({ server: 'https://ntfy.sh', topic: 'a/b' }));
+});
+
+test('a setting that could not be written is written when asked again', async () => {
+  const file = join(home, 'data', 'prefs.json');
+  mkdirSync(file + '.tmp');
+  await assert.rejects(prefs.writePrefs({ set: { 'j3d-note': 'kept' } }));
+  rmdirSync(file + '.tmp');
+  await prefs.writePrefs({ set: { 'j3d-note': 'kept' } });
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).data['j3d-note'], 'kept');
+});
+
+test('a damaged settings file is kept aside, not written over', async () => {
+  const file = join(home, 'data', 'prefs.json');
+  await prefs.replacePrefs(() => writeFileSync(file, '{"data":'));
+  assert.equal(readFileSync(file + '.broken', 'utf8'), '{"data":');
+});
+
+test('an imported profile cannot take the place of a built-in preset', async t => {
+  // built-in presets as J3D_ORCA_PROFILES names them (the sandbox's OrcaSlicer folders are the real ones)
+  const maker = join(home, 'stock', 'system', 'Flashforge');
+  mkdirSync(join(maker, 'filament'), { recursive: true });
+  writeFileSync(join(maker, 'filament', 'Stock PLA @System.json'), '{}');
+  process.env.J3D_ORCA_PROFILES = maker;
+  t.after(() => delete process.env.J3D_ORCA_PROFILES);
+  const profile = name => Buffer.from(JSON.stringify({ type: 'filament', name, nozzle_temperature: ['260'] }));
+  const refused = await importProfiles(profile('stock pla @system'));
+  assert.deepEqual(refused.added, []);
+  assert.match(refused.skipped[0], /built-in preset/);
+  // your own goes in, and again to update it
+  for (let i = 0; i < 2; i++) assert.equal((await importProfiles(profile('My PLA'))).added.length, 1);
 });

@@ -2,13 +2,13 @@
 // are picked up.
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { BlockList } from 'node:net';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { sandbox, waitFor } from './helpers.js';
+import { sandbox, sleep, waitFor } from './helpers.js';
 
 const { home, cleanup } = sandbox();
 process.env.J3D_DOWNLOADS = join(home, 'Downloads');
@@ -16,6 +16,7 @@ mkdirSync(process.env.J3D_DOWNLOADS);
 after(cleanup);
 const library = await import('../server/library.js');
 const downloads = await import('../server/downloads.js');
+const research = await import('../server/research.js');
 // an open folder watcher would keep the test run from ending
 after(() => downloads.stopDownloads());
 
@@ -51,6 +52,20 @@ test('a model is fetched from the address that was checked, not wherever its nam
   assert.equal(String((await library.download(`http://rebind.test:${port}/part.stl`)).buf), 'checked');
 });
 
+test('a failed web search keeps the pages the user linked', async t => {
+  // 127.0.0.2 plays a public address
+  const page = createServer((req, res) => res.end('<p>The shaft diameter is 8 mm</p>'));
+  await new Promise(done => page.listen(0, '127.0.0.2', done));
+  const check = BlockList.prototype.check;
+  t.mock.method(BlockList.prototype, 'check', function (address, type) { return address !== '127.0.0.2' && check.call(this, address, type); });
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('the search is down'); });
+  t.after(() => page.close());
+  const url = `http://127.0.0.2:${page.address().port}/shaft`;
+  const found = await research.lookup({ topic: 'shaft', links: [url] });
+  assert.deepEqual(found.sources.map(s => s.url), [url]);
+  await assert.rejects(research.lookup({ topic: 'shaft' }), /the search is down/);
+});
+
 // a ZIP holding one empty file of the given name
 function zipOf(name) {
   const n = Buffer.from(name), local = Buffer.alloc(30), entry = Buffer.alloc(46), end = Buffer.alloc(22);
@@ -62,10 +77,16 @@ function zipOf(name) {
 
 test('a downloaded ZIP is offered only when it holds models', { timeout: 30000 }, async () => {
   let text = '';
+  writeFileSync(join(process.env.J3D_DOWNLOADS, 'old.stl'), 'solid old');
   downloads.startDownloads();
   downloads.subscribe({ on() {} }, { writeHead() {}, write: s => { text += s; } });
+  // something about an old file changing is not a download
+  chmodSync(join(process.env.J3D_DOWNLOADS, 'old.stl'), 0o600);
   writeFileSync(join(process.env.J3D_DOWNLOADS, 'software.zip'), zipOf('setup.exe'));
   writeFileSync(join(process.env.J3D_DOWNLOADS, 'model.zip'), zipOf('files/part.stl'));
   await waitFor(() => text.includes('model.zip'), 20);
-  assert.ok(!text.includes('software.zip'));
+  // one file brings several events; give the others time to be looked at too
+  await sleep(1500);
+  assert.ok(!text.includes('software.zip') && !text.includes('old.stl'));
+  assert.equal(text.split('model.zip').length, 2);
 });

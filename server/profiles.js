@@ -1,8 +1,10 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { unzip } from './threemf.js';
 import { DATA } from './paths.js';
 import { configHome } from './platform.js';
+import { VENDORS } from './catalog.js';
 
 // Profiles imported from OrcaSlicer (or Bambu Studio), made by the AI or by calibration.
 const ROOT = join(DATA, 'profiles');
@@ -41,19 +43,41 @@ function kindOf(d) {
   return null;
 }
 
+// The presets that came with a slicer, every maker's (one maker's preset can inherit from another folder's), named
+// in lower case as Windows and macOS don't tell the cases apart.
+export async function builtinNames(kind) {
+  const names = new Set(), own = process.env.J3D_ORCA_PROFILES;
+  const bases = [VENDORS, ...['OrcaSlicer', 'Orca-Flashforge'].map(app => join(configHome(), app, 'system')), ...(own ? [dirname(own)] : [])];
+  for (const base of bases) {
+    for (const vendor of await readdir(base).catch(() => [])) {
+      for (const f of await readdir(join(base, vendor, kind), { recursive: true }).catch(() => [])) {
+        if (f.endsWith('.json')) names.add(basename(f, '.json').toLowerCase());
+      }
+    }
+  }
+  return names;
+}
+
 // Accepts one profile .json, or a zip bundle (.orca_filament, .orca_printer, .bbsflmt, .bbscfg, .zip) with several.
 export async function importProfiles(buf) {
   const texts = [];
   if (buf.subarray(0, 2).toString() === 'PK') {
     for (const [name, read] of unzip(buf)) if (/\.json$/i.test(name) && !/bundle_structure/.test(name)) texts.push([name, read()]);
   } else texts.push(['profile.json', buf.toString('utf8')]);
-  const added = [], skipped = [];
+  const added = [], skipped = [], builtin = {};
   for (const [file, text] of texts) {
     let d;
     try { d = JSON.parse(text); } catch { skipped.push(`${file}: not valid JSON`); continue; }
     const kind = kindOf(d);
     const name = safe(d.name || file.replace(/^.*\//, '').replace(/\.json$/i, ''));
     if (!kind || !name || typeof d !== 'object') { skipped.push(`${file}: ${d?.type === 'machine' ? 'printer profiles are not imported (pick the printer model in Settings)' : 'not a filament or print profile'}`); continue; }
+    // Under a built-in preset's name it would be used instead of that one, also by the presets inheriting from it.
+    // One of yours that is there already can still be updated.
+    builtin[kind] ||= await builtinNames(kind);
+    if (builtin[kind].has(name.toLowerCase()) && !existsSync(join(userDir(kind), name + '.json'))) {
+      skipped.push(`${file}: "${name}" is the name of a built-in preset — give yours another name`);
+      continue;
+    }
     // Imported presets must stay selectable whatever printer they were made for.
     d.name = name; d.from = 'User'; d.compatible_printers = []; d.compatible_printers_condition = '';
     await mkdir(userDir(kind), { recursive: true });

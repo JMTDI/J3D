@@ -74,3 +74,15 @@ test('a finished print reaches the phone', { timeout: 90000 }, async () => {
   Object.assign(printer, { status: 'completed', printProgress: 1 });
   await waitFor(() => sent.includes('Test: finished'), 45);
 });
+
+test('restoring a backup with alerts on starts the watching again', { timeout: 60000 }, async t => {
+  const backups = await import('../server/backups.js');
+  const saved = await backups.backUp();
+  // a minute on, so that the monitor may stop once nothing needs it
+  const now = Date.now;
+  t.mock.method(Date, 'now', () => now() + 60000);
+  await monitor.setConfig({ alerts: { on: false } });
+  await waitFor(async () => !(await monitor.status()).polling, 20);
+  await backups.restore(saved);
+  await waitFor(async () => (await monitor.status()).polling, 5);
+});

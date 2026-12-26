@@ -1,3 +1,4 @@
+import { ownNames } from './server/access.js';
 import { bridge } from './server/bridge.js';
 
 const j3d = bridge();
@@ -12,11 +13,12 @@ function plugin() {
 
 // J3D_LAN=1 serves the app on the home network (iPad, phone).
 const lan = !!process.env.J3D_LAN;
+// .ts.net is this computer's Tailscale name, used with `tailscale serve`; Vite lets any IP address through itself
+const allowedHosts = ['.ts.net', ...ownNames()];
 
 export default {
   plugins: [plugin()],
-  // .ts.net is this computer's Tailscale name, used with `tailscale serve`
   // the desktop app and other computers look for J3D on 6978, however it was started
-  server: { port: 6978, host: lan ? true : 'localhost', allowedHosts: lan ? true : ['.ts.net'] },
-  preview: { port: 6978, host: lan ? true : 'localhost', allowedHosts: lan ? true : ['.ts.net'] },
+  server: { port: 6978, host: lan ? true : 'localhost', allowedHosts },
+  preview: { port: 6978, host: lan ? true : 'localhost', allowedHosts },
 };
