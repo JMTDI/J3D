@@ -163,6 +163,9 @@ dialog { background: var(--panel); color: inherit; border: 1px solid var(--line2
 dialog::backdrop { background: rgba(0,0,0,.55); }
 dialog h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; } dialog h4 { margin: 16px 0 8px; color: var(--muted); font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
 #settings-dlg { max-height: 90vh; overflow: auto; }
+#tf-qr { display: block; width: 220px; max-width: 100%; margin: 4px 0; background: #fff; border-radius: 4px; image-rendering: pixelated; }
+#tf-secret, #tf-list { -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
+#tf-list { columns: 2; margin: 0 0 8px; padding: 8px 10px; background: var(--panel2); border: 1px solid var(--line); font: 14px/1.7 ui-monospace, monospace; }
 menu { padding: 0; margin: 14px 0 0; text-align: right; }
 #toast { position: fixed; bottom: 44px; left: 50%; transform: translateX(-50%); background: var(--panel3); padding: 10px 16px; border-radius: 4px; border: 1px solid var(--line2); z-index: 30; max-width: 80vw; }
 .stat { display: flex; justify-content: space-between; font-size: 13px; padding: 5px 0; border-bottom: 1px solid var(--line); }

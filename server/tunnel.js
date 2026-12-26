@@ -1,6 +1,6 @@
 // A public address for this J3D, through Tailscale Funnel, Cloudflare or zgrok. Off unless switched on at the computer
-// running J3D, only with a long password, and only while J3D runs. What comes through a tunnel arrives on a port of
-// its own and is treated as a stranger, whatever it says about itself.
+// running J3D, only with a long password and two-step sign-in, and only while J3D runs. What comes through a tunnel
+// arrives on a port of its own and is treated as a stranger, whatever it says about itself.
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -260,6 +260,7 @@ async function change(on, provider, token, restoring) {
   }
   try {
     if (!auth.strong()) throw new Error('Set a password of at least 12 characters first');
+    if (!auth.twoStep()) throw new Error('Set up two-step sign-in first');
     if (!Object.hasOwn(PROVIDERS, provider)) throw new Error('there is no such provider');
     const port = await openDoor();
     through = provider;
@@ -302,12 +303,12 @@ export async function restore(tries = 5) {
 
 export async function status() {
   const [t, c, z] = await Promise.all([tailscale.status(), cloudflare.status(), zgrok.status()]);
-  return { provider: settings().provider || 'tailscale', strong: auth.strong(), on: !!url, url, error: url ? '' : error, providers: { tailscale: t, cloudflare: c, zgrok: z } };
+  return { provider: settings().provider || 'tailscale', strong: auth.strong(), twoStep: auth.twoStep(), on: !!url, url, error: url ? '' : error, providers: { tailscale: t, cloudflare: c, zgrok: z } };
 }
 
-// a password that was removed or made short takes the public address down with it
-export async function passwordChanged() {
-  if (settings().on && !auth.strong()) await set(false);
+// a password that was removed or made short, or a second step turned off, takes the public address down with it
+export async function signInChanged() {
+  if (settings().on && !(auth.strong() && auth.twoStep())) await set(false);
 }
 
 export function attach(server, port) {

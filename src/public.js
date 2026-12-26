@@ -11,11 +11,11 @@ const ABOUT = {
 // how big the programs J3D downloads are, in MB
 const SIZE = { cloudflare: 40, zgrok: 15 };
 
-let last = null;
+let last = null, picked = '';
 
 function draw() {
   const s = last, chosen = $('pub-provider').value, provider = s.providers?.[chosen] || {};
-  const ready = s.here && s.strong && provider.installed && (provider.signedIn || chosen === 'zgrok');
+  const ready = s.here && s.strong && s.twoStep && provider.installed && (provider.signedIn || chosen === 'zgrok');
   // a key of the user's own zgrok set-up that is refused can be replaced too
   const askKey = chosen === 'zgrok' && provider.installed && (!provider.signedIn || /API key/.test(s.error || ''));
   $('pub-provider').disabled = !s.here || s.on;
@@ -27,13 +27,14 @@ function draw() {
   $('pub-copy').dataset.url = s.url || '';
   const download = provider.downloaded === false ? ` The first time, J3D downloads its program (about ${SIZE[chosen]} MB).` : '';
   $('pub-msg').innerHTML = !s.here ? 'Switched on the computer running J3D.'
-    : s.on ? `On: ${linked(s.url)}<br>Anyone who has this address gets your sign-in page. It stays up while J3D is running.`
+    : s.on ? `On: ${linked(s.url)}<br>Anyone who has this address gets your sign-in page, which asks for your password and a code. It stays up while J3D is running.`
       : s.error && s.provider === chosen ? linked(s.error)
         : chosen === 'tailscale' && !provider.installed ? linked('Needs Tailscale, which is free: install it on this computer from https://tailscale.com/download and sign in.')
           : chosen === 'tailscale' && !provider.signedIn ? 'Sign in to Tailscale on this computer first (on Linux: sudo tailscale up).'
             : chosen === 'zgrok' && !provider.installed ? 'zgrok only runs on Linux and Windows PCs and Apple-chip Macs.'
               : !s.strong ? 'Set a password of at least 12 characters above first.'
-                : linked(ABOUT[chosen]) + download;
+                : !s.twoStep ? 'Set up two-step sign-in above first.'
+                  : linked(ABOUT[chosen]) + download;
 }
 
 async function ask(want) {
@@ -48,13 +49,15 @@ const failed = e => { $('pub-msg').textContent = e.message; };
 export function show() {
   ask().then(s => {
     last = s;
-    if (s.provider) $('pub-provider').value = s.provider;
+    // a provider picked in the list stays picked, e.g. while the password or two-step sign-in is set up for it
+    const provider = !s.on && picked || s.provider;
+    if (provider) $('pub-provider').value = provider;
     draw();
   }, failed);
 }
 
 export function init(toast) {
-  $('pub-provider').onchange = () => last && draw();
+  $('pub-provider').onchange = () => { picked = $('pub-provider').value; if (last) draw(); };
   $('pub-on').onclick = async () => {
     const on = !!$('pub-on').dataset.on, provider = $('pub-provider').value;
     if (on && !confirm('Put J3D on the internet? Anyone who finds the address can try your password, and J3D can run programs on this computer and control your printers.')) return;

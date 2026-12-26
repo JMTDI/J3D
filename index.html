@@ -373,6 +373,20 @@
       <label>Password for other devices <input id="pw-new" type="password" autocomplete="new-password" maxlength="200" placeholder="at least 6 characters (12 for a public address)" /></label>
       <div class="two"><button id="pw-set" type="button">Set password</button><button id="pw-remove" type="button" class="danger" hidden>Remove</button></div>
       <p class="muted" id="pw-msg"></p>
+      <h4>Two-step sign-in</h4>
+      <p class="muted" id="tf-msg"></p>
+      <div id="tf-setup" hidden>
+        <p>Scan this with an authenticator app (Google or Microsoft Authenticator, Aegis…), then type the code it shows.</p>
+        <img id="tf-qr" alt="QR code for your authenticator app" />
+        <p class="muted">Can’t scan? Type this key into the app instead: <code id="tf-secret"></code></p>
+        <label>Code from the app <input id="tf-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" /></label>
+      </div>
+      <div id="tf-codes" hidden>
+        <p>Recovery codes. Each one signs you in once instead of the app, if you lose your phone. Keep them somewhere safe: they aren’t shown again.</p>
+        <pre id="tf-list"></pre>
+        <button id="tf-copy" type="button">Copy codes</button>
+      </div>
+      <div class="two"><button id="tf-go" type="button" hidden>Set up</button><button id="tf-off" type="button" class="danger" hidden>Turn off</button></div>
       <h4>Public address</h4>
       <p class="muted">Use J3D from anywhere.</p>
       <label>Through <select id="pub-provider"><option value="tailscale">Tailscale Funnel</option><option value="cloudflare">Cloudflare</option><option value="zgrok">zgrok</option></select></label>

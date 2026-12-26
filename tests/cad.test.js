@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { freecadRoot, hasFreecad, sandbox } from './helpers.js';
+import { crc32 } from 'node:zlib';
+import { freecadRoot, hasFreecad, sandbox, sleep, waitFor } from './helpers.js';
 
 const skip = !hasFreecad() && 'FreeCAD is not installed (start J3D once to unpack it)';
 process.env.J3D_FREECAD_ROOT = freecadRoot();
@@ -116,4 +117,101 @@ describe('CAD tools', { skip, timeout: 600000 }, () => {
     const top = (await call('topo', { objs: [obj] })).topo[0].faces.find(f => f.n?.[2] > 0.99);
     assert.ok(Math.abs((await call('measure', { a: { obj, sub: top.id } })).a.area - 2400) < 0.1);
   });
+
+  const face = async (obj, z) => (await call('faces')).faces.find(f => f.obj === obj && Math.abs(f.n[2] - z) < 1e-6).face;
+  const object = async name => (await call('tree')).objects.find(o => o.name === name);
+
+  test('New or Open during an AI edit leaves editing working, and that edit cannot go on', async () => {
+    await call('new');
+    const { group } = await call('begin');
+    await call('add', { kind: 'box', grouped: true, group });
+    await call('new');
+    await assert.rejects(call('add', { kind: 'box', grouped: true, group }), /meanwhile/);
+    assert.equal((await call('add', { kind: 'box' })).created.length, 1);
+    assert.equal((await call('abort', { group })).state.objects.length, 1);
+  });
+
+  test('a failed step takes all its changes with it, and an AI edit is only taken back while it is the newest', async () => {
+    const box = await fresh(20, 20, 20);
+    const [shell] = (await call('shell', { obj: box, faces: ['top'], thickness: 2 })).created;
+    const label = (await object(shell)).label, before = await volume(shell);
+    const { group } = await call('begin');
+    await call('label', { obj: shell, label: 'Mine', grouped: true, group });
+    await assert.rejects(call('set', { obj: shell, prop: 'Wall', value: 30, grouped: true, group }));
+    assert.ok(Math.abs(await volume(shell) - before) < 0.1, 'the shell is still hollow');
+    await call('end', { group });
+    await call('add', { kind: 'sphere' });
+    assert.equal((await call('revert', { group })).reverted, false);
+    await call('undo');
+    assert.equal((await call('revert', { group })).reverted, true);
+    assert.equal((await object(shell)).label, label);
+  });
+
+  test('a screen showing an earlier model cannot save it over a project', async () => {
+    await fresh();
+    const { docId } = await call('save', { name: 'bracket' });
+    await call('new');
+    await assert.rejects(call('save', { name: 'bracket', docId }), /nothing was saved/);
+    await assert.rejects(call('save', { name: 'bracket' }), /already a project/);
+    const { state } = await call('open', { name: 'bracket' });
+    assert.deepEqual([state.project, state.objects.length], ['bracket', 1]);
+    assert.equal((await call('save', { name: 'bracket', docId: state.docId })).name, 'bracket');
+  });
+
+  test('a solid with a sketch on its face is still printed', async () => {
+    const box = await fresh(20, 20, 10);
+    await call('sketch', { model: { attach: { obj: box, face: await face(box, 1) }, geometry: [] } });
+    assert.equal((await object(box)).consumed, false);
+    assert.ok((await call('faces')).faces.some(f => f.obj === box));
+  });
+
+  test('revolve takes an axis letter, and a whole part makes a ring', async () => {
+    await call('new');
+    const [, ...built] = (await call('sketch', { plane: 'XZ', entities: [{ t: 'rect', x: 5, y: 0, w: 5, h: 10 }], extrude: { mode: 'revolve', axis: 'z' } })).created;
+    const tube = await volume(built.at(-1));
+    assert.ok(Math.abs(tube - Math.PI * 75 * 10) < 5, `volume ${tube}`);
+    await made(await call('pattern', { obj: await fresh(10, 10, 10), type: 'polar', what: 'body', count: 4 }), 3999, 4001);
+  });
+
+  test('a part with an off-centre hole can be mated', async () => {
+    const plate = await fresh(20, 20, 5);
+    const [holed] = (await call('hole', { obj: plate, face: await face(plate, 1), size: 'M3', through: true, x: 5, y: 0 })).created;
+    const [base] = (await call('add', { kind: 'box', params: { Length: 30, Width: 30, Height: 5 }, pos: [50, 50, 0] })).created;
+    const before = await volume(holed);
+    await call('mate', { from: { obj: holed, sub: await face(holed, -1) }, to: { obj: base, sub: await face(base, 1) } });
+    const body = (await call('mesh', { objs: [holed] })).bodies[0];
+    assert.ok(Math.abs(body.volume - before) < 0.1);
+    assert.ok(Math.abs(body.bbox[2] - 5) < 0.01, `bottom at ${body.bbox[2]}`);
+  });
+
+  test('a FreeCAD file that could run code is not opened; saved J3D projects still open', async () => {
+    const xml = '<?xml version="1.0" encoding="utf-8"?><Document SchemaVersion="4"><Objects Count="1"><Object type="antigravity::Thing" name="X"/></Objects></Document>';
+    await assert.rejects(fc.importFile('evil.FCStd', storedZip('Document.xml', xml)), /could run code/);
+    const box = await fresh();
+    await call('hole', { obj: box, face: await face(box, 1), size: 'M3', through: true, x: 0, y: 0 });
+    await call('save', { name: 'with a hole', overwrite: true });
+    await call('new');
+    assert.ok((await call('open', { name: 'with a hole' })).state.objects.length > 1);
+  });
+
+  test('stopping FreeCAD stops it even while a script keeps it busy', async () => {
+    await call('new');
+    const { result: pid } = await call('exec', { code: 'import os\nresult = os.getpid()' });
+    const busy = assert.rejects(call('exec', { code: 'while True:\n    pass' }));
+    await sleep(1000);
+    fc.stopFreecad();
+    await busy;
+    await waitFor(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, 10);
+  });
 });
+
+// a zip holding one uncompressed file
+function storedZip(name, content) {
+  const n = Buffer.from(name), data = Buffer.from(content), local = Buffer.alloc(30), entry = Buffer.alloc(46), end = Buffer.alloc(22);
+  const sum = crc32(data);
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt32LE(sum, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(n.length, 26);
+  entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt32LE(sum, 16); entry.writeUInt32LE(data.length, 20); entry.writeUInt32LE(data.length, 24); entry.writeUInt16LE(n.length, 28);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(46 + n.length, 12); end.writeUInt32LE(30 + n.length + data.length, 16);
+  return Buffer.concat([local, n, data, entry, n, end]);
+}

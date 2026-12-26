@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { createServer, request } from 'node:http';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 import { sandbox } from './helpers.js';
@@ -22,6 +24,8 @@ const call = (path, { from = '10.9.8.7', host = 'localhost', method = 'GET', bod
   req.on('error', fail).end(body);
 });
 const login = (password, from) => call('/api/login', { method: 'POST', body: JSON.stringify({ password }), from });
+const { codeAt } = await import('../server/totp.js');
+const setUpTwoStep = () => auth.confirmSetup(codeAt(auth.beginSetup().secret, Math.floor(Date.now() / 30000)));
 
 test('without a password only this computer is served', async () => {
   assert.equal((await call('/api/prefs')).text, 'served', 'through tailscale serve, or from this computer');
@@ -81,6 +85,8 @@ test('a forged proxy header does not reset the guess limit', async () => {
 });
 
 test('guesses from the internet are counted apart from those at home, whatever they claim', async () => {
+  // signing in from there is possible at all only with two-step sign-in set up
+  await setUpTwoStep();
   const guess = (socket, headers = {}) => new Promise(done => {
     const req = Object.assign(Readable.from([JSON.stringify({ password: 'nope' })]), { method: 'POST', socket, headers: { host: 'localhost', ...headers } });
     const res = { setHeader() {}, end() { done(res.statusCode); } };
@@ -93,6 +99,25 @@ test('guesses from the internet are counted apart from those at home, whatever t
   // and one who claims the address of a device at home doesn't use up its tries
   for (let i = 0; i < 5; i++) await guess({ remoteAddress: '127.0.0.1', j3dOutside: true }, { 'x-forwarded-for': '192.168.1.61' });
   assert.equal(await guess({ remoteAddress: '192.168.1.61' }), 401);
+});
+
+test('from the internet, wrong codes with the right password pause signing in from there, not at home', async () => {
+  const [spare] = await setUpTwoStep();
+  const guess = (code, from) => new Promise(done => {
+    const socket = { remoteAddress: '127.0.0.1', j3dOutside: true };
+    const req = Object.assign(Readable.from([JSON.stringify({ password: 'another one', code })]), { method: 'POST', socket, headers: { host: 'localhost', 'x-forwarded-for': from } });
+    const res = { setHeader() {}, end() { done(res.statusCode); } };
+    auth.gate(req, res, '/api/login');
+  });
+  for (let i = 0; i < 10; i++) assert.equal(await guess('000000', `203.0.113.${10 + i}`), 401);
+  assert.equal(await guess(spare, '203.0.113.50'), 429);
+  assert.equal((await login('another one', '192.168.1.62')).status, 200);
+});
+
+test('turning two-step sign-in off while it is still being saved leaves nothing behind', async () => {
+  await Promise.all([setUpTwoStep(), auth.turnOff()]);
+  assert.equal(auth.twoStep(), false);
+  assert.equal(existsSync(join(process.env.J3D_DATA, 'totp.json')), false, 'the old secret must not come back after a restart');
 });
 
 test('removing the password opens it again', async () => {

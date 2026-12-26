@@ -54,6 +54,7 @@ const { serve } = await import('../server/serve.js');
 const auth = await import('../server/auth.js');
 const tunnel = await import('../server/tunnel.js');
 const { program } = await import('../server/tunnelprograms.js');
+const { codeAt } = await import('../server/totp.js');
 const dist = join(home, 'dist');
 mkdirSync(dist, { recursive: true });
 writeFileSync(join(dist, 'index.html'), '<title>J3D</title>');
@@ -72,13 +73,26 @@ const post = (path, data, { headers, ...options } = {}) => call(path, { ...optio
 const publicAddress = async want => JSON.parse((await (want === undefined ? call('/api/public') : post('/api/public', want))).text);
 const password = p => post('/api/password', { password: p });
 const LONG = 'a long enough password';
+let recovery;
+// the code an authenticator app shows now, or `ahead` half-minutes from now
+const appCode = (secret, ahead = 0) => codeAt(secret, Math.floor(Date.now() / 30000) + ahead);
 
-test('it takes a long password, and a tunnel says where J3D is', async () => {
+test('it takes a long password and two-step sign-in, and a tunnel says where J3D is', async () => {
   await password('only-eight');
   let s = await publicAddress({ on: true, provider: 'cloudflare' });
   assert.equal(s.on, false);
   assert.match(s.error, /at least 12/);
   await password(LONG);
+  s = await publicAddress({ on: true, provider: 'cloudflare' });
+  assert.deepEqual([s.on, s.twoStep], [false, false]);
+  assert.match(s.error, /two-step sign-in/);
+  // set up at this computer: the app has to show a right code before it counts
+  const { setup } = JSON.parse((await post('/api/2fa', { action: 'setup' })).text);
+  assert.match(setup.qr, /^data:image\/gif;base64,/);
+  assert.equal((await post('/api/2fa', { action: 'confirm', code: '000000' === appCode(setup.secret) ? '000001' : '000000' })).status, 400);
+  const confirmed = JSON.parse((await post('/api/2fa', { action: 'confirm', code: appCode(setup.secret) })).text);
+  assert.deepEqual([confirmed.on, confirmed.recovery, confirmed.codes.length], [true, 10, 10]);
+  recovery = confirmed.codes;
   s = await publicAddress({ on: true, provider: 'cloudflare' });
   assert.deepEqual([s.on, s.url], [true, 'https://quick-test-words.trycloudflare.com']);
   assert.ok(!started().args.at(-1).endsWith(`:${port}`), 'the tunnel gets a port of its own');
@@ -94,13 +108,25 @@ test('what arrives through the tunnel is a stranger, whatever it says', async ()
     assert.deepEqual(JSON.parse((await call('/api/hello', { to, headers })).text), { app: 'j3d' });
   }
   const origin = 'https://quick-test-words.trycloudflare.com', headers = { host: 'quick-test-words.trycloudflare.com', origin };
-  const signedIn = await post('/api/login', { password: LONG }, { to, headers });
-  assert.match(signedIn.cookie, /Secure/);
+  // the sign-in page asks for both; neither alone gets in, and the answer doesn't say which was wrong
+  assert.match((await call('/', { to, headers: { ...headers, accept: 'text/html' } })).text, /name="code"/);
+  for (const attempt of [{ password: LONG }, { password: LONG, code: '123456' }, { password: 'wrong', code: recovery[0] }]) {
+    const refused = await post('/api/login', attempt, { to, headers });
+    assert.deepEqual([refused.status, JSON.parse(refused.text).error, refused.cookie], [401, 'Wrong password or code', undefined], JSON.stringify(attempt));
+  }
+  // nor does a sign-in from home, where the password is enough
+  const home = await post('/api/login', { password: LONG }, { headers: { 'x-forwarded-for': '192.168.1.30' } });
+  assert.equal(home.status, 200);
+  assert.equal((await call('/api/prefs', { to, headers: { ...headers, cookie: home.cookie.split(';')[0] } })).status, 401);
+  // the wrong password above didn't spend the recovery code
+  const signedIn = await post('/api/login', { password: LONG, code: recovery[0].toUpperCase() }, { to, headers });
+  assert.match(signedIn.cookie, /j3d_session=\d+\.2\.[0-9a-f]{64}; .*Max-Age=2592000;.*Secure/);
+  assert.equal((await post('/api/login', { password: LONG, code: recovery[0] }, { to, headers: { ...headers, 'x-forwarded-for': '203.0.113.20' } })).status, 401, 'a recovery code works once');
   const mine = { ...headers, cookie: signedIn.cookie.split(';')[0] };
   assert.equal((await post('/api/prefs', { changes: {} }, { to, headers: mine })).status, 200);
   assert.equal((await post('/api/prefs', { changes: {} }, { to, headers: { ...mine, origin: 'https://evil.example.com' } })).status, 403);
   // signed in from outside, J3D works but the switches stay at home
-  for (const path of ['/api/public', '/api/password']) assert.equal((await post(path, { on: false, password: '' }, { to, headers: mine })).status, 403, path);
+  for (const path of ['/api/public', '/api/password', '/api/2fa']) assert.equal((await post(path, { on: false, password: '', action: 'off' }, { to, headers: mine })).status, 403, path);
   assert.equal((await call('/api/downloads/events', { to, headers: mine })).status, 403);
   // and one set up by hand to the ordinary port is known by its mark
   for (const mark of [{ 'tailscale-funnel-request': '?1' }, { 'cf-connecting-ip': '203.0.113.9' }]) assert.equal((await call('/api/prefs', { headers: mark })).status, 401);
@@ -147,12 +173,19 @@ test('zgrok asks for its API key once, and switching provider ends the other tun
   await publicAddress({ on: false });
 });
 
-test('a short or removed password takes it down', async () => {
+test('a short or removed password, or two-step sign-in turned off, takes it down', async () => {
   await publicAddress({ on: true, provider: 'cloudflare' });
   const { pid } = started();
   await password('short one');
   assert.equal((await publicAddress()).on, false);
   await waitFor(() => !alive(pid), 10);
+  await password(LONG);
+  await publicAddress({ on: true, provider: 'cloudflare' });
+  const second = started().pid;
+  await post('/api/2fa', { action: 'off' });
+  assert.deepEqual([(await publicAddress()).on, (await publicAddress()).twoStep], [false, false]);
+  await waitFor(() => !alive(second), 10);
+  await auth.confirmSetup(appCode(auth.beginSetup().secret));
 });
 
 test('what Tailscale already did is respected', async () => {

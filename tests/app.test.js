@@ -39,7 +39,8 @@ describe('the app', { skip, timeout: 600000 }, () => {
       children.push(c);
       return c;
     };
-    const server = start(process.execPath, ['node_modules/vite/bin/vite.js', '--port', '0', '--host', '127.0.0.1'], { J3D_LAN: '', J3D_DOWNLOADS: downloads });
+    // never the real tailscale of this computer
+    const server = start(process.execPath, ['node_modules/vite/bin/vite.js', '--port', '0', '--host', '127.0.0.1'], { J3D_LAN: '', J3D_DOWNLOADS: downloads, J3D_TAILSCALE: '/bin/false' });
     let log = '';
     server.stdout.on('data', d => { log += d; });
     server.stderr.on('data', d => { log += d; });
@@ -160,7 +161,7 @@ describe('the app', { skip, timeout: 600000 }, () => {
 
   test('the AI chat builds what it can, asks before running code, and a message can be copied, edited or tried again', async () => {
     const reply = JSON.stringify({ say: 'Made a block.', steps: [{ tool: 'add', args: { kind: 'box', name: 'Block' } }, { tool: 'wobble', args: {} }] });
-    const code = "doc.addObject('Part::Box', 'ByCode')";
+    const code = "b = doc.addObject('Part::Box', 'ByCode'); b.Placement.Base.x = 30 * len(doc.Objects)";
     const scripted = JSON.stringify({ say: 'Done.', steps: [{ tool: 'exec', args: { code } }] });
     let asked = 0;
     // an AI that always gets a step wrong, and sometimes runs out of room mid-reply
@@ -171,8 +172,8 @@ describe('the app', { skip, timeout: 600000 }, () => {
         if (!request) return res.end('{"data":[]}');
         asked++;
         res.setHeader('Content-Type', 'text/event-stream');
-        const content = request.includes('with code') ? scripted : request.includes('cut short') ? reply.slice(0, reply.indexOf('wobble')) : reply;
-        res.end(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`);
+        const content = request.includes('just talk') ? 'I would leave it as it is.' : request.includes('with code') ? scripted : request.includes('cut short') ? reply.slice(0, reply.indexOf('wobble')) : reply;
+        setTimeout(() => res.end(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`), request.includes('just talk') ? 700 : 0);
       });
     });
     await new Promise(r => ai.listen(0, '127.0.0.1', r));
@@ -222,6 +223,22 @@ describe('the app', { skip, timeout: 600000 }, () => {
       await choose('Run code');
       await answered(11);
       assert.equal(await objects(), 2);
+
+      // an answer in words takes nothing back, not even what was added while the model was still thinking
+      await send('just talk');
+      await waitFor(() => asked >= 12, 30);
+      await run(`window.__fc.call('add', { kind: 'sphere', pos: [150, 150, 0] })`);
+      await answered(14);
+      assert.equal(await objects(), 3);
+      assert.match((await chat()).at(-1), /I would leave it as it is/);
+      // and "Undo this" takes back only the AI's edit, while it is the newest
+      await send('make it with code');
+      await shown();
+      await choose('Run code');
+      await answered(15);
+      assert.equal(await objects(), 4);
+      await run(`[...document.querySelectorAll('.fc-ai-log [data-undo]')].at(-1).click()`);
+      await waitFor(async () => await objects() === 3, 20);
       assert.deepEqual(errors, []);
     } finally {
       ai.close(); ai.closeAllConnections();
@@ -463,6 +480,44 @@ describe('the app', { skip, timeout: 600000 }, () => {
       assert.deepEqual(errors, []);
     } finally {
       await send('Network.setExtraHTTPHeaders', { headers: {} });
+      assert.equal(await password(''), 200);
+    }
+  });
+
+  test('two-step sign-in is set up in Settings, and a visitor from the internet needs the code', async () => {
+    const { codeAt } = await import('../server/totp.js');
+    const password = p => run(`fetch('/api/password', { method: 'POST', body: JSON.stringify({ password: '${p}' }) }).then(r => r.status)`);
+    assert.equal(await password('a long enough password'), 200);
+    await run(`document.getElementById('settings').click()`);
+    await waitFor(() => run(`document.getElementById('tf-go').offsetParent && document.getElementById('tf-go').textContent === 'Set up'`), 20);
+    await run(`{ const p = document.getElementById('pub-provider'); p.value = 'cloudflare'; p.onchange(); }`);
+    await waitFor(() => run(`document.getElementById('pub-msg').textContent === 'Set up two-step sign-in above first.'`), 30);
+    await run(`document.getElementById('tf-go').click()`);
+    const secret = (await waitFor(() => run(`document.getElementById('tf-secret').textContent`), 20)).replace(/ /g, '');
+    assert.ok(await run(`document.getElementById('tf-qr').naturalWidth > 100`), 'the QR code shows');
+    await run(`document.getElementById('tf-code').value = '${codeAt(secret, Math.floor(Date.now() / 30000))}'; document.getElementById('tf-go').click()`);
+    const codes = (await waitFor(() => run(`document.getElementById('tf-list').textContent`), 20)).split('\n');
+    assert.equal(codes.length, 10);
+    // setting it up keeps the provider it was being set up for
+    await waitFor(() => run(`/No account needed/.test(document.getElementById('pub-msg').textContent)`), 30);
+    assert.equal(await run(`document.getElementById('pub-provider').value`), 'cloudflare');
+    await run(`document.getElementById('settings-dlg').close()`);
+    await send('Network.setExtraHTTPHeaders', { headers: { 'Cf-Connecting-Ip': '203.0.113.7' } });
+    try {
+      await send('Page.reload');
+      await sleep(1000);
+      await waitFor(() => run(`!!document.querySelector('input[name=code]')`), 30);
+      // the password alone is refused
+      await run(`document.querySelector('input[name=password]').value = 'a long enough password'; document.querySelector('input[name=code]').value = '111111x'; document.querySelector('form').requestSubmit()`);
+      await waitFor(() => run(`/Wrong password or code/.test(document.querySelector('p').textContent)`), 20);
+      await run(`document.querySelector('input[name=code]').value = '${codes[0]}'; document.querySelector('form').requestSubmit()`);
+      await sleep(1000);
+      await waitFor(async () => errors.length || run(`!!window.__fc && window.__fc.state.ready`), 180);
+      // the refused attempt is logged by the browser as a failed request, not an exception
+      assert.deepEqual(errors, []);
+    } finally {
+      await send('Network.setExtraHTTPHeaders', { headers: {} });
+      await run(`fetch('/api/2fa', { method: 'POST', body: JSON.stringify({ action: 'off' }) }).then(r => r.status)`);
       assert.equal(await password(''), 200);
     }
   });

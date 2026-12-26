@@ -75,11 +75,26 @@ export function bridge() {
         if (req.method === 'POST') {
           if (!auth.here(req) || !fromPage(req)) return json(res, 403, { error: 'Set the password on the computer running J3D' });
           await auth.setPassword(String(JSON.parse((await body(req)).toString() || '{}').password || ''));
-          await tunnel.passwordChanged();
+          await tunnel.signInChanged();
         }
         return json(res, 200, { on: auth.enabled(), here: auth.here(req) });
       }
-      // the public address (Tailscale Funnel, Cloudflare or zrok)
+      // the second step for signing in from the internet: set up and turned off at this computer only
+      if (url.pathname === '/api/2fa') {
+        const status = () => ({ here: auth.here(req), on: auth.twoStep(), recovery: auth.recoveryLeft() });
+        if (req.method !== 'POST') return json(res, 200, status());
+        if (!auth.here(req) || !fromPage(req)) return json(res, 403, { error: 'Two-step sign-in is set up on the computer running J3D' });
+        const { action, code } = JSON.parse((await body(req)).toString() || '{}');
+        if (action === 'setup') return json(res, 200, { ...status(), setup: auth.beginSetup() });
+        if (action === 'confirm') {
+          try { return json(res, 200, { codes: await auth.confirmSetup(code), ...status() }); } catch (e) { return json(res, 400, { error: e.message }); }
+        }
+        if (action !== 'off') return json(res, 400, { error: 'unknown action' });
+        await auth.turnOff();
+        await tunnel.signInChanged();
+        return json(res, 200, status());
+      }
+      // the public address (Tailscale Funnel, Cloudflare or zgrok)
       if (url.pathname === '/api/public') {
         if (!auth.here(req) || !fromPage(req)) return json(res, req.method === 'GET' ? 200 : 403, { here: false, error: 'The public address is switched on the computer running J3D' });
         if (req.method === 'POST') {
