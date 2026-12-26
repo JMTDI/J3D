@@ -1,11 +1,13 @@
 // One long-lived real FreeCAD (headless) per server, driven through forge/freecad/j3d_service.py (JSON lines on stdio).
 // The live document survives server restarts and FreeCAD crashes through an autosave file.
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeAtomic } from './jsonfile.js';
 import { DATA } from './paths.js';
 import { bundled, freecadProgram } from './platform.js';
 import * as versions from './cadversions.js';
@@ -15,9 +17,13 @@ const SERVICE = join(here, '..', 'forge', 'freecad', 'j3d_service.py');
 const CACHE = join(homedir(), '.cache', 'j3d', 'freecad');
 export const PROJECTS = process.env.J3D_PROJECTS || join(homedir(), 'J3D-projects');
 const AUTOSAVE = join(DATA, 'cad', 'autosave.FCStd');
+// which document is loaded and the project it came from, so a screen still showing another one can't save over it
+const CURRENT = join(DATA, 'cad', 'current.json');
+const holding = project => ({ docId: randomUUID().slice(0, 8), project });
+let current = holding('');
 const APPIMAGE = () => [process.env.J3D_FREECAD, join(homedir(), 'AppImages/freecad.appimage')].filter(Boolean).find(p => existsSync(p) && /appimage$/i.test(p));
-// 'begin' … 'end' or 'abort' make the AI's changes in between one undo step
-const MUTATING = new Set(['add', 'boolean', 'fillet', 'sketch', 'extrude', 'set', 'label', 'visible', 'color', 'delete', 'exec', 'undo', 'redo', 'import', 'new', 'end', 'abort']);
+// the steps between 'begin' and 'end' make one undo step, which 'revert' or 'abort' can take back
+const MUTATING = new Set(['add', 'boolean', 'fillet', 'sketch', 'extrude', 'set', 'label', 'visible', 'color', 'delete', 'exec', 'undo', 'redo', 'import', 'new', 'end', 'abort', 'revert']);
 const METHODS = new Set([...MUTATING, 'begin', 'ping', 'state', 'tree', 'mesh', 'recompute', 'params', 'sketch_solve', 'sketch_load', 'faces']);
 const TIMEOUT = 120000;
 // analysis tools (forge/freecad/j3d_analysis.py); a mate moves parts
@@ -78,10 +84,22 @@ function die(reason) {
   pending.clear();
 }
 
+// FreeCAD can run under a wrapper (on Linux the AppImage's AppRun shell), so its whole process group is killed:
+// killing only the wrapper would leave a busy FreeCAD running.
+function killTree(child) {
+  if (!child?.pid) return;
+  try {
+    if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    else process.kill(-child.pid, 'SIGKILL');
+  } catch { child.kill('SIGKILL'); }
+}
+// it is in a group of its own, so it doesn't get the terminal's Ctrl-C with the server
+process.on('exit', () => killTree(proc));
+
 const send = (method, params, timeout = TIMEOUT) => new Promise((ok, no) => {
   if (!proc) return no(new Error('FreeCAD is not running'));
   const id = ++seq;
-  const timer = setTimeout(() => { pending.delete(id); no(new Error(`FreeCAD timed out on "${method}"`)); const p = proc; die('timed out'); p?.kill('SIGKILL'); }, timeout);
+  const timer = setTimeout(() => { pending.delete(id); no(new Error(`FreeCAD timed out on "${method}"`)); const p = proc; die('timed out'); killTree(p); }, timeout);
   pending.set(id, { ok, no, timer });
   proc.stdin.write(JSON.stringify({ id, method, params }) + '\n');
 });
@@ -96,25 +114,38 @@ async function start() {
     status.state = 'starting';
     const env = { ...process.env, ...(process.platform === 'linux' ? { QT_QPA_PLATFORM: 'offscreen' } : {}), ...b.env, J3D_FORGE: join(SERVICE, '..'), J3D_WORK: join(CACHE, 'work'),
       // no cache files inside the program's folder: in the desktop app it is read-only or signed
-      PYTHONDONTWRITEBYTECODE: '1' };
+      PYTHONDONTWRITEBYTECODE: '1', J3D_SERVER_PID: String(process.pid) };
     // without a UTF-8 locale, a non-ASCII label crashes FreeCAD
     if (!/utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || '')) env.LC_ALL = 'C.UTF-8';
-    const child = spawn(b.cmd, [...b.args, '-c', `exec(open(${JSON.stringify(SERVICE)}).read())`], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(b.cmd, [...b.args, '-c', `exec(open(${JSON.stringify(SERVICE)}).read())`], { env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     proc = child;
     child.stdout.setEncoding('utf8').on('data', onData);
     child.stderr.setEncoding('utf8').on('data', d => { stderrTail = (stderrTail + d).slice(-4000); });
     // writing to a FreeCAD that just died must not take the server down; "exit" reports it
     child.stdin.on('error', () => {});
-    child.on('exit', c => { if (proc === child) die(`FreeCAD exited (${c}). ${stderrTail.split('\n').filter(Boolean).slice(-2).join(' ')}`); });
+    child.on('exit', c => {
+      if (process.platform !== 'win32') killTree(child); // whatever the wrapper left running
+      if (proc === child) die(`FreeCAD exited (${c}). ${stderrTail.split('\n').filter(Boolean).slice(-2).join(' ')}`);
+    });
     child.on('error', e => { if (proc === child) die(e.message); });
     const ping = await send('ping', {}, 180000);
     status = { state: 'ready', freecad: ping.freecad, error: null };
     if (existsSync(AUTOSAVE)) {
+      const held = await readFile(CURRENT, 'utf8').then(JSON.parse).catch(() => null);
       // one that can't be read is set aside, or the next autosave would overwrite it
-      await send('open', { path: AUTOSAVE }).catch(() => rename(AUTOSAVE, AUTOSAVE.replace('.FCStd', `-unreadable-${Date.now()}.FCStd`)).catch(() => {}));
-    }
+      await send('open', { path: AUTOSAVE, trusted: true }).then(() => { if (held?.docId) current = held; }, () => {
+        current = holding('');
+        return rename(AUTOSAVE, AUTOSAVE.replace('.FCStd', `-unreadable-${Date.now()}.FCStd`)).catch(() => {});
+      });
+    } else current = holding('');
   })().finally(() => { starting = null; });
   return starting;
+}
+
+// the note of what the autosave holds is written with it
+async function saveAutosave() {
+  await send('save', { path: AUTOSAVE }, 180000);
+  await writeAtomic(CURRENT, JSON.stringify(current));
 }
 
 // Queued like any other request, and only ever saves the document that is loaded: a restarted FreeCAD is still
@@ -122,7 +153,7 @@ async function start() {
 function autosave() {
   const job = queue.then(async () => {
     await mkdir(join(AUTOSAVE, '..'), { recursive: true });
-    return proc && send('save', { path: AUTOSAVE }, 180000);
+    return proc && saveAutosave();
   });
   return queue = job.catch(() => {});
 }
@@ -143,7 +174,7 @@ async function keepVersion(method) {
   const due = (CLEARING.has(method) && !inRun) || Date.now() - await versions.newest() > EVERY;
   if (!due) return;
   // the autosave file is copied, so it has to be up to date first
-  if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; await send('save', { path: AUTOSAVE }, 180000); }
+  if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; await saveAutosave(); }
   // a version that can't be kept must not stop the change itself
   if (existsSync(AUTOSAVE)) await versions.keep(AUTOSAVE).catch(e => console.warn('[versions]', e.message));
 }
@@ -159,6 +190,13 @@ export async function flushFreecad() {
 }
 
 const safeName = n => String(n || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '').slice(0, 80);
+
+// states sent to the browser say which document they show
+function tagged(r) {
+  const state = r?.state ?? (r?.objects && r?.sigs ? r : null);
+  if (state) Object.assign(state, current);
+  return r;
+}
 
 // Serialised: the FreeCAD document is single-threaded state.
 export function rpc(method, params = {}) {
@@ -177,11 +215,21 @@ export function rpc(method, params = {}) {
       const name = safeName(params.name);
       if (!name) throw new Error('missing project name');
       const path = join(PROJECTS, name + '.FCStd');
-      if (method === 'open' && !existsSync(path)) throw new Error('no such project');
-      if (method === 'open') await keepVersion(method);
+      if (method === 'open') {
+        if (!existsSync(path)) throw new Error('no such project');
+        await keepVersion(method);
+        const r = await send(method, { path });
+        current = holding(name);
+        scheduleAutosave();
+        return tagged({ ...r, state: await send('state', { have: params.have }) });
+      }
+      // a screen still showing an earlier document must not save the loaded one in its place
+      if (params.docId && params.docId !== current.docId) throw new Error('nothing was saved: another model was loaded from another screen or tab. Look at it, then save again');
+      if (name !== current.project && !params.overwrite && existsSync(path)) throw new Error(`nothing was saved: there is already a project called "${name}"`);
       const r = await send(method, { path });
-      if (method === 'open') { scheduleAutosave(); return { ...r, state: await send('state', { have: params.have }) }; }
-      return { ...r, name };
+      current.project = name;
+      scheduleAutosave();
+      return { ...r, name, docId: current.docId };
     }
     if (method === 'restore') {
       const path = await versions.pathOf(String(params.id));
@@ -191,15 +239,18 @@ export function rpc(method, params = {}) {
       await mkdir(CACHE, { recursive: true });
       await copyFile(path, copy);
       await keepVersion(method);
-      await send('open', { path: copy });
+      await send('open', { path: copy, trusted: true });
+      current = holding('');
       scheduleAutosave();
-      return { state: await send('state', { have: params.have }) };
+      return tagged({ state: await send('state', { have: params.have }) });
     }
     if (method === 'export' || method === 'import') throw new Error(`use the ${method} endpoint`);
     if (MUTATING.has(method)) await keepVersion(method);
-    const r = await send(method, params, LIMIT[method] || TIMEOUT);
+    // a failed step of a group has the steps before it run again
+    const r = await send(method, params, (LIMIT[method] || TIMEOUT) * (params.grouped ? 3 : 1));
+    if (method === 'new') current = holding('');
     if (MUTATING.has(method)) scheduleAutosave();
-    return r;
+    return tagged(r);
   });
   queue = job.catch(() => {});
   return job;
@@ -238,8 +289,9 @@ export async function importFile(name, data) {
     if (/fcstd$/i.test(ext)) {
       await keepVersion('open');
       const r = await send('open', { path });
+      current = holding('');
       scheduleAutosave();
-      return { ...r, state: await send('state', {}) };
+      return tagged({ ...r, state: await send('state', {}) });
     }
     await keepVersion('import');
     const r = await send('import', { path, state: false });
@@ -265,4 +317,4 @@ export async function meshFile(name, data) {
 export const fcStatus = () => ({ ...status, service: existsSync(SERVICE), installed: !!process.env.J3D_FREECADCMD || (process.platform === 'linux'
   ? existsSync(join(process.env.J3D_FREECAD_ROOT || bundled('freecad') || join(CACHE, 'squashfs-root'), 'AppRun')) || !!APPIMAGE() : !!freecadProgram()) });
 
-export function stopFreecad() { clearTimeout(autosaveTimer); autosaveTimer = null; proc?.kill(); }
+export function stopFreecad() { clearTimeout(autosaveTimer); autosaveTimer = null; killTree(proc); }

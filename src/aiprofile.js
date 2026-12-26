@@ -206,6 +206,8 @@ export function init(ctx, useProfiles) {
     material.value = picked.material;
   };
   for (const field of [brand, material, kind]) field.addEventListener('input', () => { picked = null; filaments.value = ''; });
+  // a kind such as "PLA+" names the material itself, so the list follows it
+  kind.addEventListener('input', () => { material.value = materialOf(kind.value) || material.value; });
 
   $('aip-open').onclick = () => {
     if (!cfg.ready()) return ctx.toast('The slicer profiles are still loading');
@@ -231,7 +233,8 @@ export function init(ctx, useProfiles) {
       wish: wish.value.trim() || 'Reliable, good-looking all-round prints',
       // a filament picked from the list keeps its exact name, so its own preset is found
       filament: picked?.name ?? joinFilament(brand.value, material.value, kind.value),
-      material: picked?.material ?? material.value,
+      // a kind that names a material wins over the list, so the preset and its safety limits agree
+      material: picked?.material ?? (materialOf(kind.value) || material.value),
       brand: brand.value.trim(),
       web: $('aip-web').checked,
     };
